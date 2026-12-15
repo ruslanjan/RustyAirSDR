@@ -5,6 +5,7 @@
 //! the left ("seconds ago") and the colour bar with its dB range at the
 //! right. They are painted over the picture; they take no input.
 
+use super::waterfall::Levels;
 use crate::colormap::ColorMap;
 use egui::{Align2, Color32, FontId, Painter, Rect, Stroke, pos2, vec2};
 
@@ -30,10 +31,12 @@ pub fn age_text(seconds: f32) -> String {
 
 /// Paint both scales into the waterfall's `rect`. `rows_per_sec`: spectrum
 /// rows the engine makes each second; a row is one physical pixel high.
-pub fn paint_scales(painter: &Painter, rect: Rect, map: ColorMap, range: (f32, f32), rows_per_sec: f32, pixels_per_point: f32) {
+pub fn paint_scales(painter: &Painter, rect: Rect, map: ColorMap, levels: Levels, rows_per_sec: f32, pixels_per_point: f32) {
     if rect.height() < 60.0 || rect.width() < 160.0 {
         return;
     }
+    let range = levels.range();
+    let unit = if levels == Levels::Auto { "dB rel" } else { "dB" };
     let font = FontId::proportional(11.0);
     let text = Color32::from_gray(215);
     let shade = Color32::from_black_alpha(150);
@@ -62,7 +65,7 @@ pub fn paint_scales(painter: &Painter, rect: Rect, map: ColorMap, range: (f32, f
         let y = bar.top() + i as f32 * h / steps as f32;
         painter.rect_filled(Rect::from_min_size(pos2(bar.left(), y), vec2(bar.width(), h / steps as f32 + 0.5)), 0.0, map.color(v));
     }
-    label(pos2(bar.left() - 3.0, bar.top() - 16.0), Align2::RIGHT_TOP, "dB".to_owned());
+    label(pos2(bar.left() - 3.0, bar.top() - 16.0), Align2::RIGHT_TOP, unit.to_owned());
     label(pos2(bar.left() - 3.0, bar.top()), Align2::RIGHT_TOP, format!("{:.0}", range.1));
     label(pos2(bar.left() - 3.0, bar.bottom()), Align2::RIGHT_BOTTOM, format!("{:.0}", range.0));
 }

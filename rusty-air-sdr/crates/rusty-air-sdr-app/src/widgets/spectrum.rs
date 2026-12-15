@@ -49,13 +49,10 @@ pub fn floor_and_peak(spec: &[f32]) -> Option<(f32, f32)> {
     Some((*floor, peak))
 }
 
-/// Display ranges that follow the floor: the spectrum from 10 dB under the
-/// floor to 10 dB over the peak (at least 40 dB), the waterfall from the
-/// floor (plus 2 dB, so the noise stays dark) to 50 dB over it.
-pub fn auto_ranges(floor: f32, peak: f32) -> ((f32, f32), (f32, f32)) {
+fn auto_range(floor: f32, peak: f32) -> (f32, f32) {
     let lo = floor - 10.0;
     let hi = (peak + 10.0).max(lo + 40.0);
-    ((lo, hi), (floor + 2.0, floor + 50.0))
+    (lo, hi)
 }
 
 /// Peak hold: keep the larger value of each bin. Resets when the size changes.
@@ -155,7 +152,6 @@ pub struct SpectrumView {
     peak_of: (usize, (f64, f64)),
     last_seq: Option<u64>,
     spec_range: Option<(f32, f32)>,
-    wf_range: Option<(f32, f32)>,
     shown: Option<(f32, f32)>,
 }
 
@@ -165,8 +161,6 @@ pub struct SpectrumOut {
     pub response: egui::Response,
     /// Screen x of the low and high edges of the view (the waterfall lines up with them).
     pub x_range: (f32, f32),
-    /// The waterfall range to use (auto or fixed).
-    pub wf_range: (f32, f32),
 }
 
 pub struct SpectrumParams<'a> {
@@ -190,7 +184,6 @@ pub struct SpectrumParams<'a> {
     pub peak_hold: bool,
     pub auto_range: bool,
     pub spec_range: (f32, f32),
-    pub wf_range: (f32, f32),
     pub height: f32,
     /// Draw the channel label (mode and frequency).
     pub labels: bool,
@@ -257,18 +250,14 @@ impl SpectrumView {
         if !p.peak_hold && !self.peak.is_empty() {
             self.peak.clear();
         }
-        let (spec_range, wf_range) = if p.auto_range {
+        let spec_range = if p.auto_range {
             match floor_and_peak(src) {
-                Some((f, pk)) if new => {
-                    let (s, w) = auto_ranges(f, pk);
-                    (smooth(&mut self.spec_range, s, 0.2), smooth(&mut self.wf_range, w, 0.2))
-                }
-                _ => (self.spec_range.unwrap_or(p.spec_range), self.wf_range.unwrap_or(p.wf_range)),
+                Some((f, pk)) if new => smooth(&mut self.spec_range, auto_range(f, pk), 0.2),
+                _ => self.spec_range.unwrap_or(p.spec_range),
             }
         } else {
             self.spec_range = None;
-            self.wf_range = None;
-            (p.spec_range, p.wf_range)
+            p.spec_range
         };
 
         self.shown = Some(spec_range);
@@ -343,7 +332,7 @@ impl SpectrumView {
         let x1 = t.position_from_point_x(hi);
         let rect = resp.response.rect;
         paint_center_arrow(&ui.painter_at(rect), rect, t.position_from_point_x(p.tuned / 1e6));
-        SpectrumOut { response: resp.response, x_range: (x0, x1), wf_range }
+        SpectrumOut { response: resp.response, x_range: (x0, x1) }
     }
 }
 
@@ -375,9 +364,7 @@ mod tests {
         assert_eq!(floor_and_peak(&s), Some((-90.0, -20.0)));
         assert_eq!(floor_and_peak(&[]), None);
         assert_eq!(floor_and_peak(&[f32::NAN]), None);
-        let ((a, b), (c, d)) = auto_ranges(-90.0, -85.0);
-        assert_eq!((a, b), (-100.0, -60.0));
-        assert_eq!((c, d), (-88.0, -40.0));
+        assert_eq!(auto_range(-90.0, -85.0), (-100.0, -60.0));
     }
 
     #[test]

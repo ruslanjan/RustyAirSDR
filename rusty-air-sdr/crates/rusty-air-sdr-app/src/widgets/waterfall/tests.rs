@@ -85,7 +85,7 @@ fn row_of_the_view() {
     s[300] = -10.0;
     w.feed(&s, 1, None);
     w.shown = (250..350, 50);
-    w.render_row(w.ring.head(), -100.0, 0.0);
+    w.render_row(w.ring.head(), Levels::Manual(-100.0, 0.0));
     assert_eq!(w.scratch.len(), 50);
     // bin 300 is column 25 of the 50
     let bright = w.scratch.iter().position(|&c| c == w.lut[230]);
@@ -132,4 +132,74 @@ fn shift_moves_the_rows() {
     assert_eq!(r.row_by_age(0), &[2.0, 3.0, f32::NEG_INFINITY, f32::NEG_INFINITY]);
     r.shift(9);
     assert!(r.row_by_age(0).iter().all(|v| *v == f32::NEG_INFINITY));
+}
+
+#[test]
+fn automatic_levels_follow_gain_without_rewriting_history() {
+    let mut w = Waterfall::default();
+    let mut row = vec![-95.0; 2048];
+    row[600] += 7.0;
+    w.feed(&row, 1, None);
+    w.shown = (0..2048, 256);
+    w.render_row(w.ring.head(), Levels::Auto);
+    let first = w.scratch.clone();
+    assert_ne!(first[75], w.lut[0]);
+    row.iter_mut().for_each(|v| *v += 20.0);
+    w.feed(&row, 2, None);
+    w.render_row(w.ring.head(), Levels::Auto);
+    assert_eq!(first, w.scratch);
+    assert_eq!(w.ring.row_by_age(1)[600], -88.0);
+    w.render_row(w.ring.head(), Levels::Manual(-100.0, -50.0));
+    assert_eq!(w.scratch[75], w.lut[163]);
+}
+
+#[test]
+fn a_burst_survives_zoom_and_missing_bins_stay_black() {
+    let mut c = Contrast::default();
+    let mut row = vec![-90.0; 512];
+    c.pixels(&row, &row[..64], 32);
+    row[..64].fill(-65.0);
+    row[..2].fill(f32::NEG_INFINITY);
+    let p = c.pixels(&row, &row[..64], 32);
+    assert_eq!(p[0], f32::NEG_INFINITY);
+    assert!(p[1] > 12.0);
+    row.fill(f32::NAN);
+    assert!(c.pixels(&row, &row, 32).iter().all(|v| *v == f32::NEG_INFINITY));
+}
+
+#[test]
+fn weak_carrier_stays_above_noise_across_gain_steps() {
+    use rusty_air_sdr_dsp::{Complex32, Spectrum};
+    let mut fft = Spectrum::new(2048, 2_400_000.0, 30.0);
+    fft.set_averaging(0.5);
+    let mut seed = 234u32;
+    let mut random = || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        (seed as f64 + 0.5) / 4294967296.0
+    };
+    let mut iq = vec![Complex32::default(); 80_000];
+    let mut c = Contrast::default();
+    let mut detected = 0;
+    for frame in 0..120 {
+        let gain = if (50..80).contains(&frame) { 0.1 } else { 0.01 };
+        // Only the final FFT window in this 30 Hz hop reaches the display.
+        for (j, v) in iq[80_000 - 2048..].iter_mut().enumerate() {
+            let r = (-random().ln()).sqrt();
+            let (im, re) = (random() * std::f64::consts::TAU).sin_cos();
+            let (q, i) = (std::f64::consts::TAU * j as f64 / 8.0).sin_cos();
+            *v = Complex32::new((gain * (r * re + 0.0442 * i)) as f32, (gain * (r * im + 0.0442 * q)) as f32);
+        }
+        fft.push(&iq);
+        let db = fft.take().unwrap();
+        let pixels = c.pixels(&db, &db, 256);
+        if frame >= 20 {
+            let mut noise = pixels[..128].to_vec();
+            noise.sort_by(f32::total_cmp);
+            assert!(noise[96] <= 0.0, "background flashed at {frame}");
+            if pixels[160] > noise[126].max(0.0) {
+                detected += 1;
+            }
+        }
+    }
+    assert!(detected >= 80, "carrier visible in {detected}/100 rows");
 }

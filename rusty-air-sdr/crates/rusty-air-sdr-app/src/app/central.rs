@@ -16,8 +16,8 @@ use super::RustyAirSdrApp;
 use super::plot_mouse::read_wheel;
 use crate::format::{format_rate, snap_offset};
 use crate::settings::{MAX_ZOOM, SourceType};
-use crate::widgets::spectrum::{Band, CENTER_COLOR, SpectrumOut, SpectrumParams, Trace, TunePlan, paint_center_arrow, tune_plan};
-use crate::widgets::waterfall::DetailRow;
+use crate::widgets::spectrum::{Band, CENTER_COLOR, SpectrumParams, Trace, TunePlan, paint_center_arrow, tune_plan};
+use crate::widgets::waterfall::{DetailRow, Levels};
 use super::no_signal::{no_signal_blank, shade_no_signal};
 use crate::widgets::waterfall_scale::paint_scales;
 use crate::widgets::view::{FreqView, bin_range, max_zoom_for};
@@ -383,7 +383,6 @@ impl RustyAirSdrApp {
                         peak_hold: self.s.peak_hold,
                         auto_range: self.s.auto_range,
                         spec_range: (self.s.spec_min_db, self.s.spec_max_db),
-                        wf_range: (self.s.wf_min_db, self.s.wf_max_db),
                         height: spec_h,
                         labels: self.s.show_labels,
                         grid: !self.s.prefs.hide_grid,
@@ -402,7 +401,7 @@ impl RustyAirSdrApp {
                 self.scale_drag(ui, &out, axis);
                 self.plot_mouse(ui, &out.response, band, axis, max_zoom);
                 self.divider(ui, plot_w, full_h);
-                self.waterfall_area(ui, &snap, data, band, axis, max_zoom, &out);
+                self.waterfall_area(ui, &snap, data, band, axis, max_zoom);
             });
             ui.allocate_ui_with_layout(vec2(slider_w, full_h), egui::Layout::top_down(egui::Align::Center), |ui| {
                 self.level_sliders(ui, full_h)
@@ -435,8 +434,7 @@ impl RustyAirSdrApp {
     }
 
     /// The waterfall, lined up with the plot's frequency axis.
-    #[allow(clippy::too_many_arguments)]
-    fn waterfall_area(&mut self, ui: &mut Ui, snap: &Snapshot, data: Band, band: Band, axis: Axis, max_zoom: f32, out: &SpectrumOut) {
+    fn waterfall_area(&mut self, ui: &mut Ui, snap: &Snapshot, data: Band, band: Band, axis: Axis, max_zoom: f32) {
         let avail = ui.available_rect_before_wrap();
         let rect = Rect::from_min_max(pos2(axis.x0.max(avail.left()), avail.top()), pos2(axis.x1.min(avail.right()), avail.bottom()));
         ui.allocate_rect(avail, Sense::hover());
@@ -449,7 +447,8 @@ impl RustyAirSdrApp {
         self.waterfall.feed(&spectrum, snap.spectrum_seq, detail);
         let part = |f: Hz| if data.rate > 0.0 { (f - data.lo()) / data.rate } else { 0.0 };
         let view = (part(axis.view.lo()), part(axis.view.hi()));
-        self.waterfall.paint(ui, rect, view, self.s.colormap, out.wf_range.0, out.wf_range.1);
+        let levels = if self.s.auto_range { Levels::Auto } else { Levels::Manual(self.s.wf_min_db, self.s.wf_max_db) };
+        self.waterfall.paint(ui, rect, view, self.s.colormap, levels);
 
         let resp = ui.interact(rect, ui.make_persistent_id("waterfall"), Sense::click_and_drag());
         #[cfg(test)]
@@ -468,7 +467,7 @@ impl RustyAirSdrApp {
             painter.line_segment([pos2(x, rect.top()), pos2(x, rect.bottom())], Stroke::new(1.0, marker));
         }
         paint_center_arrow(&painter, rect, axis.x(band.center));
-        paint_scales(&painter, rect, self.s.colormap, out.wf_range, super::SPECTRUM_FPS, ui.ctx().pixels_per_point());
+        paint_scales(&painter, rect, self.s.colormap, levels, super::SPECTRUM_FPS, ui.ctx().pixels_per_point());
         if !snap.running {
             let msg = match (self.engine.is_ok(), self.engine.error()) {
                 (false, Some(_)) => "No engine. Press Start to try again.",

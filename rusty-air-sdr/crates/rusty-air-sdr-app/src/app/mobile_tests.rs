@@ -350,3 +350,17 @@ fn the_spectrum_header_has_the_desktop_switches() {
     h.run();
     assert!(h.query_by_label("Peak hold").is_some());
 }
+
+#[test]
+fn phone_waterfall_keeps_a_carrier_across_gain_changes() {
+    let mut rig = Rig::new();
+    for gain in [0.0, 20.0, 0.0] {
+        let db = &mut Arc::make_mut(&mut rig.app.snap).spectrum;
+        db.fill(-95.0 + gain);
+        db[2600] += 18.0;
+        rig.run(vec![]);
+        let (cols, width) = rig.app.waterfall.shown();
+        assert!(cols.contains(&2600) && width <= 390);
+        assert_eq!(rig.app.waterfall.lit_columns(), 1);
+    }
+}

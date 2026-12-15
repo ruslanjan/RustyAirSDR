@@ -150,13 +150,19 @@ fn color_row(db: &[f32], lut: &[Color32; 256], min_db: f32, max_db: f32, out: &m
     );
 }
 
+mod contrast;
+pub use contrast::Levels;
+use contrast::Contrast;
+
 /// The waterfall widget state.
 pub struct Waterfall {
     ring: Ring,
     texture: Option<TextureHandle>,
     last_seq: Option<u64>,
-    /// (map, min, max) of the colours in the texture.
-    colored: Option<(ColorMap, f32, f32)>,
+    colored: Option<(ColorMap, Levels)>,
+    contrast: Contrast,
+    #[cfg(test)]
+    lit: usize,
     lut: [Color32; 256],
     full_upload: bool,
     scratch: Vec<Color32>,
@@ -175,6 +181,9 @@ impl Default for Waterfall {
             texture: None,
             last_seq: None,
             colored: None,
+            contrast: Contrast::default(),
+            #[cfg(test)]
+            lit: 0,
             lut: ColorMap::Turbo.lut(),
             full_upload: true,
             scratch: Vec::new(),
@@ -196,6 +205,11 @@ pub fn view_columns(width: usize, lo: f64, hi: f64) -> Range<usize> {
 }
 
 impl Waterfall {
+    #[cfg(test)]
+    pub fn lit_columns(&self) -> usize {
+        self.lit
+    }
+
     /// Columns of the history.
     pub fn width(&self) -> usize {
         self.ring.width()
@@ -241,12 +255,25 @@ impl Waterfall {
     }
 
     /// Colour the part of a row that is on the screen.
-    fn render_row(&mut self, stored: usize, lo: f32, hi: f32) {
+    fn render_row(&mut self, stored: usize, levels: Levels) {
         let (cols, tex_w) = self.shown.clone();
-        let row = self.active().stored_row(stored);
+        let ring = match &self.fine {
+            Some(f) if self.fine_on => &f.ring,
+            _ => &self.ring,
+        };
+        let row = ring.stored_row(stored);
         let part = row.get(cols).unwrap_or(row);
-        color_row(&reduce_max(part, tex_w), &self.lut, lo, hi, &mut self.scratch);
+        let pixels = match levels {
+            Levels::Manual(..) => reduce_max(part, tex_w),
+            Levels::Auto => self.contrast.pixels(row, part, tex_w),
+        };
+        let (lo, hi) = levels.range();
+        color_row(&pixels, &self.lut, lo, hi, &mut self.scratch);
         self.scratch.resize(tex_w, Color32::BLACK);
+        #[cfg(test)]
+        {
+            self.lit = self.scratch.iter().filter(|&&c| c != self.lut[0]).count();
+        }
     }
 
     /// Add the spectrum of the whole band as a row if `seq` is new. Returns
@@ -283,10 +310,10 @@ impl Waterfall {
             f.push(&row, spectrum.len(), d);
         }
         if !self.full_upload
-            && let (true, Some((_, lo, hi))) = (self.texture.is_some(), self.colored)
+            && let (true, Some((_, levels))) = (self.texture.is_some(), self.colored)
         {
             let head = self.active().head();
-            self.render_row(head, lo, hi);
+            self.render_row(head, levels);
             let img = ColorImage::new([self.shown.1, 1], std::mem::take(&mut self.scratch));
             if let Some(tex) = self.texture.as_mut() {
                 tex.set_partial([0, head], img, TextureOptions::LINEAR);
@@ -296,14 +323,18 @@ impl Waterfall {
     }
 
     fn upload(&mut self, ui: &Ui) {
-        let Some((_, lo, hi)) = self.colored else {
+        let Some((_, levels)) = self.colored else {
             return;
         };
         let (w, h) = (self.shown.1, self.active().height());
-        let mut px = Vec::with_capacity(w * h);
-        for r in 0..h {
-            self.render_row(r, lo, hi);
-            px.extend_from_slice(&self.scratch);
+        // Replay the display filter oldest first, even when the ring wraps.
+        self.contrast.reset();
+        let head = self.active().head();
+        let mut px = vec![Color32::BLACK; w * h];
+        for age in (0..h).rev() {
+            let r = (head + age) % h;
+            self.render_row(r, levels);
+            px[r * w..(r + 1) * w].copy_from_slice(&self.scratch);
         }
         let img = ColorImage::new([w, h], px);
         match &mut self.texture {
@@ -316,7 +347,7 @@ impl Waterfall {
     /// Draw into `rect` the part `view` of the band (fractions of the band,
     /// low and high edge). The history has one row per physical pixel of
     /// height, and the texture at most one column per pixel of width.
-    pub fn paint(&mut self, ui: &Ui, rect: Rect, view: (f64, f64), map: ColorMap, min_db: f32, max_db: f32) {
+    pub fn paint(&mut self, ui: &Ui, rect: Rect, view: (f64, f64), map: ColorMap, levels: Levels) {
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, Color32::BLACK);
         if rect.width() < 1.0 || rect.height() < 1.0 {
@@ -346,15 +377,11 @@ impl Waterfall {
             self.shown = shown;
             self.full_upload = true;
         }
-        let recolor = match self.colored {
-            Some((m, lo, hi)) => m != map || (lo - min_db).abs() >= 1.0 || (hi - max_db).abs() >= 1.0,
-            None => true,
-        };
-        if recolor {
+        if self.colored != Some((map, levels)) {
             if self.colored.map(|c| c.0) != Some(map) {
                 self.lut = map.lut();
             }
-            self.colored = Some((map, min_db, max_db));
+            self.colored = Some((map, levels));
             self.full_upload = true;
         }
         if self.full_upload || self.texture.is_none() {

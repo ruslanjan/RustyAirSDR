@@ -43,6 +43,7 @@ impl CdrReceiver {
             };
             if !ps.header_ok {
                 s.sub_bad += 1;
+                self.sound_lost(id);
                 continue;
             }
             s.sub_ok += 1;
@@ -79,6 +80,13 @@ impl CdrReceiver {
                 self.out_log.push(format!("CDR text: {t}"));
             }
             self.service_decode(id);
+            if ps.sf.has_audio && !ps.audio_ok && ps.sf.audio.is_empty() {
+                // the audio section's header failed its CRC: the units of this logical frame are lost
+                self.sound_lost(id);
+            } else {
+                let damaged = damaged_units(ps, &self.bad_bytes);
+                self.sound_units(id, &ps.sf.audio, &damaged);
+            }
         }
     }
 
@@ -128,7 +136,7 @@ impl CdrReceiver {
         if s.audio {
             d = d
                 .field("audio units per logical frame", s.audio_units)
-                .field("audio codec", "DRA+ (not decoded: the units are counted)");
+                .field("audio codec", "DRA+ (the DRA core is decoded, not the DRA+ band extension)");
         }
         self.out_decodes.push(d);
         self.decodes += 1;
@@ -356,7 +364,7 @@ impl CdrReceiver {
         self.n_in += x.len() as i64;
         // the analogue FM programme in the middle of the hybrid modes (or of a plain FM station while searching)
         let hybrid = self.lay.as_ref().is_some_and(|l| l.spec.inner_khz > 0);
-        if self.analog_on && (hybrid || !self.locked) {
+        if self.analog_on && (hybrid || !self.locked) && !self.digital_was {
             self.a_rs.process(&self.buf[start..], &mut self.a_bb);
             if self.mirror {
                 for v in self.a_bb.iter_mut() {
@@ -377,9 +385,9 @@ impl CdrReceiver {
     }
 
     pub(super) fn clear(&mut self) {
-        let a = self.analog_on;
+        let (a, d, p) = (self.analog_on, self.digital_on, self.service_pick);
         *self = Self::new();
-        self.analog_on = a;
+        (self.analog_on, self.digital_on, self.service_pick) = (a, d, p);
     }
 }
 
@@ -408,10 +416,7 @@ impl Receiver for CdrReceiver {
                 text: l + "\n",
             });
         }
-        if !self.pcm.is_empty() {
-            push_audio(out, 48_000, 1, &self.pcm);
-            self.pcm.clear();
-        }
+        self.sound_output(out);
     }
 
     fn status(&self) -> RxStatus {
@@ -428,7 +433,7 @@ impl Receiver for CdrReceiver {
                 self.svc.len(),
                 t.blocks_ok,
                 t.blocks_bad
-            )
+            ) + &self.sound_status()
         };
         RxStatus {
             locked: t.state >= 2,
@@ -444,14 +449,19 @@ impl Receiver for CdrReceiver {
     }
 
     fn params(&self) -> Vec<Param> {
-        vec![Param::bool(
+        let mut p = self.sound_params();
+        p.push(Param::bool(
             "analog",
-            "Analogue FM programme (hybrid modes)",
+            "Analogue FM programme (hybrid modes, when there is no digital audio)",
             self.analog_on,
-        )]
+        ));
+        p
     }
 
     fn set_param(&mut self, key: &str, value: &str) -> Result<()> {
+        if self.set_sound_param(key, value)? {
+            return Ok(());
+        }
         match key {
             "analog" => {
                 Param::bool("analog", "", false).kind.check(value)?;
@@ -461,4 +471,16 @@ impl Receiver for CdrReceiver {
             _ => Err(Error::Unsupported(format!("no setting \"{key}\""))),
         }
     }
+}
+
+/// Per audio unit of `ps`: true when any of its bytes lies in `bad` (byte ranges of the service multiplex frame whose LDPC code
+/// word failed). The units carry no CRC, so such a unit is concealed, never decoded.
+pub(crate) fn damaged_units(ps: &ParsedSubFrame, bad: &[(usize, usize)]) -> Vec<bool> {
+    ps.audio_spans
+        .iter()
+        .map(|&(s, e)| {
+            let (s, e) = (ps.at + s, ps.at + e);
+            bad.iter().any(|&(bs, be)| bs < e && s < be)
+        })
+        .collect()
 }

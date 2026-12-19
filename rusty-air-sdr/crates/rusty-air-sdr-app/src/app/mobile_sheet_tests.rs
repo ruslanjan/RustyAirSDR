@@ -172,3 +172,32 @@ fn phone_can_enable_ai_voice_for_digital_speech() {
     assert!(s.master && s.neural);
     h.get_by_label("AI strength");
 }
+
+/// CDR's sound settings (which audio service, digital DRA sound on or off, the analogue programme) are on the phone: in the Decodes
+/// tab's Settings, inside the screen and finger sized, and a tap changes the mode's setting.
+#[test]
+fn cdr_sound_settings_on_the_phone() {
+    let mut app = new_app();
+    app.s.mode = ModeId("cdr");
+    let params = rusty_air_sdr_modes::registry::receiver(ModeId("cdr")).expect("cdr is built").params();
+    app.snap = Arc::new(Snapshot { running: true, mode: Some(ModeId("cdr")), params, ..Snapshot::default() });
+    let mut h = harness(app, PHONE);
+    h.run();
+    h.get_by_label("Decodes").click();
+    h.run();
+    h.get_by_label("Settings (3)").click();
+    h.run();
+    // each setting is named twice (its label and its control)
+    for label in ["Audio service (in the order of the multiplex)", "Digital audio (DRA)"] {
+        for n in h.get_all_by_label(label) {
+            let r = n.rect();
+            assert!(r.left() >= 0.0 && r.right() <= PHONE.x + 0.5 && r.bottom() <= PHONE.y, "{label}: {r:?}");
+        }
+    }
+    let d = h.get_all_by_label("Digital audio (DRA)").max_by(|a, b| a.rect().height().total_cmp(&b.rect().height())).unwrap();
+    assert!(d.rect().height() >= 18.0, "{:?}", d.rect());
+    d.click();
+    h.run();
+    let s = &h.state().0.s;
+    assert_eq!(s.params.get("cdr").and_then(|p| p.get("digital")).map(String::as_str), Some("false"));
+}

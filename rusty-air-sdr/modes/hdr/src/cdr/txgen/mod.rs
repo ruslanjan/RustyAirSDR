@@ -38,6 +38,9 @@ pub struct CdrGenConfig {
     pub snr_db: f64,
     pub cfo_hz: f64,
     pub seed: u32,
+    /// Audio units for the first service (each a DRA frame and DRA+ extension bytes, 24 kHz: 15 to a logical frame), sent in a loop
+    /// and padded with zeros to the unit size; None: filler bytes.
+    pub dra_units: Option<Arc<Vec<Vec<u8>>>>,
 }
 
 impl Default for CdrGenConfig {
@@ -54,6 +57,7 @@ impl Default for CdrGenConfig {
             snr_db: 25.0,
             cfo_hz: 0.0,
             seed: 1,
+            dra_units: None,
         }
     }
 }
@@ -220,10 +224,18 @@ impl CdrTransmitter {
                 .wrapping_add(id.wrapping_mul(104_729))
                 .wrapping_add(self.frame_no.wrapping_mul(31))
                 .wrapping_add(i as u32);
+            let data = match (&self.cfg.dra_units, id) {
+                (Some(d), 1) if !d.is_empty() => {
+                    let mut u = d[(self.frame_no as usize * units + i) % d.len()].clone();
+                    u.resize(n.max(u.len()), 0);
+                    u
+                }
+                _ => filler(n, seed),
+            };
             s.audio.push(AudioUnit {
                 stream: 0,
                 rel_time: i as u32 * ticks,
-                data: filler(n, seed),
+                data,
             });
         }
         s
@@ -233,7 +245,12 @@ impl CdrTransmitter {
         let p = &self.plan;
         let mut subs = vec![
             // 1024 samples at 48 kHz = 480 x 1/22500 s; at 32 kHz 720
-            sub_frame_bytes(&self.audio_sub_frame(&p.stream_a, p.rate_a, 30, 480, 1)),
+            // 1024 samples at 24 kHz = 960 ticks: the real DRA units of a test
+            if self.cfg.dra_units.is_some() {
+                sub_frame_bytes(&self.audio_sub_frame(&p.stream_a, p.rate_a, 15, 960, 1))
+            } else {
+                sub_frame_bytes(&self.audio_sub_frame(&p.stream_a, p.rate_a, 30, 480, 1))
+            },
             sub_frame_bytes(&self.audio_sub_frame(&p.stream_b, p.rate_b, 20, 720, 2)),
         ];
         if self.cfg.text_service {

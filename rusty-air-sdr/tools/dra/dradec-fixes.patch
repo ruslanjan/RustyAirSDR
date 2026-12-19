@@ -1,0 +1,21 @@
+--- a/dradec.c
++++ b/dradec.c
+@@ -12292,8 +12292,8 @@
+ 	g_fWinCoeffesLongBrief2Short,
+ 
+ 	g_fWinCoeffesShortShort2Short,
+-	g_fWinCoeffesShortShort2Brief,
+ 	g_fWinCoeffesShortBrief2Brief,
++	g_fWinCoeffesShortShort2Brief,
+ 	g_fWinCoeffesShortBrief2Short,
+ };
+ 
+@@ -13050,7 +13050,7 @@
+ 		{
+ 			int nStart = pCluster->nBin0 + pCluster->nBlockNum * pFreqBandEdgeTable->table[ba];
+ 			int nEnd = pCluster->nBin0 + pCluster->nBlockNum * pFreqBandEdgeTable->table[ba + 1];
+-			float fStep = g_fQStepTableJic[ba];
++			float fStep = g_fQStepTableJic[pCluster->stBands[ba].nJicStepIndex];
+ 			for (int bin = nStart; bin < nEnd; bin++)
+ 			{
+ 				pChannel->fFactor[bin] = (pSrcChannel->fFactor[bin] * fStep);

@@ -63,6 +63,14 @@ pub struct CdrReceiver {
     pub(super) a_x: Vec<f32>,
     pub(super) a_y: Vec<f32>,
     pub(super) pcm: Vec<f32>,
+    // digital sound (DRA) of the chosen audio service
+    pub(super) sound: CdrSound,
+    pub(super) digital_on: bool,
+    pub(super) digital_was: bool,
+    pub(super) service_pick: usize,
+    pub(super) playing_id: Option<u16>,
+    /// Bytes of the current service multiplex frame that lie in an LDPC code word that failed (start, end).
+    pub(super) bad_bytes: Vec<(usize, usize)>,
 }
 
 impl Default for CdrReceiver {
@@ -134,6 +142,12 @@ impl CdrReceiver {
             a_x: Vec::new(),
             a_y: Vec::new(),
             pcm: Vec::new(),
+            sound: CdrSound::new(),
+            digital_on: true,
+            digital_was: false,
+            service_pick: 0,
+            playing_id: None,
+            bad_bytes: Vec::new(),
         };
         r.start_search(0);
         r

@@ -138,6 +138,11 @@ pub struct ParsedSubFrame {
     pub data_ok: bool,
     pub len: usize,
     pub sf: MuxSubFrame,
+    /// Where this sub-frame starts in the service multiplex frame (bytes).
+    pub at: usize,
+    /// Per audio unit of `sf.audio`: its bytes in this sub-frame (start, end). The units have no CRC of their own, so the receiver
+    /// uses these to drop units that lie in an LDPC code word that failed.
+    pub audio_spans: Vec<(usize, usize)>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -249,6 +254,7 @@ pub(super) fn parse_sub_frame(d: &[u8], out: &mut ParsedSubFrame) {
                     rel_time,
                     data,
                 });
+                out.audio_spans.push((at + u - len, at + u));
             }
         }
         at += a_len;
@@ -319,6 +325,7 @@ pub fn parse_service_frame(d: &[u8]) -> Option<ServiceFrame> {
     for &len in &out.h.sub_lens {
         let mut p = ParsedSubFrame {
             len,
+            at,
             ..Default::default()
         };
         if at + len > d.len() {

@@ -394,6 +394,7 @@ impl CdrReceiver {
         let k = code.k();
         let mut info = vec![0u8; cw * k];
         let (mut iters, mut ok_words) = (0, 0);
+        self.bad_bytes.clear();
         for c in 0..cw {
             let r = code.decode(
                 &llr[c * LDPC_N..(c + 1) * LDPC_N],
@@ -406,6 +407,12 @@ impl CdrReceiver {
                 ok_words += 1;
             } else {
                 self.tel.blocks_bad += 1;
+                // the bytes of this code word's information bits (a byte across two words counts for both)
+                let (s, e) = (c * k / 8, ((c + 1) * k).div_ceil(8));
+                match self.bad_bytes.last_mut() {
+                    Some(l) if l.1 >= s => l.1 = e,
+                    _ => self.bad_bytes.push((s, e)),
+                }
             }
         }
         if ok_words > 0 {

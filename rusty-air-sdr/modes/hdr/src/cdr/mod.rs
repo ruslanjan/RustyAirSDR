@@ -3,11 +3,13 @@
 
 //! CDR, China Digital Radio (GY/T 268.1-2013 and GY/T 268.2-2013). Port of `core/src/cdr`.
 
+pub mod dra;
 pub mod ldpc;
 mod ldpc_tables;
 pub mod mux;
 pub mod phy;
 pub mod rx;
+pub mod sound;
 pub mod txgen;
 
 pub use rx::ID;

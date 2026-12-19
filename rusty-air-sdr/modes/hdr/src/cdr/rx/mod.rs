@@ -9,12 +9,13 @@
 //! sub-frame: beacon tracking (timing, carrier), OFDM symbols, scattered pilots interpolated in time and frequency, the system
 //! information (Viterbi, CRC-6); per logical frame (after undoing the sub-frame allocation): the service description channel
 //! (de-interleaving, Viterbi, descrambling, control multiplex frame) and the service data (de-interleaving of 5.7, LDPC, descrambling,
-//! service multiplex frame). The audio units are DRA+, a codec that is not decoded: they are counted. In the hybrid spectrum modes the
-//! analogue FM programme in the middle gives the sound.
+//! service multiplex frame). The sound is the DRA core of the chosen audio service's DRA+ units (cdr::dra, cdr::sound; the DRA+ band
+//! extension is not decoded) while they come; otherwise, in the hybrid spectrum modes, the analogue FM programme in the middle.
 
 use super::ldpc::{N as LDPC_N, ldpc, rate_text};
 use super::mux::*;
 use super::phy::*;
+use super::sound::CdrSound;
 use crate::util::{clean, push_audio};
 use num_complex::Complex64 as Cd;
 use rusty_air_sdr_core::{
@@ -430,5 +431,8 @@ pub fn state_text(s: i32) -> &'static str {
 mod cdr_receiver;
 mod cdr_receiver_apply_smct;
 mod cdr_receiver_process_subframe;
+mod cdr_receiver_sound;
 
 pub use cdr_receiver::*;
+#[cfg(test)]
+pub(crate) use cdr_receiver_apply_smct::damaged_units;

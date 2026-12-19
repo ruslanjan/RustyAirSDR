@@ -55,9 +55,16 @@ China Digital Radio, GY/T 268.1-2013 (physical layer) and GY/T 268.2-2013 (multi
   from the sync sequence, timing from its phase slope; beacon tracking of timing (with step following) and carrier; the mirrored
   spectrum is tried when nothing fits. Decodes: the network (name, country, frequencies), one per service (audio streams with
   sample rate, channels, bit rate, language; data types) and the text of data units of type 160. Tables `cdr_services` and
-  `cdr_signal`. In the hybrid spectrum modes the analog FM programme is the audio (setting `analog`). Fixed 8160-sample pieces.
+  `cdr_signal`. Fixed 8160-sample pieces.
+* **Sound** (`dra/`, `sound.rs`, `rx/cdr_receiver_sound.rs`): the DRA core of the chosen audio service (setting `service`, 1 to 8
+  in the order of the multiplex) is decoded by a Rust port of `dradec.c` (maliwen2015, MIT; FFT and IMDCT from FAAD2,
+  GPL-2.0-or-later) and played at 48 kHz stereo; lost or damaged frames repeat with a fade, then silence. Units have no CRC, so a
+  unit with a byte in a failed LDPC code word is concealed, never decoded; frames that would be over twice full scale are refused.
+  The DRA+ band extension (aux data) is not decoded. Setting `digital` off, or no digital
+  sound for 30 frames, plays the analog FM programme of the hybrid modes (setting `analog`). `tools/dra/README.md` describes the
+  check against the C (0 LSB) and the deliberate differences.
 * **Generator** (`txgen.rs`): any transmission mode, spectrum mode, constellation, LDPC rate and allocation; two audio services
-  (filler units, not DRA+), a text service, the analog FM host in the hybrid modes, noise and a carrier offset.
+  (filler units, or real DRA frames given in `dra_units`), a text service, the analog FM host in the hybrid modes, noise and a carrier offset.
 
 ## AM stereo, C-QUAM (`src/cquam.rs`)
 
@@ -113,8 +120,7 @@ Measured CDR thresholds (spectrum mode 1): QPSK 3/4 about 5.5 dB, QPSK 1/4 about
   `hdr_hdc`, replaced by `hdc/` and `sound.rs`) and the station span finder `hdr_find` (the receiver searches the band by itself
   instead).
 * **FM stereo of the HD Radio analog host**: the analog audio is mono.
-* **DRA+ (CDR sound)**: the C++ only loads it as an external plugin at run time, with no implementation in the tree, so it is not
-  ported (the units are counted and their streams described). `modes/cmmb` DRA is not reused.
+* **DRA+ band extension (CDR sound)**: only the DRA core is decoded (the C++ add-on decodes no more).
 * CDR: hierarchical modulation and unequal protection of the service data (reported in the `cdr_signal` table, not decoded, as
   in the C++); multi-frequency cooperation is shown but not followed; the ESG and emergency broadcasting payloads are not parsed.
 * The plots of the C++ screens (CDR constellation and channel plots, HD Radio spectrum overlay); HD Radio has a constellation

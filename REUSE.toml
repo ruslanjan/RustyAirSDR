@@ -580,3 +580,12 @@ path = [
 precedence = "closest"
 SPDX-FileCopyrightText = "Copyright (c) 2018-2023 Tomasz Lemiech (libacars); asn1c runtime Copyright (c) 2003-2017 Lev Walkin; see the header of each file"
 SPDX-License-Identifier = "MIT AND BSD-2-Clause"
+
+# Two changed lines of dradec.c (maliwen2015/ffmpeg_cavs_dra) with their context: the reference fixes of the DRA check.
+[[annotations]]
+path = [
+  "rusty-air-sdr/tools/dra/dradec-fixes.patch",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = "Copyright (c) 2021 maliwen2015"
+SPDX-License-Identifier = "MIT"

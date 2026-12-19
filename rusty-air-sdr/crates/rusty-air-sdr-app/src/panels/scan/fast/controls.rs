@@ -187,9 +187,6 @@ impl FastPanel {
 
     fn status_ui(&mut self, ui: &mut Ui) {
         let s = &self.snap;
-        if self.extras.dropped > 0 {
-            ui.colored_label(AMBER, format!("Identification skipped {} captures. Try a smaller range.", self.extras.dropped));
-        }
         if !s.running {
             if let Some(c) = s.restored_center {
                 ui.label(RichText::new(format!("Stopped after pass {}; the radio is back on {:.6} MHz.", s.pass, c / 1e6)).weak());

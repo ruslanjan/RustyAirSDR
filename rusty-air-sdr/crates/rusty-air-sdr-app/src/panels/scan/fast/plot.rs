@@ -255,7 +255,7 @@ impl FastPanel {
                 }
                 None => f,
             };
-            self.tune(cx, hz, &hint);
+            self.tune(cx, hz, &hint, best.map(|b| b.0));
         }
     }
 }

@@ -6,6 +6,7 @@
 
 use super::FastPanel;
 use super::controls::AMBER;
+use super::extras::Naming;
 use crate::panels::PanelCtx;
 use egui::{Color32, RichText, Ui};
 use rusty_air_sdr_scan::fastscan::{ChannelInfo, FastScanCmd};
@@ -44,6 +45,11 @@ pub(super) fn tune_mode(hz: f64, hint: &str) -> &'static str {
     }
 }
 
+/// The phone layout (the windows are sheets there).
+pub(super) fn phone(ui: &Ui) -> bool {
+    crate::widgets::sheet::area(ui.ctx()).is_some()
+}
+
 /// What a button of a row asks for.
 enum Act {
     Tune,
@@ -51,6 +57,7 @@ enum Act {
     Lock,
     Prio,
     Remove,
+    Name,
 }
 
 impl FastPanel {
@@ -76,8 +83,24 @@ impl FastPanel {
         if let Some(f) = unlock {
             self.command(FastScanCmd::Unlock(f));
         }
+        let (waiting, dropped) = (self.extras.waiting(), self.extras.dropped);
+        if waiting > 0 || dropped > 0 {
+            let mut t = format!("Naming signals: {waiting} waiting");
+            if dropped > 0 {
+                t.push_str(&format!(", {dropped} dropped (queue full): \"Name\" tries again"));
+            }
+            ui.label(RichText::new(t).weak());
+        }
+        // touch-sized "Name" on the phone
+        let touch_h = if phone(ui) { crate::widgets::phone_bar::TOUCH_H } else { 0.0 };
+        let can_name = self.snap.running && self.saved.identify;
         let mut act: Option<(Act, usize)> = None;
-        egui::ScrollArea::both().id_salt("fs-table").auto_shrink([false, false]).show(ui, |ui| {
+        let mut area = egui::ScrollArea::both().id_salt("fs-table").auto_shrink([false, false]);
+        if phone(ui) {
+            // inside the scrolling page: a list of its own height, about six rows
+            area = area.min_scrolled_height(320.0).max_height(320.0);
+        }
+        area.show(ui, |ui| {
             egui::Grid::new("fs-channels").striped(true).num_columns(HEADERS.len()).spacing([14.0, 3.0]).show(ui, |ui| {
                 for h in HEADERS {
                     ui.label(RichText::new(h).strong());
@@ -90,16 +113,38 @@ impl FastPanel {
                         self.selected = Some(h.id);
                         act = Some((Act::Tune, i));
                     }
-                    let label = self.extras.label_at(h.freq_hz);
-                    let ty = match label.filter(|l| !l.name.is_empty()) {
+                    let naming = self.extras.naming(h.id);
+                    let label = self.extras.label(h.id);
+                    let mut ty = match label.filter(|l| !l.name.is_empty()) {
                         Some(l) => format!("{}: {}", c.type_text(), l.name),
                         None if label.is_some() => format!("Unknown ({})", c.type_text()),
                         None => c.type_text().to_string(),
                     };
-                    let r = if c.reliable() { ui.label(ty) } else { ui.label(RichText::new(ty).color(AMBER)) };
-                    if let Some(l) = label {
-                        r.on_hover_text(&l.headline);
+                    match naming {
+                        Some(Naming::Waiting) => ty.push_str(" (naming...)"),
+                        Some(Naming::Again) => ty.push_str(" (to name)"),
+                        Some(Naming::Missed(_)) => ty.push_str(" (not named)"),
+                        _ => {}
                     }
+                    // "Name" sits beside the type, so the phone shows it without scrolling sideways
+                    ui.horizontal(|ui| {
+                        let r = if c.reliable() && !matches!(naming, Some(Naming::Missed(_))) { ui.label(ty) } else { ui.label(RichText::new(ty).color(AMBER)) };
+                        match naming {
+                            Some(Naming::Done(l)) => {
+                                r.on_hover_text(&l.headline);
+                            }
+                            Some(Naming::Missed(why)) => {
+                                r.on_hover_text(why);
+                            }
+                            _ => {}
+                        }
+                        if can_name && h.active && matches!(naming, Some(Naming::Done(_) | Naming::Missed(_))) {
+                            let b = egui::Button::new("Name").small().min_size(egui::vec2(0.0, touch_h));
+                            if ui.add(b).on_hover_text("Name the signal again: the sweep stays on it the next time it is on the air").clicked() {
+                                act = Some((Act::Name, i));
+                            }
+                        }
+                    });
                     ui.label(format!("{} sweeps, {:.0}%", c.sweeps, c.presence * 100.0));
                     ui.label(format!("{:.1}", h.bw_hz / 1e3));
                     ui.label(format!("{:.1}", h.peak_db));
@@ -130,6 +175,7 @@ impl FastPanel {
                         if ui.small_button("x").on_hover_text("Remove the row (it comes back if the signal does)").clicked() {
                             act = Some((Act::Remove, i));
                         }
+
                     });
                     ui.end_row();
                 }
@@ -141,7 +187,7 @@ impl FastPanel {
         let Some((a, i)) = act else { return };
         let h = rows[i].hit;
         match a {
-            Act::Tune => self.tune(cx, h.freq_hz, &rows[i].hint),
+            Act::Tune => self.tune(cx, h.freq_hz, &rows[i].hint, Some(h.id)),
             Act::Save => self.save_hit(cx, &h),
             Act::Lock => self.command(FastScanCmd::Lock(h.id)),
             Act::Prio if h.priority => {
@@ -150,6 +196,10 @@ impl FastPanel {
             }
             Act::Prio => self.command(FastScanCmd::Prio(h.id)),
             Act::Remove => self.command(FastScanCmd::Remove(h.id)),
+            Act::Name => {
+                self.extras.again(h.id);
+                self.command(FastScanCmd::Identify(h.id));
+            }
         }
     }
 }

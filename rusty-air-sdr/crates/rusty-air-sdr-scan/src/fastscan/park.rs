@@ -15,9 +15,17 @@
 //!   [`Capture::RecordChunk`] pieces. The app writes them to an IQ file.
 //!
 //! The parts here are pure: the tap calls [`Park::after_step`] after each
-//! step with the hit events of the step and its samples.
+//! step with the hit events of the step and its samples. While the scan
+//! stays, the tap gives it every sample of the source, so the samples of a
+//! capture are consecutive ones; a retune that the scan did not ask for
+//! ends it ([`Park::interrupt`]).
+//!
+//! No signal is left unnamed in silence: a new hit that comes while another
+//! is being named waits for the next time its step is measured, a capture
+//! that times out or is interrupted is told with
+//! [`Capture::NotIdentified`], and [`Park::again`] names a hit once more.
 
-use super::hits::HitEvent;
+use super::hits::{Hit, HitEvent};
 use rusty_air_sdr_core::Complex32;
 
 /// What the user asked for.
@@ -41,12 +49,22 @@ impl Default for ParkConfig {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Capture {
     Identify {
+        /// The scan ([`Park::session`]) and the hit id: the key of the name.
+        session: u64,
+        hit: u64,
         freq_hz: f64,
         bw_hz: f64,
         /// The centre and rate of `samples`.
         centre_hz: f64,
         rate_hz: f64,
         samples: Vec<Complex32>,
+    },
+    /// A hit that is not named this time, and why.
+    NotIdentified {
+        session: u64,
+        hit: u64,
+        freq_hz: f64,
+        why: String,
     },
     RecordStart {
         hit: u64,
@@ -65,6 +83,8 @@ pub enum Capture {
 
 /// Most identify captures kept as "asked" (their frequencies).
 const MAX_ASKED: usize = 2000;
+/// Most hits that wait to be named.
+const MAX_PENDING: usize = 256;
 /// A step is left after this long, identification or not.
 const ID_TIMEOUT_S: f64 = 5.0;
 
@@ -106,14 +126,28 @@ impl Rec {
     }
 }
 
+/// The identification that runs: the hit, since when, the samples.
+#[derive(Debug)]
+struct IdNow {
+    hit: u64,
+    freq_hz: f64,
+    bw_hz: f64,
+    since: f64,
+    buf: Vec<Complex32>,
+}
+
 /// See the module text.
 #[derive(Debug, Default)]
 pub struct Park {
     pub cfg: ParkConfig,
     /// Frequencies already sent to the identifier.
     asked: Vec<f64>,
-    /// Identification: the hit (freq, bw), since, the samples.
-    id: Option<(f64, f64, f64, Vec<Complex32>)>,
+    /// Identification now.
+    id: Option<IdNow>,
+    /// Hits to name when their step is measured next (by id).
+    pending: Vec<u64>,
+    /// Which scan of the tap this is (a new start counts up).
+    pub session: u64,
     recs: Vec<Rec>,
     rec_since: f64,
 }
@@ -129,38 +163,31 @@ impl Park {
     }
 
     /// After a step: start or go on with an identification or recordings.
+    /// `seen`: the hits of [`Park::pending`] that are on the air in this step.
     /// Returns the captures to send and true when the scan stays.
-    pub fn after_step(&mut self, ev: &[HitEvent], x: &[Complex32], centre_hz: f64, rate_hz: f64, now: f64) -> (Vec<Capture>, bool) {
+    pub fn after_step(&mut self, ev: &[HitEvent], seen: &[Hit], x: &[Complex32], centre_hz: f64, rate_hz: f64, now: f64) -> (Vec<Capture>, bool) {
         let mut out = Vec::new();
         if rate_hz <= 0.0 {
             return (out, false);
         }
-        if self.cfg.identify && self.id.is_none() && self.recs.is_empty() {
-            for e in ev {
-                let HitEvent::Start(h) = e else { continue };
-                if self.asked.iter().any(|f| (f - h.freq_hz).abs() < 5000f64.max(0.5 * h.bw_hz)) {
-                    continue;
-                }
-                self.id = Some((h.freq_hz, h.bw_hz, now, Vec::new()));
-                break;
-            }
+        if self.cfg.identify {
+            self.pick(ev, seen, now);
         }
-        if let Some((f, bw, since, buf)) = self.id.as_mut() {
-            buf.extend_from_slice(x);
+        if let Some(id) = self.id.as_mut() {
+            id.buf.extend_from_slice(x);
             let want = (id_seconds(rate_hz) * rate_hz) as usize;
-            if buf.len() >= want || now - *since > ID_TIMEOUT_S {
-                let (f, bw) = (*f, *bw);
-                let samples = std::mem::take(buf);
-                self.id = None;
-                if self.asked.len() >= MAX_ASKED {
-                    self.asked.remove(0);
-                }
-                self.asked.push(f);
-                if samples.len() >= want / 2 {
-                    out.push(Capture::Identify { freq_hz: f, bw_hz: bw, centre_hz, rate_hz, samples });
-                }
-            } else {
+            if id.buf.len() < want && now - id.since <= ID_TIMEOUT_S {
                 return (out, true);
+            }
+            let mut id = self.id.take().expect("set");
+            id.buf.truncate(want);
+            self.mark_asked(id.freq_hz);
+            let (session, hit, freq_hz) = (self.session, id.hit, id.freq_hz);
+            if id.buf.len() >= want / 2 {
+                out.push(Capture::Identify { session, hit, freq_hz, bw_hz: id.bw_hz, centre_hz, rate_hz, samples: id.buf });
+            } else {
+                let why = format!("only {:.2} s of samples in {ID_TIMEOUT_S} s", id.buf.len() as f64 / rate_hz);
+                out.push(Capture::NotIdentified { session, hit, freq_hz, why });
             }
         }
         if self.cfg.record {
@@ -204,17 +231,86 @@ impl Park {
         (out, stay)
     }
 
-    /// The scan stopped: end the recordings.
+    /// Start an identification with a new hit of this step, or with a
+    /// waiting one that was measured again in it. The other new hits wait.
+    fn pick(&mut self, ev: &[HitEvent], seen: &[Hit], now: f64) {
+        let new = ev.iter().filter_map(|e| if let HitEvent::Start(h) = e { Some(h) } else { None });
+        for h in new.chain(seen) {
+            if self.id.as_ref().is_some_and(|i| i.hit == h.id) {
+                continue;
+            }
+            let asked = self.asked.iter().any(|f| (f - h.freq_hz).abs() < 5000f64.max(0.5 * h.bw_hz));
+            let waits = self.pending.contains(&h.id);
+            if (asked && !waits) || self.id.is_some() || !self.recs.is_empty() {
+                if !asked && !waits {
+                    if self.pending.len() >= MAX_PENDING {
+                        self.pending.remove(0);
+                    }
+                    self.pending.push(h.id);
+                }
+                continue;
+            }
+            self.pending.retain(|&p| p != h.id);
+            self.id = Some(IdNow { hit: h.id, freq_hz: h.freq_hz, bw_hz: h.bw_hz, since: now, buf: Vec::new() });
+        }
+    }
+
+    fn mark_asked(&mut self, f: f64) {
+        if self.asked.len() >= MAX_ASKED {
+            self.asked.remove(0);
+        }
+        self.asked.push(f);
+    }
+
+    /// The hits that wait to be named (ids), to look for in each step.
+    pub fn pending(&self) -> &[u64] {
+        &self.pending
+    }
+
+    /// Name the hit `hit` at `freq_hz` once more, the next time its step is
+    /// measured while it is on the air.
+    pub fn again(&mut self, hit: u64, freq_hz: f64) {
+        self.asked.retain(|f| (f - freq_hz).abs() >= 5000.0);
+        if !self.pending.contains(&hit) {
+            self.pending.push(hit);
+        }
+    }
+
+    /// The hit `hit` is gone for good (removed, locked): do not wait for it.
+    pub fn forget(&mut self, hit: u64) {
+        self.pending.retain(|&p| p != hit);
+    }
+
+    /// The source moved away while the scan stayed: the samples are no
+    /// longer consecutive. The identification waits for the next look and
+    /// the recordings end.
+    pub fn interrupt(&mut self) -> Vec<Capture> {
+        let mut out = Vec::new();
+        if let Some(id) = self.id.take() {
+            out.push(Capture::NotIdentified { session: self.session, hit: id.hit, freq_hz: id.freq_hz, why: "the radio was retuned: tried again at the next look".into() });
+            if !self.pending.contains(&id.hit) {
+                self.pending.push(id.hit);
+            }
+        }
+        out.extend(self.recs.drain(..).map(|r| Capture::RecordEnd { hit: r.hit }));
+        out
+    }
+
+    /// The scan stopped: end the recordings; a hit being named is told.
     pub fn stop(&mut self) -> Vec<Capture> {
-        self.id = None;
-        self.recs.drain(..).map(|r| Capture::RecordEnd { hit: r.hit }).collect()
+        let mut out = Vec::new();
+        if let Some(id) = self.id.take() {
+            out.push(Capture::NotIdentified { session: self.session, hit: id.hit, freq_hz: id.freq_hz, why: "the scan stopped".into() });
+        }
+        self.pending.clear();
+        out.extend(self.recs.drain(..).map(|r| Capture::RecordEnd { hit: r.hit }));
+        out
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fastscan::Hit;
 
     fn hit(id: u64, f: f64) -> Hit {
         Hit { id, freq_hz: f, bw_hz: 12_500.0, ..Hit::default() }
@@ -225,25 +321,26 @@ mod tests {
         let mut p = Park::new(ParkConfig { identify: true, ..ParkConfig::default() });
         let rate = 100_000.0;
         let x = vec![Complex32::new(0.1, 0.0); 20_000];
-        let (c, stay) = p.after_step(&[HitEvent::Start(hit(1, 446e6))], &x, 446.01e6, rate, 0.0);
+        let (c, stay) = p.after_step(&[HitEvent::Start(hit(1, 446e6))], &[], &x, 446.01e6, rate, 0.0);
         assert!(stay && c.is_empty());
         // 2 s at 100 kS/s, as long as the identifier panel's capture
         for i in 1..9 {
-            let (c, stay) = p.after_step(&[], &x, 446.01e6, rate, i as f64 * 0.2);
+            let (c, stay) = p.after_step(&[], &[], &x, 446.01e6, rate, i as f64 * 0.2);
             assert!(stay && c.is_empty());
         }
-        let (c, stay) = p.after_step(&[], &x, 446.01e6, rate, 1.8);
+        let (c, stay) = p.after_step(&[], &[], &x, 446.01e6, rate, 1.8);
         assert!(!stay);
         match &c[0] {
-            Capture::Identify { freq_hz, samples, rate_hz, .. } => {
+            Capture::Identify { freq_hz, samples, rate_hz, hit, .. } => {
                 assert_eq!(*freq_hz, 446e6);
+                assert_eq!(*hit, 1);
                 assert_eq!(samples.len(), 200_000);
                 assert_eq!(*rate_hz, rate);
             }
             x => panic!("{x:?}"),
         }
         // the same signal again: no new identification
-        let (c, stay) = p.after_step(&[HitEvent::Start(hit(2, 446.001e6))], &x, 446.01e6, rate, 2.0);
+        let (c, stay) = p.after_step(&[HitEvent::Start(hit(2, 446.001e6))], &[], &x, 446.01e6, rate, 2.0);
         assert!(!stay && c.is_empty());
     }
 
@@ -258,19 +355,19 @@ mod tests {
                 Complex32::new(ph.cos() as f32, ph.sin() as f32)
             })
             .collect();
-        let (c, stay) = p.after_step(&[HitEvent::Start(hit(7, 100.02e6))], &x, 100e6, rate, 0.0);
+        let (c, stay) = p.after_step(&[HitEvent::Start(hit(7, 100.02e6))], &[], &x, 100e6, rate, 0.0);
         assert!(stay);
         assert_eq!(c[0], Capture::RecordStart { hit: 7, freq_hz: 100.02e6, rate_hz: 10_000.0 });
         let Capture::RecordChunk { iq, .. } = &c[1] else { panic!() };
         assert_eq!(iq.len(), 1000);
         assert!(iq[10..].iter().all(|s| (s.norm() - 1.0).abs() < 0.01), "the tone is at 0 Hz");
-        let (c, stay) = p.after_step(&[HitEvent::End(hit(7, 100.02e6))], &x, 100e6, rate, 0.5);
+        let (c, stay) = p.after_step(&[HitEvent::End(hit(7, 100.02e6))], &[], &x, 100e6, rate, 0.5);
         assert!(!stay);
         assert_eq!(c, vec![Capture::RecordEnd { hit: 7 }]);
         // the longest stay ends the recordings
         let mut p = Park::new(ParkConfig { record: true, max_park_s: 1.0, ..ParkConfig::default() });
-        p.after_step(&[HitEvent::Start(hit(1, 100e6))], &x, 100e6, rate, 0.0);
-        let (c, stay) = p.after_step(&[], &x, 100e6, rate, 2.0);
+        p.after_step(&[HitEvent::Start(hit(1, 100e6))], &[], &x, 100e6, rate, 0.0);
+        let (c, stay) = p.after_step(&[], &[], &x, 100e6, rate, 2.0);
         assert!(!stay && c.contains(&Capture::RecordEnd { hit: 1 }));
         assert!(p.stop().is_empty());
     }

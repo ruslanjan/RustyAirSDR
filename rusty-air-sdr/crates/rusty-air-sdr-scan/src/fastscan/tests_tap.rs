@@ -13,14 +13,20 @@ use std::sync::atomic::{AtomicU64, Ordering};
 const RATE: f64 = 2.4e6;
 const BLOCK: usize = 16384;
 
-struct World {
+pub(super) struct World {
+    /// Samples per block and the rate of the radio.
+    pub(super) len: usize,
+    pub(super) rate: f64,
+    /// Every sample given to the tap, when `keep` is on.
+    pub(super) keep: bool,
+    pub(super) kept: Vec<Complex32>,
     tones: Vec<(f64, f32)>,
-    centre: f64,
+    pub(super) centre: f64,
     offset: f64,
     /// The radio follows `SetCenter`.
     retunes: bool,
     /// Samples after a retune that are still of the old centre.
-    lag: usize,
+    pub(super) lag: usize,
     old: f64,
     lag_left: usize,
     n: u64,
@@ -30,8 +36,12 @@ struct World {
 }
 
 impl World {
-    fn new(tones: &[(f64, f32)], centre: f64, retunes: bool) -> World {
+    pub(super) fn new(tones: &[(f64, f32)], centre: f64, retunes: bool) -> World {
         World {
+            len: BLOCK,
+            rate: RATE,
+            keep: false,
+            kept: Vec::new(),
             tones: tones.to_vec(),
             centre,
             offset: 0.0,
@@ -45,12 +55,12 @@ impl World {
             centres: Vec::new(),
         }
     }
-    fn tuning(&self) -> Tuning {
+    pub(super) fn tuning(&self) -> Tuning {
         Tuning {
             mode: ModeId("fm"),
             center: self.centre,
             offset: self.offset,
-            source_rate: RATE,
+            source_rate: self.rate,
             channel_rate: 48e3,
             dc_shift: 0.0,
         }
@@ -67,25 +77,28 @@ impl World {
         s * 0.002
     }
     fn block(&mut self) -> Vec<Complex32> {
-        let mut v = Vec::with_capacity(BLOCK);
-        for _ in 0..BLOCK {
+        let mut v = Vec::with_capacity(self.len);
+        for _ in 0..self.len {
             let c = if self.lag_left > 0 {
                 self.lag_left -= 1;
                 self.old
             } else {
                 self.centre
             };
-            let t = self.n as f64 / RATE;
+            let t = self.n as f64 / self.rate;
             self.n += 1;
             let mut x = Complex32::new(self.noise(), self.noise());
             for &(f, a) in &self.tones {
                 let d = f - c;
-                if d.abs() < RATE / 2.0 {
+                if d.abs() < self.rate / 2.0 {
                     let ph = (std::f64::consts::TAU * d * t) % std::f64::consts::TAU;
                     x += Complex32::from_polar(a, ph as f32);
                 }
             }
             v.push(x);
+        }
+        if self.keep {
+            self.kept.extend_from_slice(&v);
         }
         v
     }
@@ -107,15 +120,21 @@ impl World {
     }
 }
 
-fn clock() -> (crate::scanner::Clock, Arc<AtomicU64>) {
+pub(super) fn clock() -> (crate::scanner::Clock, Arc<AtomicU64>) {
     let t = Arc::new(AtomicU64::new(1_700_000_000_000_000));
     let t2 = t.clone();
     (Arc::new(move || t2.load(Ordering::Relaxed) as f64 / 1e6), t)
 }
 
 /// Run the fake engine until the scan stops or `max_blocks` pass.
-fn run(tap: &mut FastScanTap, h: &FastScanHandle, w: &mut World, t: &AtomicU64, max_blocks: usize) {
-    let us = (BLOCK as f64 / RATE * 1e6) as u64;
+pub(super) fn run(
+    tap: &mut FastScanTap,
+    h: &FastScanHandle,
+    w: &mut World,
+    t: &AtomicU64,
+    max_blocks: usize,
+) {
+    let us = (w.len as f64 / w.rate * 1e6) as u64;
     for i in 0..max_blocks {
         let tu = w.tuning();
         if w.told != Some(tu) {
@@ -142,7 +161,7 @@ fn run(tap: &mut FastScanTap, h: &FastScanHandle, w: &mut World, t: &AtomicU64, 
     }
 }
 
-fn start(bands: &str, passes: u64) -> FastScanStart {
+pub(super) fn start(bands: &str, passes: u64) -> FastScanStart {
     let mut s = FastScanStart::bands(bands, radio_profile("rtlsdr"));
     s.profile.min_dur_s = 0.0;
     s.max_passes = passes;

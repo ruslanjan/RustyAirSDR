@@ -73,6 +73,8 @@ mod tests;
 #[cfg(test)]
 mod tests_tap;
 #[cfg(test)]
+mod tests_park;
+#[cfg(test)]
 mod tests_width;
 #[cfg(test)]
 mod tests_qualify;

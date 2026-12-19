@@ -203,9 +203,10 @@ impl FastPanel {
     /// Stop the scan, then tune to `hz` in the mode that the frequency
     /// suggests.
     /// `hint`: the Type column of the channel ("digital", "NFM"...), or
-    /// empty when there is none.
-    pub(super) fn tune(&mut self, cx: &mut PanelCtx<'_>, hz: f64, hint: &str) {
-        let mode = self.extras.mode_at(hz, hint).to_owned();
+    /// empty when there is none. `hit`: the channel, whose mode the
+    /// identifier may have found.
+    pub(super) fn tune(&mut self, cx: &mut PanelCtx<'_>, hz: f64, hint: &str, hit: Option<u64>) {
+        let mode = self.extras.mode_at(hit, hz, hint).to_owned();
         if self.snap.running {
             self.stop();
             self.pending_tune = Some((hz, mode, Instant::now()));
@@ -217,7 +218,7 @@ impl FastPanel {
     /// Put a channel in the memories (group "Fast scan").
     pub(super) fn save_hit(&mut self, cx: &mut PanelCtx<'_>, h: &Hit) {
         let hint = self.snap.channels.iter().find(|c| c.hit.id == h.id).map_or("", |c| c.hint.as_str());
-        let mode = self.extras.mode_at(h.freq_hz, hint);
+        let mode = self.extras.mode_at(Some(h.id), h.freq_hz, hint);
         cx.add_memory(NewMemory {
             toggle: false,
             freq_hz: h.freq_hz,
@@ -242,7 +243,7 @@ impl FastPanel {
         let mut n = 0;
         for c in self.snap.channels.iter().filter(|c| !self.saved.reliable_only || c.reliable()) {
             let f = c.hit.freq_hz;
-            csv.push_str(&format!("{:.5},{},{}\n", f / 1e6, self.extras.mode_at(f, &c.hint), c.hint.replace(',', " ")));
+            csv.push_str(&format!("{:.5},{},{}\n", f / 1e6, self.extras.mode_at(Some(c.hit.id), f, &c.hint), c.hint.replace(',', " ")));
             n += 1;
         }
         if n == 0 {
@@ -354,9 +355,18 @@ impl Panel for FastPanel {
         }
     }
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
-        self.controls_ui(ui, cx);
-        self.plots_ui(ui, cx);
-        self.table_ui(ui, cx);
+        if !table::phone(ui) {
+            self.controls_ui(ui, cx);
+            self.plots_ui(ui, cx);
+            self.table_ui(ui, cx);
+            return;
+        }
+        // the phone: the page scrolls, so the plots never push the channel list off the screen
+        egui::ScrollArea::vertical().id_salt("fs-phone").auto_shrink([false, false]).show(ui, |ui| {
+            self.controls_ui(ui, cx);
+            self.plots_ui(ui, cx);
+            self.table_ui(ui, cx);
+        });
     }
     fn save(&self) -> Option<String> {
         serde_json::to_string(&self.saved).ok()

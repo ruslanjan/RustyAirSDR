@@ -9,7 +9,7 @@
 //! buttons.
 
 use super::*;
-use rusty_air_sdr_wide::capture::CaptureResult;
+use std::time::SystemTime;
 use rusty_air_sdr_wide::sigid::{IdResult, Region};
 
 /// The amber of the remarks.
@@ -341,4 +341,55 @@ pub(super) fn detail_ui(ui: &mut Ui, r: &Row<'_>, open: bool, running: bool) -> 
             }
         });
     act
+}
+
+/// How long a capture will be at `rate`: one signal (cut out of the span
+/// while collecting) and every signal (the whole span, held to the memory
+/// budget).
+pub(super) fn duration_text(seconds: f64, rate: f64, width_hz: f64) -> String {
+    let (want, one, _) = plan_seconds(&Job::At { hz: 0.0, width_hz }, seconds, rate);
+    let (_, all, _) = plan_seconds(&Job::All { max_n: 12 }, seconds, rate);
+    let asked = if seconds > 0.0 {
+        format!("{want:.2} s")
+    } else {
+        format!("auto = {want:.2} s")
+    };
+    let mut t = format!("{asked}: one signal gets {one:.2} s");
+    if all + 1e-3 < want {
+        t += &format!(
+            ", all signals only {all:.2} s at {} (memory limit)",
+            sigid::rate_text(rate).replace("Bd", "S/s")
+        );
+    }
+    t
+}
+
+/// What was captured, where and when.
+pub(super) fn capture_text(r: &CaptureResult) -> String {
+    let mut t = format!("{:.2} s at {} MHz", r.secs, mhz(r.center));
+    if let Some(rf) = r.requested_rf {
+        t += &format!(", asked for {} MHz", mhz(rf));
+    }
+    let ago = SystemTime::now()
+        .duration_since(r.at)
+        .map_or(0, |d| d.as_secs());
+    t += &if ago < 2 {
+        ", just now".to_string()
+    } else if ago < 120 {
+        format!(", {ago} s ago")
+    } else {
+        format!(", {} min ago", ago / 60)
+    };
+    match r.cut {
+        Some(Cut::Memory) => {
+            t += &format!(
+                " (of {:.2} s: the memory limit of a whole-span capture)",
+                r.want_secs
+            )
+        }
+        Some(Cut::EndOfInput) => t += &format!(" (of {:.2} s: the file ended)", r.want_secs),
+        Some(Cut::TimedOut) => t += &format!(" (of {:.2} s: the input was slow)", r.want_secs),
+        None => {}
+    }
+    t
 }

@@ -162,6 +162,11 @@ impl FastScanTap {
             FastScanCmd::PrioFreq(f) => self.prio.push(f),
             FastScanCmd::Unprio(f) => self.prio.retain(|x| (x - f).abs() > 1.0),
             FastScanCmd::Remove(id) => self.remove(id),
+            FastScanCmd::Identify(id) => {
+                if let Some(f) = self.hit_freq(id) {
+                    self.park.again(id, f);
+                }
+            }
             FastScanCmd::ResetTraces => {
                 if let Some(s) = self.sc.as_mut() {
                     s.reset_traces();
@@ -186,6 +191,7 @@ impl FastScanTap {
     }
 
     fn remove(&mut self, id: u64) {
+        self.park.forget(id);
         if let Some(s) = self.sc.as_mut() {
             s.remove_hit(id);
         }
@@ -218,7 +224,9 @@ impl FastScanTap {
         }
         self.snap.note.clear();
         self.snap.restored_center = None;
+        let session = self.park.session + 1;
         self.park = Park::new(s.park);
+        self.park.session = session;
         self.start = Some(s);
         self.fixed = false;
         self.st = St::NeedRate;
@@ -355,6 +363,14 @@ impl FastScanTap {
 
     fn on_iq(&mut self, x: &[Complex32], t: &Tuning, now: f64, out: &mut Vec<Command>) {
         let on_centre = self.fixed || (t.center - self.centre).abs() <= self.tol();
+        if self.st == St::Measuring && !on_centre {
+            // a retune the scan did not ask for: the samples so far and the
+            // capture of a stay are not continuous with what comes
+            self.buf.clear();
+            let caps = self.park.interrupt();
+            self.send_captures(caps);
+            return;
+        }
         let mut x = x;
         if let St::Settling { left } = self.st {
             if !on_centre {
@@ -368,36 +384,52 @@ impl FastScanTap {
                 St::Measuring
             };
         }
-        if self.st != St::Measuring || !on_centre || x.is_empty() {
-            return;
-        }
-        // While parked, adjacent windows must be contiguous for the decoder.
-        while !x.is_empty() {
+        // all of the block is used while the scan stays on this step: one
+        // measurement (as many as before the stay, so the floor and the hits
+        // do not learn faster), the rest of the block to the capture
+        let mut measured = false;
+        while self.st == St::Measuring && !x.is_empty() {
             let Some(sc) = self.sc.as_mut() else { return };
-            let need = sc.plan().samples_per_hop;
-            let k = (need - self.buf.len()).min(x.len());
-            self.buf.extend_from_slice(&x[..k]);
-            if self.buf.len() < need {
-                return;
-            }
-            let hop = sc.plan().order[self.pos];
             let rate = sc.plan().rate_hz;
-            let ev = sc.process_hop(hop, &self.buf, self.centre, now);
-            let (caps, stay) = self.park.after_step(&ev, &self.buf, self.centre, rate, now);
-            self.send_captures(caps);
-            self.snap.stats.steps += 1;
-            self.send_hits(ev);
-            if stay {
-                self.buf.clear();
+            let (caps, stay) = if measured && self.park.parked() {
+                let r = self.park.after_step(&[], &[], x, self.centre, rate, now);
+                x = &[];
+                r
+            } else {
+                let need = sc.plan().samples_per_hop;
+                let k = (need - self.buf.len()).min(x.len());
+                self.buf.extend_from_slice(&x[..k]);
                 x = &x[k..];
-                continue;
+                if self.buf.len() < need {
+                    return;
+                }
+                let hop = sc.plan().order[self.pos];
+                let ev = sc.process_hop(hop, &self.buf, self.centre, now);
+                measured = true;
+                // waiting hits that were on the air in this step
+                let seen: Vec<_> = (sc.tracker().hits().iter())
+                    .filter(|h| {
+                        h.active && h.last_seen == now && self.park.pending().contains(&h.id)
+                    })
+                    .copied()
+                    .collect();
+                let r = self
+                    .park
+                    .after_step(&ev, &seen, &self.buf, self.centre, rate, now);
+                self.snap.stats.steps += 1;
+                self.send_hits(ev);
+                self.buf.clear();
+                r
+            };
+            self.send_captures(caps);
+            if stay {
+                continue; // the scan stays on this step
             }
             if self.next_pos(now) && !self.new_pass() {
                 self.stop(out);
                 return;
             }
             self.enter_hop(now, out);
-            return; // Remaining samples belong to the previous tuning.
         }
     }
 

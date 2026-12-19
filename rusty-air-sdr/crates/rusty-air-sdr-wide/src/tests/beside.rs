@@ -58,7 +58,7 @@ fn the_identifier_finds_nothing_on_the_wrapped_edge() {
     for shift in [0.0, 40e3] {
         let cap = Capture::new();
         let mut tap = cap.tap();
-        cap.start(Job::All { max_n: 8 }, 1.0);
+        cap.start(Job::All { max_n: 8 }, 1.0, None);
         let t = Tuning {
             mode: ModeId("fm"),
             center: CENTER,

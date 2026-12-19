@@ -11,10 +11,10 @@
 //! Tune, Decode and Add wide channel move the receiver. The list and the
 //! detail are drawn by `identifier_ui`.
 
-use super::identifier_ui::{Act, Row, rows_of};
+use super::identifier_ui::{Act, Row, capture_text, duration_text, rows_of};
 use super::*;
 use crate::panels::IdentifyAsk;
-use rusty_air_sdr_wide::capture::CaptureResult;
+use rusty_air_sdr_engine::Snapshot;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -22,15 +22,13 @@ use std::time::{Duration, Instant};
 /// window was last drawn (a closed window marks nothing).
 const MARK_HOLD: Duration = Duration::from_millis(600);
 /// Why the capture buttons are off.
-const STOPPED: &str = "Start the receiver first: the identifier looks at the samples that come in.";
+const STOPPED: &str = "Start the radio or a recording first: the identifier needs live samples";
 
 /// What the user asked for last: the operation line says it.
 #[derive(Debug, Clone)]
 pub(super) struct Asked {
-    /// "Scanning every signal of the capture", "Identifying the tuned channel" ...
+    /// "Scanning the signals of the capture", "Identifying the tuned channel" ...
     pub what: String,
-    /// Where the receiver listened when it was asked (RF Hz).
-    pub rf_hz: f64,
     pub at: Instant,
 }
 
@@ -43,6 +41,8 @@ pub(super) struct Identifier {
     note: String,
     /// The note is an error (red), not a confirmation.
     note_bad: bool,
+    /// The last request (job and the RF centre it is from), for Try again.
+    last: Option<(Job, Option<f64>)>,
     pub(super) asked: Option<Asked>,
     /// The selected row of the result `shown_seq`.
     pub(super) selected: Option<usize>,
@@ -51,6 +51,11 @@ pub(super) struct Identifier {
     shown_at: Option<Instant>,
     /// The selected row's edges (RF Hz), for the mark.
     mark: Option<(f64, f64)>,
+}
+
+/// The radio's centre of the engine's samples (none: not known yet).
+fn engine_center(snap: &Snapshot) -> Option<f64> {
+    (snap.center.is_finite() && snap.center > 0.0).then_some(snap.center)
 }
 
 impl Identifier {
@@ -63,6 +68,7 @@ impl Identifier {
             tp_min_rs: 1e6,
             note: String::new(),
             note_bad: false,
+            last: None,
             asked: None,
             selected: None,
             shown_seq: None,
@@ -71,102 +77,104 @@ impl Identifier {
         }
     }
 
-    /// Start `job` and say what it is.
-    fn run(&mut self, job: Job, what: String, rf_hz: f64) {
-        self.cap.start(job, self.seconds);
+    /// Start a capture of `job` (frequencies from `rf_ref`, the radio's
+    /// centre of the samples) and say what it is.
+    fn run(&mut self, job: Job, rf_ref: Option<f64>, what: String) {
+        self.last = Some((job, rf_ref));
+        self.note.clear();
+        self.cap.start(job, self.seconds, rf_ref);
         self.asked = Some(Asked {
             what,
-            rf_hz,
             at: Instant::now(),
         });
-        self.note.clear();
     }
 
-    /// What the spectrum's buttons and the window's buttons ask for.
+    /// What the spectrum's buttons, its menu and the window's buttons ask for.
     fn ask(&mut self, ask: IdentifyAsk, cx: &PanelCtx<'_>) {
-        let tuned = cx.center + cx.offset;
+        let snap = cx.snapshot;
+        let Some(c) = engine_center(snap).filter(|_| snap.running) else {
+            self.note = format!("{STOPPED}.");
+            self.note_bad = true;
+            return;
+        };
         match ask {
-            IdentifyAsk::Region(lo_hz, hi_hz) => {
-                let rf = cx.center + (lo_hz + hi_hz) / 2.0;
-                self.run(
-                    Job::One { lo_hz, hi_hz },
-                    format!("Identifying the signal at {} MHz", mhz(rf)),
-                    rf,
-                );
-            }
+            IdentifyAsk::Region(lo, hi) => self.run(
+                Job::One {
+                    lo_hz: lo - c,
+                    hi_hz: hi - c,
+                },
+                Some(c),
+                format!("Identifying the signal at {} MHz", mhz((lo + hi) / 2.0)),
+            ),
             IdentifyAsk::Tuned => {
                 let info = registry::info(cx.mode);
                 let width_hz = info.map_or(25e3, |i| i.bandwidth.abs().max(1e3));
-                // the capture is centred on the radio's centre: the offset is
-                // the place; the channel of USB is above it, of LSB below
+                // the offset is from the centre of the engine's samples: the
+                // place; the channel of USB is above it, of LSB below
                 let band = info.map_or(0.0, |i| i.band_center);
                 self.run(
                     Job::At {
-                        hz: cx.offset + band,
+                        hz: snap.offset + band,
                         width_hz,
                     },
-                    format!("Identifying the tuned channel, {} MHz", mhz(tuned)),
-                    tuned,
+                    Some(c),
+                    format!("Identifying the tuned channel, {} MHz", mhz(c + snap.offset)),
                 );
             }
             IdentifyAsk::Scan => self.run(
                 Job::All { max_n: 12 },
-                format!(
-                    "Scanning the signals of the capture around {} MHz",
-                    mhz(cx.center)
-                ),
-                cx.center,
+                Some(c),
+                format!("Scanning the signals of the capture around {} MHz", mhz(c)),
             ),
         }
     }
 
     /// Identify the signal of a row again, where it is now.
     fn retry(&mut self, row: &Row, cx: &PanelCtx<'_>) {
+        let Some(c) = engine_center(cx.snapshot).filter(|_| cx.snapshot.running) else {
+            return;
+        };
         let job = Job::At {
-            hz: row.rf - cx.center,
+            hz: row.rf - c,
             width_hz: row.width_hz.max(1e3),
         };
-        self.run(
-            job,
-            format!("Identifying {} MHz again", mhz(row.rf)),
-            row.rf,
-        );
+        self.run(job, Some(c), format!("Identifying {} MHz again", mhz(row.rf)));
     }
 
     /// The buttons of the window: the same as beside the spectrum.
-    fn buttons(&mut self, ui: &mut Ui, cx: &PanelCtx<'_>) {
-        let run = cx.snapshot.running;
+    fn buttons(&mut self, ui: &mut Ui, cx: &PanelCtx<'_>, mode_width: f64) {
+        let snap = cx.snapshot;
+        let running = snap.running;
         ui.horizontal_wrapped(|ui| {
+            let button = |ui: &mut Ui, text: &str, tip: &str| {
+                ui.add_enabled(running, egui::Button::new(text))
+                    .on_hover_text(tip)
+                    .on_disabled_hover_text(STOPPED)
+                    .clicked()
+            };
             let mut ask = None;
-            if ui
-                .add_enabled(run, egui::Button::new("Scan signals"))
-                .on_hover_text("Every signal of the capture once, each with its name and how sure (the Scan button beside the spectrum)")
-                .on_disabled_hover_text(STOPPED)
-                .clicked()
-            {
+            if button(
+                ui,
+                "Scan signals",
+                "Every signal of the capture once, at most 12, each with its name and how sure (the Scan button beside the spectrum)",
+            ) {
                 ask = Some(IdentifyAsk::Scan);
             }
-            if ui
-                .add_enabled(run, egui::Button::new("Identify tuned"))
-                .on_hover_text("The signal the main receiver is tuned to, whatever mode is set (the Identify button beside the spectrum)")
-                .on_disabled_hover_text(STOPPED)
-                .clicked()
-            {
+            if button(
+                ui,
+                "Identify tuned",
+                "The signal the main receiver is tuned to, whatever mode is set (the Identify button beside the spectrum)",
+            ) {
                 ask = Some(IdentifyAsk::Tuned);
             }
-            if ui
-                .add_enabled(run, egui::Button::new("Strongest"))
-                .on_hover_text("The strongest signal of the capture")
-                .on_disabled_hover_text(STOPPED)
-                .clicked()
-            {
+            if button(ui, "Strongest", "The strongest signal of the capture") {
                 self.run(
                     Job::One {
                         lo_hz: 0.0,
                         hi_hz: 0.0,
                     },
+                    engine_center(snap),
                     "Identifying the strongest signal".into(),
-                    cx.center,
                 );
             }
             if let Some(a) = ask {
@@ -178,75 +186,78 @@ impl Identifier {
                     .range(0.0..=4.0)
                     .speed(0.05)
                     .max_decimals(2)
-                    .custom_formatter(|v, _| if v <= 0.0 { "auto".into() } else { format!("{v:.2}") }),
+                    .custom_formatter(|v, _| {
+                        if v <= 0.0 {
+                            "auto".into()
+                        } else {
+                            format!("{v:.2}")
+                        }
+                    }),
             )
-            .on_hover_text("How long to collect samples; 0: automatic (the signal's own rule)");
+            .on_hover_text("auto: 2 s at low rates, less at high rates");
         });
+        if snap.sample_rate > 0.0 {
+            ui.weak(duration_text(self.seconds, snap.sample_rate, mode_width));
+        }
     }
 
     /// What the identifier does now, for which frequency, and since when.
     fn operation_ui(&mut self, ui: &mut Ui, cx: &PanelCtx<'_>) -> Option<Arc<CaptureResult>> {
-        let what = self
-            .asked
-            .as_ref()
-            .map_or_else(String::new, |a| a.what.clone());
-        let since = self
-            .asked
-            .as_ref()
-            .map_or(0.0, |a| a.at.elapsed().as_secs_f64());
+        let running = cx.snapshot.running;
+        let what = self.asked.as_ref().map_or_else(String::new, |a| a.what.clone());
+        let since = self.asked.as_ref().map_or(0.0, |a| a.at.elapsed().as_secs_f64());
+        let heading = |ui: &mut Ui, fallback: &str| {
+            ui.horizontal_wrapped(|ui| {
+                ui.strong(if what.is_empty() { fallback.to_owned() } else { what.clone() });
+                ui.weak(format!("{since:.1} s"));
+            });
+        };
         match self.cap.state() {
+            CaptureState::Idle if !running => {
+                ui.label(format!("{STOPPED}."));
+                None
+            }
             CaptureState::Idle => {
-                if !what.is_empty() {
-                    // a job that went back to idle: the input stopped or ended first
-                    ui.colored_label(
-                        identifier_ui::AMBER,
-                        format!("{what}: stopped. The input stopped or ended before enough samples came."),
-                    );
-                }
                 ui.label("Scan lists every signal of the capture; Identify names the tuned one. Pick (beside the spectrum) names the signal you click.");
-                if !cx.snapshot.running {
-                    ui.weak(STOPPED);
-                }
                 None
             }
             CaptureState::Collecting(p) => {
-                ui.horizontal_wrapped(|ui| {
-                    ui.strong(if what.is_empty() {
-                        "Collecting samples".to_owned()
-                    } else {
-                        what
-                    });
-                    ui.weak(format!("{since:.1} s"));
-                });
+                heading(ui, "Collecting samples");
                 ui.horizontal(|ui| {
-                    ui.add(
-                        egui::ProgressBar::new(p)
-                            .desired_width(200.0)
-                            .text("collecting samples"),
-                    );
+                    ui.add(egui::ProgressBar::new(p).desired_width(200.0).text("collecting samples"));
                     if ui.button("Cancel").clicked() {
                         self.cap.cancel();
                         self.asked = None;
                     }
                 });
-                if !cx.snapshot.running {
-                    ui.colored_label(
-                        egui::Color32::YELLOW,
-                        "The receiver is stopped: no samples come in. Start it, or Cancel.",
-                    );
-                }
                 None
             }
             CaptureState::Working => {
-                ui.horizontal_wrapped(|ui| {
+                heading(ui, "Measuring");
+                ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.strong(if what.is_empty() {
-                        "Measuring".to_owned()
-                    } else {
-                        what
-                    });
                     ui.label("measuring it and trying the decoders that fit");
                 });
+                if ui.button("Cancel").clicked() {
+                    self.cap.cancel();
+                    self.asked = None;
+                }
+                None
+            }
+            CaptureState::Failed(f) => {
+                if !what.is_empty() {
+                    ui.weak(format!("{what}:"));
+                }
+                ui.colored_label(egui::Color32::LIGHT_RED, f.text());
+                if let Some((job, rf)) = self.last
+                    && ui
+                        .add_enabled(running, egui::Button::new("Try again"))
+                        .on_disabled_hover_text(STOPPED)
+                        .clicked()
+                {
+                    let what = what.clone();
+                    self.run(job, rf, what);
+                }
                 None
             }
             CaptureState::Done(r) => {
@@ -260,8 +271,8 @@ impl Identifier {
                         1 => "1 signal".to_owned(),
                         _ => format!("{n} signals"),
                     });
-                    ui.weak(format!("captured at {} MHz", mhz(r.center)));
                 });
+                ui.weak(capture_text(&r));
                 if (cx.snapshot.center - r.center).abs() > 1.0 && cx.snapshot.center > 0.0 {
                     ui.colored_label(
                         identifier_ui::AMBER,
@@ -273,6 +284,44 @@ impl Identifier {
                 }
                 Some(r)
             }
+        }
+    }
+
+    /// Do what a button of the results asked for.
+    fn apply(&mut self, act: Option<Act>, cx: &mut PanelCtx<'_>) {
+        match act {
+            Some(Act::Tune(rf, mode)) => {
+                // the frequency itself, not the offset in the capture: the
+                // radio may have been retuned since (the Sweep tab tunes the same way)
+                let far = crate::panels::tune_rf(cx, rf);
+                self.note_bad = !far.is_empty();
+                self.note = match mode {
+                    Some(m) => {
+                        cx.set_mode(m);
+                        cx.start_receiver();
+                        format!("Decoding {} MHz as {}.", mhz(rf), registry::name(m))
+                    }
+                    None => format!("Tuned to {} MHz.", mhz(rf)),
+                };
+                if !far.is_empty() {
+                    self.note = far;
+                }
+            }
+            Some(Act::Wide(spec)) => {
+                let text = format!("{} MHz as {}", mhz(spec.freq_hz), registry::name(spec.mode));
+                match self.wide.add(spec) {
+                    Ok(_) => {
+                        self.note_bad = false;
+                        self.note = format!("Added {text} to the wide receivers.");
+                        cx.open_panel("wide_receivers");
+                    }
+                    Err(e) => {
+                        self.note_bad = true;
+                        self.note = format!("Could not add {text}: {e}");
+                    }
+                }
+            }
+            Some(Act::Retry(_)) | None => {}
         }
     }
 }
@@ -300,6 +349,14 @@ impl Panel for Identifier {
     }
 
     fn tick(&mut self, cx: &mut PanelCtx<'_>) {
+        // the radio in use: only its own clock can make a spur
+        self.cap.set_radio(
+            cx.source
+                .map(sigid::RadioInfo::of_source)
+                .unwrap_or_default(),
+        );
+        // a request that gets no samples ends (timed out) even with the window closed
+        let _ = self.cap.state();
         // Scan, Identify and Pick beside the spectrum, and its right-click menu
         if let Some(ask) = cx.identify {
             self.ask(ask, cx);
@@ -311,7 +368,15 @@ impl Panel for Identifier {
 
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
         self.shown_at = Some(Instant::now());
-        self.buttons(ui, cx);
+        if let Some(area) = crate::widgets::sheet::area(ui.ctx()) {
+            // the phone's sheet: finger-sized buttons, text wrapped at the screen
+            ui.spacing_mut().interact_size.y = crate::widgets::phone_bar::TOUCH_H;
+            ui.spacing_mut().button_padding.y = 12.0;
+            ui.set_max_width(crate::widgets::sheet::content_size(area).x - 34.0);
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+        }
+        let mode_width = registry::info(cx.mode).map_or(25e3, |i| i.bandwidth.abs().max(1e3));
+        self.buttons(ui, cx, mode_width);
         if !self.note.is_empty() {
             let colour = if self.note_bad {
                 egui::Color32::LIGHT_RED
@@ -326,7 +391,7 @@ impl Panel for Identifier {
         if let Some(r) = result {
             let rows = rows_of(&r);
             if self.shown_seq != Some(r.seq) {
-                // a new result: the best signal is selected
+                // a new result: the surest signal is selected
                 self.shown_seq = Some(r.seq);
                 self.selected = identifier_ui::best_row(&rows);
             }
@@ -371,46 +436,6 @@ impl Panel for Identifier {
 }
 
 impl Identifier {
-    /// Do what a button of the results asked for.
-    fn apply(&mut self, act: Option<Act>, cx: &mut PanelCtx<'_>) {
-        match act {
-            Some(Act::Tune(rf, mode)) => {
-                // the frequency itself, not the offset in the capture: the
-                // radio may have been retuned since
-                let off = rf - cx.center;
-                if off.abs() <= 0.45 * cx.snapshot.sample_rate.max(1.0) {
-                    cx.tune(None, Some(off));
-                } else {
-                    cx.tune(Some(rf), Some(0.0));
-                }
-                self.note_bad = false;
-                self.note = match mode {
-                    Some(m) => {
-                        cx.set_mode(m);
-                        cx.start_receiver();
-                        format!("Decoding {} MHz as {}.", mhz(rf), registry::name(m))
-                    }
-                    None => format!("Tuned to {} MHz.", mhz(rf)),
-                };
-            }
-            Some(Act::Wide(spec)) => {
-                let text = format!("{} MHz as {}", mhz(spec.freq_hz), registry::name(spec.mode));
-                match self.wide.add(spec) {
-                    Ok(_) => {
-                        self.note_bad = false;
-                        self.note = format!("Added {text} to the wide receivers.");
-                        cx.open_panel("wide_receivers");
-                    }
-                    Err(e) => {
-                        self.note_bad = true;
-                        self.note = format!("Could not add {text}: {e}");
-                    }
-                }
-            }
-            Some(Act::Retry(_)) | None => {}
-        }
-    }
-
     /// The transponders (from the engine's spectrum: cheap, on the UI thread).
     fn transponders_ui(&mut self, ui: &mut Ui, cx: &PanelCtx<'_>) {
         let snap = cx.snapshot;

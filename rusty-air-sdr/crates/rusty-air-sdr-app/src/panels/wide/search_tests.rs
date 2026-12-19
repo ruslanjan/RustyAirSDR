@@ -11,6 +11,11 @@ use rusty_air_sdr_engine::Snapshot;
 
 /// One tick of the panel with `identify_all`; what it asked the app for.
 fn tick(p: &mut Search, identify_all: Option<bool>) -> Requests {
+    tick_in(p, identify_all, ModeId("nfm"), false)
+}
+
+/// One tick in `mode` with the Whole span switch `whole_span`.
+fn tick_in(p: &mut Search, identify_all: Option<bool>, mode: ModeId, whole_span: bool) -> Requests {
     let snap = Snapshot::default();
     let st = Station::default();
     let mut req = Requests::default();
@@ -18,13 +23,13 @@ fn tick(p: &mut Search, identify_all: Option<bool>) -> Requests {
         snapshot: &snap,
         new_decodes: &[],
         new_text: &[],
-        mode: ModeId("nfm"),
+        mode,
         center: 425e6,
         offset: 0.0,
         station: &st,
         identify: None,
         identify_all,
-        whole_span: false,
+        whole_span,
         follow_calls: false,
         source: None,
         new_memories: &[],
@@ -69,4 +74,17 @@ fn a_saved_search_does_not_start_at_launch() {
     let mut q = search();
     q.load(old);
     assert_eq!(q.cfg.step_hz, 25_000.0);
+}
+
+/// DMR with Whole span on, then "Identify all signals": every carrier is classified first, none is given DMR
+/// before it is identified (the review's "Identify all can silently skip classification").
+#[test]
+fn identify_all_is_not_skipped_by_a_forced_mode() {
+    let mut p = search();
+    tick_in(&mut p, None, ModeId("dmr"), true);
+    assert_eq!(p.applied.as_ref().map(|a| a.force.as_str()), Some("dmr"), "Whole span alone forces the mode");
+    tick_in(&mut p, Some(true), ModeId("dmr"), true);
+    assert_eq!(p.applied.as_ref().map(|a| a.force.as_str()), Some(""), "Identify all classifies");
+    tick_in(&mut p, Some(false), ModeId("dmr"), true);
+    assert_eq!(p.applied.as_ref().map(|a| a.force.as_str()), Some("dmr"));
 }

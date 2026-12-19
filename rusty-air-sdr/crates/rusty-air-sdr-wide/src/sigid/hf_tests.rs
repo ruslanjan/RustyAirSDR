@@ -48,7 +48,7 @@ fn a_cw_station_tuned_in_cw_is_named_cw() {
     let mut x = band();
     // about 25 dB over the noise in 500 Hz
     keyed(&mut x, 700.0, 0.002, morse);
-    let (reg, r) = identify_at(&x, FS, 7.030e6, 700.0, 500.0);
+    let (reg, r) = identify_at(&x, FS, 7.030e6, 700.0, 500.0, &RadioInfo::default());
     assert!((reg.centre_hz - 700.0).abs() < 50.0, "{reg:?}");
     assert!(reg.bw_hz < 400.0, "{reg:?}");
     assert_eq!(
@@ -75,7 +75,7 @@ fn rtty_in_a_usb_channel_is_named_rtty() {
         *v += Complex32::new(0.05 * ph.cos() as f32, 0.05 * ph.sin() as f32);
     }
     // the USB channel: 2.7 kHz above the dial (the receiver passes its middle)
-    let (reg, r) = identify_at(&x, FS, 14.083e6, 1350.0, 2700.0);
+    let (reg, r) = identify_at(&x, FS, 14.083e6, 1350.0, 2700.0, &RadioInfo::default());
     assert!(reg.lo_hz < 2140.0 && reg.hi_hz > 2280.0, "{reg:?}");
     assert_eq!(
         r.cands.first().map(|c| c.name.as_str()),

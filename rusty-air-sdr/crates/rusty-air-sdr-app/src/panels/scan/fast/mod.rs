@@ -16,6 +16,7 @@
 mod controls;
 mod extras;
 mod fw;
+mod hitmode;
 pub(super) mod plot;
 mod table;
 
@@ -23,8 +24,9 @@ use super::super::{EngineHost, NewMemory, Panel, PanelCtx, PanelGroup};
 use super::shared::Sh;
 use egui::Ui;
 use rusty_air_sdr_core::SourceKind;
+use rusty_air_sdr_wide::sigid::RadioInfo;
 use rusty_air_sdr_scan::fastscan::{
-    FastScanCmd, FastScanEvent, FastScanHandle, FastScanSnapshot, FastScanStart, Hit, ParkConfig, ScanProfile, ScanSpeed, guess_mode, radio_for_source,
+    FastScanCmd, FastScanEvent, FastScanHandle, FastScanSnapshot, FastScanStart, Hit, ParkConfig, ScanProfile, ScanSpeed, radio_for_source,
 };
 use rusty_air_sdr_scan::hitlog::HitRecord;
 use serde::{Deserialize, Serialize};
@@ -115,6 +117,8 @@ pub(super) struct FastPanel {
     /// The centre and offset when the sweep started: the radio goes back
     /// there at Stop (the banner and the status bar say it).
     pub(super) return_to: Option<(f64, f64)>,
+    /// The user's memories: a memory on a channel gives it its mode.
+    memories: hitmode::Memories,
 }
 
 impl FastPanel {
@@ -133,6 +137,7 @@ impl FastPanel {
             extras: extras::Extras::default(),
             fw: None,
             return_to: None,
+            memories: hitmode::Memories::default(),
         }
     }
 
@@ -185,6 +190,8 @@ impl FastPanel {
         if !self.running() {
             self.return_to = Some((cx.center, cx.offset));
         }
+        // which clock spurs the radio can show
+        self.extras.radio = cx.source.map(RadioInfo::of_source).unwrap_or_default();
         if self.fw.is_some() {
             self.msg = "The firmware sweep runs: stop it first.".into();
             return;
@@ -211,33 +218,51 @@ impl FastPanel {
         self.send(FastScanCmd::Stop);
     }
 
-    /// Stop the scan, then tune to `hz` in the mode that the frequency
-    /// suggests.
+    /// The one mode of the channel `hit` at `hz` (Type column `hint`), for
+    /// every action on it: the user's memory there, else the mode the
+    /// identifier found for this hit, else a guess ([`hitmode::decide`]).
+    pub(super) fn mode_at(&self, hit: Option<u64>, hz: f64, hint: &str) -> hitmode::HitMode {
+        hitmode::decide(hz, hint, hit.and_then(|h| self.extras.label(h)), self.memories.list())
+    }
+
+    /// The Type column of the channel nearest `hz` (within the memory reach).
+    fn hint_at(&self, hz: f64) -> String {
+        self.snap
+            .channels
+            .iter()
+            .filter(|c| (c.hit.freq_hz - hz).abs() <= hitmode::MEMORY_REACH_HZ)
+            .min_by(|a, b| (a.hit.freq_hz - hz).abs().total_cmp(&(b.hit.freq_hz - hz).abs()))
+            .map(|c| c.hint.clone())
+            .unwrap_or_default()
+    }
+
+    /// Stop the scan, then tune to `hz` in the channel's mode.
     /// `hint`: the Type column of the channel ("digital", "NFM"...), or
-    /// empty when there is none.
-    pub(super) fn tune(&mut self, cx: &mut PanelCtx<'_>, hz: f64, hint: &str) {
-        let mode = self.extras.mode_at(hz, hint).to_owned();
+    /// empty when there is none. `hit`: the channel, whose mode the
+    /// identifier may have found.
+    pub(super) fn tune(&mut self, cx: &mut PanelCtx<'_>, hz: f64, hint: &str, hit: Option<u64>) {
+        let mode = self.mode_at(hit, hz, hint).id.to_owned();
         if self.snap.running {
             self.stop();
             self.pending_tune = Some((hz, mode, Instant::now()));
         } else {
-            tune_now(cx, hz, &mode);
+            self.msg = tune_now(cx, hz, &mode);
         }
     }
 
-    /// Put a channel in the memories (group "Fast scan").
-    pub(super) fn save_hit(&mut self, cx: &mut PanelCtx<'_>, h: &Hit) {
-        let hint = self.snap.channels.iter().find(|c| c.hit.id == h.id).map_or("", |c| c.hint.as_str());
-        let mode = self.extras.mode_at(h.freq_hz, hint);
+    /// Put a channel in the memories (group "Fast scan"), in the mode that Tune uses.
+    pub(super) fn save_hit(&mut self, cx: &mut PanelCtx<'_>, h: &Hit, hint: &str) {
+        let m = self.mode_at(Some(h.id), h.freq_hz, hint);
+        let name = rusty_air_sdr_modes::registry::lookup(m.id).map_or(m.id, |d| d.info.name);
         cx.add_memory(NewMemory {
             toggle: false,
             freq_hz: h.freq_hz,
-            mode: mode.into(),
-            name: format!("{mode} {:.4}", h.freq_hz / 1e6),
+            mode: m.id.into(),
+            name: format!("{name} {:.4}", h.freq_hz / 1e6),
             group: "Fast scan".into(),
             bandwidth_hz: h.bw_hz,
         });
-        self.msg = format!("{:.4} MHz goes to the memories (group Fast scan).", h.freq_hz / 1e6);
+        self.msg = format!("{:.4} MHz goes to the memories (group Fast scan) as {name}.", h.freq_hz / 1e6);
     }
 
     pub(super) fn command(&mut self, c: FastScanCmd) {
@@ -253,7 +278,8 @@ impl FastPanel {
         let mut n = 0;
         for c in self.snap.channels.iter().filter(|c| !self.saved.reliable_only || c.reliable()) {
             let f = c.hit.freq_hz;
-            csv.push_str(&format!("{:.5},{},{}\n", f / 1e6, self.extras.mode_at(f, &c.hint), c.hint.replace(',', " ")));
+            let mode = self.mode_at(Some(c.hit.id), f, &c.hint).id;
+            csv.push_str(&format!("{:.5},{mode},{}\n", f / 1e6, c.hint.replace(',', " ")));
             n += 1;
         }
         if n == 0 {
@@ -272,26 +298,33 @@ impl FastPanel {
         let Some(h) = self.active() else { return };
         let events = h.take_events(512);
         let radio = self.snap.radio.clone();
-        let mut sh = self.sh.get();
+        // the names first: a hit that ends now is logged in the mode they give
+        self.extras.poll();
+        let mut rows = Vec::new();
         for e in events {
             match e {
-                FastScanEvent::HitEnd(hit) => sh.push_log(log_row(&hit, &radio)),
+                FastScanEvent::HitEnd(hit) => {
+                    let mode = self.mode_at(Some(hit.id), hit.freq_hz, &self.hint_at(hit.freq_hz)).id;
+                    rows.push(log_row(&hit, &radio, mode));
+                }
                 FastScanEvent::Capture(c) => self.extras.take(*c),
                 _ => {}
             }
         }
-        drop(sh);
-        self.extras.poll();
+        let mut sh = self.sh.get();
+        for r in rows {
+            sh.push_log(r);
+        }
     }
 }
 
 /// A row of the Log tab for a hit of the sweep.
-fn log_row(h: &Hit, radio: &str) -> HitRecord {
+fn log_row(h: &Hit, radio: &str, mode: &str) -> HitRecord {
     let start = if h.started_at > 0.0 { h.started_at } else { h.first_seen };
     HitRecord {
         at_ms: (start * 1000.0) as i64,
         freq_hz: h.freq_hz,
-        mode: guess_mode(h.freq_hz).into(),
+        mode: mode.into(),
         proof: format!("sweep: peak {:.1} dBFS, SNR {:.1} dB, {:.1} kHz wide", h.peak_db, h.snr_db, h.bw_hz / 1e3),
         duration_ms: ((h.last_seen - start).max(0.0) * 1000.0) as i64,
         radio: -1,
@@ -301,13 +334,14 @@ fn log_row(h: &Hit, radio: &str) -> HitRecord {
     }
 }
 
-fn tune_now(cx: &mut PanelCtx<'_>, hz: f64, mode: &str) {
+/// Tune the receiver to `hz` in `mode`; a note for the user.
+fn tune_now(cx: &mut PanelCtx<'_>, hz: f64, mode: &str) -> String {
     if let Some(def) = rusty_air_sdr_modes::registry::lookup(mode)
         && def.info.id != cx.mode
     {
         cx.set_mode(def.info.id);
     }
-    cx.tune(Some(hz), Some(0.0));
+    crate::panels::tune_rf(cx, hz)
 }
 
 impl Panel for FastPanel {
@@ -326,6 +360,7 @@ impl Panel for FastPanel {
         self.snap = FastScanSnapshot::default();
     }
     fn tick(&mut self, cx: &mut PanelCtx<'_>) {
+        self.memories.refresh(cx.new_memories);
         if let Some(h) = self.active() {
             self.snap = h.snapshot();
         }
@@ -367,19 +402,24 @@ impl Panel for FastPanel {
             if (!self.snap.running && back) || since.elapsed() > TUNE_WAIT {
                 let (hz, mode) = (*hz, mode.clone());
                 self.pending_tune = None;
-                tune_now(cx, hz, &mode);
+                self.msg = tune_now(cx, hz, &mode);
             }
         }
     }
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
-        self.controls_ui(ui, cx);
-        if ui.available_width() < 600.0 {
-            // the phone: the channel list first in reach, the traces open on a tap
-            egui::CollapsingHeader::new("Traces").id_salt("fs-traces").show(ui, |ui| self.plots_ui(ui, cx));
-        } else {
+        if !(table::phone(ui) || ui.available_width() < 600.0) {
+            self.controls_ui(ui, cx);
             self.plots_ui(ui, cx);
+            self.table_ui(ui, cx);
+            return;
         }
-        self.table_ui(ui, cx);
+        // the phone: the page scrolls, so nothing pushes the channel list off the screen; the
+        // traces open on a tap, so the list is in reach first
+        egui::ScrollArea::vertical().id_salt("fs-phone").auto_shrink([false, false]).show(ui, |ui| {
+            self.controls_ui(ui, cx);
+            egui::CollapsingHeader::new("Traces").id_salt("fs-traces").show(ui, |ui| self.plots_ui(ui, cx));
+            self.table_ui(ui, cx);
+        });
     }
     fn save(&self) -> Option<String> {
         serde_json::to_string(&self.saved).ok()

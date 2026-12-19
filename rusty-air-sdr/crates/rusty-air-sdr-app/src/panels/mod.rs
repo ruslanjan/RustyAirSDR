@@ -18,6 +18,8 @@
 #![allow(dead_code)]
 
 mod job;
+mod tune_rf;
+pub use tune_rf::tune_rf;
 pub(crate) use job::spawn_job;
 pub mod audio;
 pub mod busy;
@@ -224,7 +226,7 @@ pub struct Requests {
 /// What the spectrum's Identify and Scan buttons ask the identifier.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum IdentifyAsk {
-    /// The signal in this region (low and high edge, Hz from the centre).
+    /// The signal in this region (low and high edge, radio frequencies in Hz).
     Region(Hz, Hz),
     /// The selected channel: the one the receiver is tuned to.
     Tuned,
@@ -272,8 +274,9 @@ pub struct PanelCtx<'a> {
     pub center: Hz,
     pub offset: Hz,
     pub station: &'a Station,
-    /// The user asked on the spectrum to identify a signal, or to scan the
-    /// signals of the capture once. The identifier panel takes it.
+    /// The user asked on the spectrum to identify a signal (a region: low
+    /// and high edge, radio frequencies in Hz), the tuned channel, or to scan
+    /// the signals of the capture once. The identifier panel takes it.
     pub identify: Option<IdentifyAsk>,
     /// The user asked on the spectrum to identify all the signals of the
     /// span (`Some(true)`), or to stop that (`Some(false)`, the switch above

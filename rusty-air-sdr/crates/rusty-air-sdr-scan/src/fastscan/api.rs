@@ -120,6 +120,9 @@ pub enum FastScanCmd {
     Unprio(f64),
     /// Remove a row of the channel list (it comes back if the signal does).
     Remove(u64),
+    /// Name the signal of a channel (by hit id) once more: the scan stays
+    /// on its step the next time it is on the air there.
+    Identify(u64),
     /// Clear average, max-hold and min-hold.
     ResetTraces,
     /// Forget all channels.

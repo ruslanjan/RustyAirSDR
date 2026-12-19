@@ -218,9 +218,6 @@ impl FastPanel {
 
     fn status_ui(&mut self, ui: &mut Ui, cx: &PanelCtx<'_>) {
         let s = &self.snap;
-        if self.extras.dropped > 0 {
-            ui.colored_label(AMBER, format!("Identification skipped {} captures. Try a smaller range.", self.extras.dropped));
-        }
         if !s.running {
             if self.running() {
                 ui.label(RichText::new("Starting the receiver for the sweep…").color(AMBER));

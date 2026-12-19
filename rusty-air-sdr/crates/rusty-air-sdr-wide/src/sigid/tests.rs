@@ -3,7 +3,7 @@
 
 use super::*;
 
-pub(super) fn noise(n: usize, amp: f32, seed: u64) -> Vec<Complex32> {
+pub(crate) fn noise(n: usize, amp: f32, seed: u64) -> Vec<Complex32> {
     let mut s = seed | 1;
     let mut r = || {
         s ^= s << 13;
@@ -17,7 +17,13 @@ pub(super) fn noise(n: usize, amp: f32, seed: u64) -> Vec<Complex32> {
 }
 
 pub(super) fn of_mode(mode: &str, secs: f64, noise_amp: f32) -> (Vec<Complex32>, f64, f64) {
-    let id = ModeId(rusty_air_sdr_modes::registry::lookup(mode).unwrap().info.id.0);
+    let id = ModeId(
+        rusty_air_sdr_modes::registry::lookup(mode)
+            .unwrap()
+            .info
+            .id
+            .0,
+    );
     let info = rusty_air_sdr_modes::registry::info(id).unwrap();
     let mut g = rusty_air_sdr_modes::registry::generator(id).unwrap();
     let mut x = vec![Complex32::default(); (info.sample_rate * secs) as usize];

@@ -163,7 +163,7 @@ impl RustyAirSdrApp {
         if !self.identify_tool {
             return false;
         }
-        let (lo, hi) = self.identify_region(band, axis, axis.freq(x));
+        let (lo, hi) = self.identify_rf(band, axis, axis.freq(x));
         self.ask_identify(IdentifyAsk::Region(lo, hi));
         true
     }

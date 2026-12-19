@@ -26,7 +26,14 @@ fn main() {
         if s0 + n > x.len() {
             break;
         }
-        let found = sigid::identify_all(&x[s0..s0 + n], fs, f, 12, |_| true);
+        let found = sigid::identify_all(
+            &x[s0..s0 + n],
+            fs,
+            f,
+            12,
+            &sigid::RadioInfo::default().tuned_at(0.0),
+            |_| true,
+        );
         println!(
             "== window at {:.1} s: {} signals",
             s0 as f64 / fs,

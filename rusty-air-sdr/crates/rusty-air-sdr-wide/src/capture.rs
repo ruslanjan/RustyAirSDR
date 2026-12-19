@@ -6,7 +6,7 @@
 //! [`sigid::identify`] (one region) or identifies every signal of the span
 //! on a thread of its own. While not armed the tap copies nothing.
 
-use crate::sigid::{self, IdResult, Region};
+use crate::sigid::{self, IdResult, RadioInfo, Region};
 use rusty_air_sdr_core::{Complex32, Hz};
 use rusty_air_sdr_engine::{Tap, TapCtx, TapEvent, TapMask, Tuning};
 use std::sync::{Arc, Mutex};
@@ -63,6 +63,9 @@ struct Inner {
     span: (Hz, Hz),
     state: CaptureState,
     seq: u64,
+    /// The radio in use ([`Capture::set_radio`]); where it is tuned comes
+    /// from each block's tuning.
+    radio: RadioInfo,
 }
 
 /// The handle (cheap to clone): start a job, read the state.
@@ -102,17 +105,28 @@ impl Capture {
         }
     }
 
+    /// The radio that makes the samples (its model: which clock spurs it
+    /// can show). Not known by default.
+    pub fn set_radio(&self, radio: RadioInfo) {
+        if let Ok(mut g) = self.inner.lock() {
+            g.radio = RadioInfo {
+                dc_hz: None,
+                ..radio
+            };
+        }
+    }
+
     /// Do a job on samples that are already there (a recording, a test),
     /// on this thread; the state is `Done` after it.
     pub fn run_now(&self, job: Job, x: &[Complex32], center: Hz, rate: f64) {
-        let seq = {
+        let (seq, radio) = {
             let Ok(mut g) = self.inner.lock() else { return };
             g.seq += 1;
             g.job = None;
             g.state = CaptureState::Working;
-            g.seq
+            (g.seq, g.radio)
         };
-        let res = run(job, x, center, rate, (-rate, rate), seq);
+        let res = run(job, x, center, rate, (-rate, rate), &radio, seq);
         if let Ok(mut g) = self.inner.lock()
             && g.seq == seq
         {
@@ -169,12 +183,15 @@ impl Capture {
         g.state = CaptureState::Working;
         let seq = g.seq;
         let buf = std::mem::take(&mut g.buf);
+        // the radio is tuned dc_shift below the centre: its spike is there
+        let radio = g.radio.tuned_at(-t.dc_shift);
         drop(g);
         let inner = inner.clone();
         let spawned = std::thread::Builder::new()
             .name("rusty-air-sdr-sigid".into())
             .spawn(move || {
-                let res = std::panic::catch_unwind(|| run(job, &buf, center, rate, span, seq));
+                let res =
+                    std::panic::catch_unwind(|| run(job, &buf, center, rate, span, &radio, seq));
                 if let Ok(mut g) = inner.lock()
                     && g.seq == seq
                 {
@@ -198,6 +215,7 @@ fn run(
     center: Hz,
     rate: f64,
     span: (Hz, Hz),
+    radio: &RadioInfo,
     seq: u64,
 ) -> CaptureResult {
     let mut found = Vec::new();
@@ -214,7 +232,7 @@ fn run(
                     seq,
                 };
             }
-            found.push(sigid::identify_at(x, rate, center, hz, width_hz));
+            found.push(sigid::identify_at(x, rate, center, hz, width_hz, radio));
         }
         Job::One { lo_hz, hi_hz } if !whole => {
             // the strongest (lo == hi): only in the valid part
@@ -233,12 +251,13 @@ fn run(
                     center,
                     rate,
                     (-rate, rate),
+                    radio,
                     seq,
                 );
             }
         }
         Job::One { lo_hz, hi_hz } => {
-            let r = sigid::identify_region(x, rate, center, lo_hz, hi_hz);
+            let r = sigid::identify_region(x, rate, center, lo_hz, hi_hz, radio);
             let reg = Region {
                 lo_hz,
                 hi_hz,
@@ -252,7 +271,7 @@ fn run(
         Job::All { max_n } => {
             let inside = |r: &Region| r.lo_hz >= lo_ok && r.hi_hz <= hi_ok;
             // each signal as "Tuned channel" names it (`sigid::identify_all`)
-            found = sigid::identify_all(x, rate, center, max_n, inside);
+            found = sigid::identify_all(x, rate, center, max_n, radio, inside);
         }
     }
     CaptureResult {

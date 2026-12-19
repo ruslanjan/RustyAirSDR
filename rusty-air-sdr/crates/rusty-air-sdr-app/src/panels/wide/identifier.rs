@@ -58,6 +58,12 @@ impl Panel for Identifier {
     }
 
     fn tick(&mut self, cx: &mut PanelCtx<'_>) {
+        // the radio in use: only its own clock can make a spur
+        self.cap.set_radio(
+            cx.source
+                .map(sigid::RadioInfo::of_source)
+                .unwrap_or_default(),
+        );
         // "Identify signal" of the spectrum's right-click menu
         if let Some((lo_hz, hi_hz)) = cx.identify {
             self.cap.start(Job::One { lo_hz, hi_hz }, self.seconds);
@@ -141,9 +147,14 @@ impl Panel for Identifier {
                             if i > 0 {
                                 ui.separator();
                             }
-                            if let Some(a) =
-                                result_ui(ui, i, r.center + res.f.centre_hz, reg, res, single)
-                            {
+                            // a rejected region: where it was asked for, not
+                            // whatever the measurement left in centre_hz
+                            let off = if res.f.valid {
+                                res.f.centre_hz
+                            } else {
+                                reg.centre_hz
+                            };
+                            if let Some(a) = result_ui(ui, i, r.center + off, reg, res, single) {
                                 act = Some(a);
                             }
                         }

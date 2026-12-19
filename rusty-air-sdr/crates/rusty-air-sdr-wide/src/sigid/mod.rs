@@ -28,6 +28,7 @@ use rusty_air_sdr_core::{Complex32, ModeId};
 use std::f64::consts::PI;
 
 mod afsk;
+mod artefact;
 mod features;
 mod gsm;
 mod identify;
@@ -47,6 +48,7 @@ use identify::identify_impl;
 pub use psd::capture_seconds;
 use psd::{find_line, kmeans, lin, median, power_spec, psd, quantile, rate_line};
 use score::{calibrate, score};
+pub use artefact::RadioInfo;
 pub use signal::{identify_all, identify_at, identify_region, identify_signal};
 use text::{headline, summary};
 pub use text::{hz_text, rate_text, to_text};

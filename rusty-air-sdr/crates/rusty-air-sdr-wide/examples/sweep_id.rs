@@ -71,6 +71,16 @@ fn main() {
     let out = std::path::PathBuf::from(&a[5]);
     std::fs::create_dir_all(&out).unwrap();
     let list = centres(&a[6]);
+    // the radio's own clock and DC spike (no tune beside here)
+    let key = if radio == "rtl" {
+        "rtlsdr"
+    } else {
+        radio.split(':').next().unwrap_or(radio)
+    };
+    let info = sigid::RadioInfo {
+        clock: sigid::RadioInfo::clock_of(key),
+        dc_hz: Some(0.0),
+    };
     let mut src: Box<dyn Source> = match radio {
         "hackrf" => rusty_air_sdr_sdr::open(
             "hackrf",
@@ -121,7 +131,7 @@ fn main() {
         // the identifier panel captures 2 s
         let m = n.min((fs * 2.0) as usize);
         let t0 = Instant::now();
-        let found = sigid::identify_all(&x[..m], fs, f, 12, |_| true);
+        let found = sigid::identify_all(&x[..m], fs, f, 12, &info, |_| true);
         println!(
             "== {:.3} MHz: {} signals, peak {peak:.2}, {:.1} s",
             f / 1e6,

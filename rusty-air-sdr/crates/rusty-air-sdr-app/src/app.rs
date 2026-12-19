@@ -195,8 +195,8 @@ pub struct RustyAirSdrApp {
     repaint_tap: bool,
     /// The frequency of the last right-click on the spectrum (its menu).
     menu_freq: Option<Hz>,
-    /// A region to identify (Hz from the centre), for the identifier panel.
-    identify: Option<(Hz, Hz)>,
+    /// What to identify (a region, the tuned channel, or a scan of the capture), for the identifier panel.
+    identify: Option<crate::panels::IdentifyAsk>,
     /// The user asked to identify all the signals of the span (`Some(true)`) or to stop that
     /// (`Some(false)`, the switch above the spectrum); the search panel takes it.
     identify_all: Option<bool>,

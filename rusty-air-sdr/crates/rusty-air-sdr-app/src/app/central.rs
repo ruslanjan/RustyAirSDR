@@ -242,19 +242,7 @@ impl RustyAirSdrApp {
                 .on_hover_text("Where the mode listens. Click the spectrum or turn the wheel on it to move it.");
             ui.label(RichText::new(format!("\u{25BC} {:.4} MHz", band.center / 1e6)).monospace().color(CENTER_COLOR))
                 .on_hover_text("The radio's centre frequency (the arrow on the spectrum). Drag the frequency scale to move it.");
-            ui.weak(if self.snap.running { "running" } else { "stopped" });
-            ui.separator();
-            ui.toggle_value(&mut self.s.show_labels, "Labels").on_hover_text("The channel label on the spectrum");
-            self.plot_tool_buttons(ui);
-            self.whole_span_buttons(ui);
-            if ui
-                .add_enabled(self.s.zoom > 1.0, egui::Button::new("Panorama"))
-                .on_hover_text("Show the whole band (zoom 1)")
-                .on_disabled_hover_text("The whole band is shown. Ctrl + wheel zooms.")
-                .clicked()
-            {
-                self.s.zoom = 1.0;
-            }
+            self.run_state_label(ui);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 // the trace of a zoomed view is from a larger FFT (`Snapshot::detail`)
                 let fft = Trace::pick(&self.snap.spectrum, self.snap.detail.as_deref(), self.band(), vis).fft;
@@ -277,6 +265,7 @@ impl RustyAirSdrApp {
                 ));
             });
         });
+        self.spectrum_tool_row(ui);
     }
 
     /// The vertical sliders beside the spectrum: zoom, max and min dB.
@@ -405,7 +394,7 @@ impl RustyAirSdrApp {
                     self.geom.spectrum = Some(out.response.rect);
                 }
                 shade_no_signal(ui.painter(), out.response.rect, axis, data, snap.dc_shift, true);
-                self.simtx_marks(&ui.painter_at(out.response.rect), out.response.rect, axis);
+                self.plot_overlays(&ui.painter_at(out.response.rect), out.response.rect, axis);
                 if self.s.faint_marks
                     && let Some(f) = snap.faint.as_deref()
                 {

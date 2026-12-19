@@ -91,6 +91,7 @@ impl RustyAirSdrApp {
         // the decodes go to the panels once
         self.frame_decodes.clear();
         self.frame_text.clear();
+        (self.extras.id_mark, self.extras.sweep) = (req.id_mark, req.sweep);
         self.apply_requests(req);
     }
 

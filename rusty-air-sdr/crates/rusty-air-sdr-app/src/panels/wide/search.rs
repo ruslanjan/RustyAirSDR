@@ -214,7 +214,7 @@ impl Panel for Search {
             if ui
                 .checkbox(
                     &mut self.on,
-                    "Find, identify and decode the carriers of the span",
+                    "Monitor continuously: find, identify and decode every carrier of the span",
                 )
                 .changed()
             {

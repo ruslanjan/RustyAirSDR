@@ -323,9 +323,9 @@ impl RustyAirSdrApp {
 
     /// The header of the spectrum in the phone layout: the centre, the
     /// tuning step buttons, the zoom buttons and the width of the view, and
-    /// under them the switches of the desktop header (Labels, Identify, the
-    /// settings of the picture, Whole span, Follow calls), wrapped to the
-    /// width of the screen.
+    /// under them the switches of the desktop header (Labels, Scan, Identify,
+    /// Pick, the settings of the picture, Whole span, Follow calls), wrapped
+    /// to the width of the screen.
     pub(super) fn phone_spectrum_header(&mut self, ui: &mut Ui, band: Band, vis: Band) {
         self.phone_header_steps(ui, band, vis);
         ui.horizontal_wrapped(|ui| {
@@ -333,9 +333,12 @@ impl RustyAirSdrApp {
             ui.spacing_mut().button_padding = vec2(10.0, 8.0);
             ui.spacing_mut().interact_size.y = PHONE_HEADER_H;
             ui.toggle_value(&mut self.s.show_labels, "Labels").on_hover_text("The channel label on the spectrum");
-            self.identify_toggle(ui);
+            self.scan_identify_buttons(ui);
             self.spectrum_settings_button(ui, "Display");
             self.whole_span_buttons(ui);
+            if self.extras.sweep.is_some() {
+                self.run_state_label(ui);
+            }
         });
     }
 

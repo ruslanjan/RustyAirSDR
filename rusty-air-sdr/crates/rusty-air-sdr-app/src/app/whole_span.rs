@@ -59,9 +59,9 @@ impl RustyAirSdrApp {
         if self.search_on {
             let mut on = true;
             if ui
-                .toggle_value(&mut on, "Identify all: on")
+                .toggle_value(&mut on, "Monitoring all: stop")
                 .on_hover_text(
-                    "Every carrier of the span is found, identified and decoded in the background, \
+                    "Monitor continuously: every carrier of the span is found, identified and decoded in the background, \
                      whatever the mode is (its decodes are in the list). Click to stop. \
                      The Wide search window shows the carriers.",
                 )

@@ -25,7 +25,7 @@ pub(super) type SubTab = (&'static str, &'static str, Show);
 
 /// The sub-tabs of the Scan tab (C++ `scan_view.cpp`).
 pub(super) const SCAN_TABS: &[SubTab] = &[
-    ("Sweep", "Sweep a frequency range: traces of the whole range and a list of the channels found", Show::Panel("scan_fastscan", None)),
+    ("Sweep range", "Sweep a frequency range step by step, until you stop it: traces of the whole range and a list of the channels found", Show::Panel("scan_fastscan", None)),
     ("Hunt", "Scan a channel list: stop on a signal, lockouts, hit log", Show::Panel("scan_scanner", None)),
     (
         "Channels",

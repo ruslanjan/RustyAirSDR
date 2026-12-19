@@ -70,7 +70,7 @@ fn tab_buttons_switch_the_page_and_are_remembered() {
     assert!(h.query_all_by_label("Start").next().is_some());
     click_tab(&mut h, "Scan");
     assert_eq!(h.state().0.s.workspace, Workspace::Scan);
-    assert!(h.query_by_label("Start fast scan").is_some());
+    assert!(h.query_by_label("Start sweep").is_some());
     assert!(h.query_by_label("Whole span").is_some());
     h.get_by_label("Channels").click();
     h.run();
@@ -110,14 +110,14 @@ fn sweep_on_the_simulated_radio_fills_the_channel_list() {
     app.s.source.device_driver = "bandsim".into();
     app.s.source.device_args = "signals=401.0:-30/405.5:-35/409.2:-32, center=380, noise=-80".into();
     app.s.workspace = Workspace::Scan;
-    app.s.scan_tab = "Sweep".into();
+    app.s.scan_tab = "Sweep range".into();
     app.spawn_engine(true);
     let mut h = harness(app);
     h.run();
     // the bands field holds "390-600": a narrow range is quicker
     h.state_mut().0.panels.iter_mut().find(|p| p.id() == "scan_fastscan").unwrap().load(r#"{"profile":{"name":"Custom","bands":"400-410","min_dur_s":0.0}}"#);
     h.run();
-    h.get_by_label("Start fast scan").click();
+    h.get_by_label("Start sweep").click();
     let t0 = Instant::now();
     let mut n = 0;
     while t0.elapsed() < Duration::from_secs(20) {
@@ -144,13 +144,13 @@ fn sweep_on_the_simulated_radio_fills_the_channel_list() {
         std::thread::sleep(Duration::from_millis(30));
         h.step();
         let c = h.state().0.s.center;
-        if (400e6..=410e6).contains(&c) && h.query_by_label("Start fast scan").is_some() {
+        if (400e6..=410e6).contains(&c) && h.query_by_label("Start sweep").is_some() {
             break;
         }
     }
     let c = h.state().0.s.center;
     assert!((400e6..=410e6).contains(&c), "centre {c}");
-    if h.query_by_label("Start fast scan").is_none() {
+    if h.query_by_label("Start sweep").is_none() {
         let labels: Vec<String> = h.query_all_by(|_| true).filter_map(|n| n.accesskit_node().label()).filter(|l| l.len() > 3).take(60).collect();
         panic!("the sweep did not stop: {labels:?} snap center {} err {:?} running {}", h.state().0.snap.center, h.state().0.snap.error, h.state().0.snap.running);
     }

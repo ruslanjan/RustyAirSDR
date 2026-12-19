@@ -213,6 +213,33 @@ pub struct Requests {
     /// The search panel says each frame if it finds, identifies and decodes
     /// the carriers of the span (the switch above the spectrum shows it).
     pub search_on: Option<bool>,
+    /// The signal that is selected in the identifier's results (low and
+    /// high edge, RF Hz): the spectrum marks it. Said each frame.
+    pub id_mark: Option<(Hz, Hz)>,
+    /// The sweep retunes the radio: where it is now and the frequency it
+    /// goes back to at Stop (RF Hz). Said each frame while it runs.
+    pub sweep: Option<SweepState>,
+}
+
+/// What the spectrum's Identify and Scan buttons ask the identifier.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum IdentifyAsk {
+    /// The signal in this region (low and high edge, Hz from the centre).
+    Region(Hz, Hz),
+    /// The selected channel: the one the receiver is tuned to.
+    Tuned,
+    /// Every signal of the capture, once.
+    Scan,
+}
+
+/// The sweep of the Scan page, for the status bar and the spectrum header.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SweepState {
+    /// The centre of the step now.
+    pub now_hz: Hz,
+    /// The centre and offset the radio goes back to at Stop.
+    pub back_center: Hz,
+    pub back_offset: Hz,
 }
 
 /// A frequency that a panel asks to keep in the memories.
@@ -245,9 +272,9 @@ pub struct PanelCtx<'a> {
     pub center: Hz,
     pub offset: Hz,
     pub station: &'a Station,
-    /// The user asked on the spectrum to identify the signal in this region
-    /// (low and high edge, Hz from the centre). The identifier panel takes it.
-    pub identify: Option<(Hz, Hz)>,
+    /// The user asked on the spectrum to identify a signal, or to scan the
+    /// signals of the capture once. The identifier panel takes it.
+    pub identify: Option<IdentifyAsk>,
     /// The user asked on the spectrum to identify all the signals of the
     /// span (`Some(true)`), or to stop that (`Some(false)`, the switch above
     /// the spectrum). The search panel takes it.

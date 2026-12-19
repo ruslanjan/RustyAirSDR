@@ -112,6 +112,9 @@ pub(super) struct FastPanel {
     pub(super) extras: extras::Extras,
     /// The firmware sweep that runs.
     fw: Option<fw::FwRun>,
+    /// The centre and offset when the sweep started: the radio goes back
+    /// there at Stop (the banner and the status bar say it).
+    pub(super) return_to: Option<(f64, f64)>,
 }
 
 impl FastPanel {
@@ -129,6 +132,7 @@ impl FastPanel {
             preset_name: String::new(),
             extras: extras::Extras::default(),
             fw: None,
+            return_to: None,
         }
     }
 
@@ -174,6 +178,9 @@ impl FastPanel {
         self.msg.clear();
         self.view = plot::View::default();
         self.selected = None;
+        if !self.running() {
+            self.return_to = Some((cx.center, cx.offset));
+        }
         if self.fw.is_some() {
             self.msg = "The firmware sweep runs: stop it first.".into();
             return;
@@ -327,6 +334,11 @@ impl Panel for FastPanel {
                 sh.sweep_radio = self.snap.radio.clone();
             }
         }
+        // the spectrum header and the status bar say that the frequency moves, and where it goes back to
+        if self.snap.running && !self.snap.fixed_source {
+            let (back_center, back_offset) = self.return_to.unwrap_or((cx.center, cx.offset));
+            cx.requests.sweep = Some(crate::panels::SweepState { now_hz: self.snap.center_hz, back_center, back_offset });
+        }
         if std::mem::take(&mut self.saved.start_on_load) {
             let s = self.start_of(cx, false);
             self.start(cx, s);
@@ -355,7 +367,12 @@ impl Panel for FastPanel {
     }
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
         self.controls_ui(ui, cx);
-        self.plots_ui(ui, cx);
+        if ui.available_width() < 600.0 {
+            // the phone: the channel list first in reach, the traces open on a tap
+            egui::CollapsingHeader::new("Traces").id_salt("fs-traces").show(ui, |ui| self.plots_ui(ui, cx));
+        } else {
+            self.plots_ui(ui, cx);
+        }
         self.table_ui(ui, cx);
     }
     fn save(&self) -> Option<String> {

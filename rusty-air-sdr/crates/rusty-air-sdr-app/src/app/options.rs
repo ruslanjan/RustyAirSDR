@@ -20,7 +20,8 @@ impl RustyAirSdrApp {
             {
                 self.mobile.tab = t;
             }
-            let pick = |tabs: &[pages::SubTab]| tabs.iter().find(|x| x.0.eq_ignore_ascii_case(sub)).map(|x| x.0.to_owned());
+            // the first word is enough: --tab scan/sweep is "Sweep range"
+            let pick = |tabs: &[pages::SubTab]| tabs.iter().find(|x| x.0.eq_ignore_ascii_case(sub) || x.0.split(' ').next().is_some_and(|w| w.eq_ignore_ascii_case(sub))).map(|x| x.0.to_owned());
             if let Some(n) = pick(pages::SCAN_TABS) {
                 self.s.scan_tab = n;
             } else if let Some(n) = pick(pages::HAM_TABS) {

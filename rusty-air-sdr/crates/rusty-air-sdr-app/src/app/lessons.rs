@@ -58,7 +58,7 @@ pub(super) const LESSONS: &[Lesson] = &[
     Lesson {
         name: "5. Scan",
         steps: &[
-            "The Scan tab looks for signals in a frequency range. In Sweep, type the ranges in MHz (for example 430-440) and push \"Start fast scan\".",
+            "The Scan tab looks for signals in a frequency range. In Sweep range, type the ranges in MHz (for example 430-440) and push \"Start sweep\".",
             "Each signal that it finds gets a row. \"Tune\" stops the scan and tunes the receiver to the row, in a mode that fits.",
             "\"Save\" puts a row in the memories. \"Lock\" tells the scan to ignore a frequency.",
             "Hunt stops on each active frequency of a list, so that you hear it.",

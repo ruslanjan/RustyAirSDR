@@ -104,6 +104,10 @@ impl RustyAirSdrApp {
             ui.separator();
             let freq = if snap.center > 0.0 { snap.center + self.s.offset } else { self.s.center + self.s.offset };
             ui.monospace(format_freq(freq));
+            if let Some(sw) = self.extras.sweep {
+                // the frequency above moves with each step of the sweep
+                ui.colored_label(super::plot_tools::SWEEP_COLOUR, format!("sweep step; back to {} at Stop", format_freq(sw.back_center + sw.back_offset)));
+            }
             ui.separator();
             ui.weak("mode");
             ui.label(RichText::new(registry::name(self.s.mode)).monospace());

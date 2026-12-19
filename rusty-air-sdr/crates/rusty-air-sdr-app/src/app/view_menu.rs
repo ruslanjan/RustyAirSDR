@@ -35,6 +35,10 @@ pub(super) struct Extras {
     pub simtx: super::simtx::SimTxState,
     /// The Band scan tab of DAB and DVB-T (`right.rs`).
     pub band_scan: crate::widgets::band_scan::BandScan,
+    /// The signal selected in the identifier's results (RF Hz), marked on the spectrum.
+    pub id_mark: Option<(f64, f64)>,
+    /// The sweep of the Scan page while it retunes the radio.
+    pub sweep: Option<crate::panels::SweepState>,
 }
 
 /// A command that a menu, a key or the command palette can run.

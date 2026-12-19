@@ -1,14 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-//! The controls of the Sweep tab: the Scan menu, Start fast scan / Stop,
-//! Whole span, the help, the bands, the presets, the Advanced section and
-//! the status lines.
+//! The controls of the Sweep range tab: Start sweep / Stop sweep, Whole
+//! span, the Channels menu, the help, the range, the presets, the Advanced
+//! section, the banner of what the sweep does now and where the radio goes
+//! back to, and the status lines. A narrow window (the phone) stacks the
+//! buttons, the range and the preset.
 
 use super::FastPanel;
 use crate::panels::PanelCtx;
 use egui::{Color32, RichText, Ui};
 use rusty_air_sdr_scan::fastscan::{FastScanCmd, ScanPhase, builtin_profiles, ceiling_mhz_per_s, radio_profiles};
+
+/// Below this width the controls are stacked (the phone).
+const NARROW: f32 = 600.0;
+const BANDS_HELP: &str = "Ranges in MHz, comma separated: 118-137, 156-162.025. A lone number is one channel.";
 
 /// The amber of the messages.
 pub(super) const AMBER: Color32 = Color32::from_rgb(230, 170, 60);
@@ -17,7 +23,7 @@ const HELP: &[&str] = &[
     "The sweep retunes the radio step by step over the range and shows the traces of the whole range.",
     "Whole span: one button sweeps everything this radio can tune, with an automatic step and dwell.",
     "A channel is listed as confirmed once it was seen in two sweeps. Images of strong signals, steady spurs and the radio's DC spike are flagged.",
-    "Click a channel to tune and listen; Save puts it in the memories, Lock ignores it from now on, Prio visits it more often.",
+    "Click a channel to select it (its detail is above the list); Tune stops the sweep and listens, Save puts it in the memories, Lock ignores it from now on, Prio visits it more often.",
     "A file or the test signal cannot retune: the sweep then looks only at the part of the range that is in the capture.",
     "Everything else (step, dwell, threshold) is under Advanced.",
 ];
@@ -25,51 +31,28 @@ const HELP: &[&str] = &[
 impl FastPanel {
     pub(super) fn controls_ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
         let run = self.running();
-        ui.horizontal_wrapped(|ui| {
-            ui.menu_button("Scan…", |ui| {
-                if ui.button("Hunt the channels found").on_hover_text("The channels of the list become the hunt list, and the hunt starts").clicked() {
-                    self.send_to_hunt(true);
-                    ui.close();
-                }
-                if ui.button("Copy the channels to the hunt list").clicked() {
-                    self.send_to_hunt(false);
-                    ui.close();
-                }
-                if ui.button("Clear the channel list").clicked() {
-                    self.command(FastScanCmd::ClearChannels);
-                    ui.close();
-                }
+        if ui.available_width() < NARROW {
+            // the phone: the buttons, then the range and the preset, each on its own row
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().button_padding = egui::vec2(10.0, 8.0);
+                ui.spacing_mut().interact_size.y = 34.0;
+                self.run_buttons(ui, cx, run);
             });
-            let label = if run { "Stop" } else { "Start fast scan" };
-            if ui.button(label).clicked() {
-                if run {
-                    self.stop();
-                } else {
-                    let s = self.start_of(cx, false);
-                    self.start(cx, s);
-                }
-            }
-            let whole = ui.add_enabled(!run, egui::Button::new("Whole span")).on_hover_text(
-                "Sweeps everything this radio can tune (RTL-SDR 25-1766 MHz, HackRF 1-6000 MHz ...) with an automatic step and dwell. Confirmed channels appear in the list below.",
-            );
-            if whole.clicked() {
-                let s = self.start_of(cx, true);
-                self.saved.profile = s.profile.clone();
-                self.start(cx, s);
-            }
-            ui.menu_button("?", |ui| {
-                ui.set_max_width(460.0);
-                for l in HELP {
-                    ui.label(format!("- {l}"));
-                }
+            let w = ui.available_width();
+            ui.label("Range, MHz");
+            ui.add_enabled(!run, egui::TextEdit::singleline(&mut self.saved.profile.bands).desired_width(w).min_size(egui::vec2(w, 34.0)))
+                .on_hover_text(BANDS_HELP);
+            self.preset_combo(ui, run, w);
+            self.identify_switch(ui, run);
+        } else {
+            ui.horizontal_wrapped(|ui| {
+                self.run_buttons(ui, cx, run);
+                ui.add_enabled(!run, egui::TextEdit::singleline(&mut self.saved.profile.bands).desired_width(220.0)).on_hover_text(BANDS_HELP);
+                ui.label("range MHz");
+                self.preset_combo(ui, run, 240.0);
+                self.identify_switch(ui, run);
             });
-            ui.add_enabled(!run, egui::TextEdit::singleline(&mut self.saved.profile.bands).desired_width(220.0))
-                .on_hover_text("Ranges in MHz, comma separated: 118-137, 156-162.025. A lone number is one channel.");
-            ui.label("bands MHz");
-            self.preset_combo(ui, run);
-            ui.add_enabled(!run, egui::Checkbox::new(&mut self.saved.identify, "Identify modes"))
-                .on_hover_text("Pause on new signals to estimate the mode. This slows the sweep. Without identification the list shows bandwidth hints.");
-        });
+        }
         egui::CollapsingHeader::new("Advanced").id_salt("fs-advanced").show(ui, |ui| self.advanced_ui(ui, run));
         if !self.msg.is_empty() {
             ui.colored_label(AMBER, &self.msg);
@@ -77,13 +60,61 @@ impl FastPanel {
         if !self.snap.note.is_empty() {
             ui.colored_label(AMBER, &self.snap.note);
         }
-        self.status_ui(ui);
+        self.status_ui(ui, cx);
     }
 
-    fn preset_combo(&mut self, ui: &mut Ui, run: bool) {
+    /// "Identify modes": pause on new signals to estimate the mode.
+    fn identify_switch(&mut self, ui: &mut Ui, run: bool) {
+        ui.add_enabled(!run, egui::Checkbox::new(&mut self.saved.identify, "Identify modes"))
+            .on_hover_text("Pause on new signals to estimate the mode. This slows the sweep. Without identification the list shows bandwidth hints.");
+    }
+
+    /// Start sweep / Stop sweep, Whole span, the Channels menu and the help.
+    fn run_buttons(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>, run: bool) {
+        let label = if run { "Stop sweep" } else { "Start sweep" };
+        let tip = if run { "Stop the sweep: the radio goes back to the frequency it had before" } else { "Sweep the range once per pass, over and over, until Stop" };
+        if ui.button(label).on_hover_text(tip).clicked() {
+            if run {
+                self.stop();
+            } else {
+                let s = self.start_of(cx, false);
+                self.start(cx, s);
+            }
+        }
+        let whole = ui.add_enabled(!run, egui::Button::new("Whole span")).on_hover_text(
+            "Sweeps everything this radio can tune (RTL-SDR 25-1766 MHz, HackRF 1-6000 MHz ...) with an automatic step and dwell. Confirmed channels appear in the list below.",
+        );
+        if whole.clicked() {
+            let s = self.start_of(cx, true);
+            self.saved.profile = s.profile.clone();
+            self.start(cx, s);
+        }
+        ui.menu_button("Channels…", |ui| {
+            if ui.button("Hunt the channels found").on_hover_text("The channels of the list become the hunt list, and the hunt starts").clicked() {
+                self.send_to_hunt(true);
+                ui.close();
+            }
+            if ui.button("Copy the channels to the hunt list").clicked() {
+                self.send_to_hunt(false);
+                ui.close();
+            }
+            if ui.button("Clear the channel list").clicked() {
+                self.command(FastScanCmd::ClearChannels);
+                ui.close();
+            }
+        });
+        ui.menu_button("?", |ui| {
+            ui.set_max_width(460.0);
+            for l in HELP {
+                ui.label(format!("- {l}"));
+            }
+        });
+    }
+
+    fn preset_combo(&mut self, ui: &mut Ui, run: bool, width: f32) {
         let mut pick = None;
         ui.add_enabled_ui(!run, |ui| {
-            egui::ComboBox::from_id_salt("fs-preset").selected_text("Profile preset...").width(240.0).show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt("fs-preset").selected_text("Profile preset...").width(width).show_ui(ui, |ui| {
                 for p in builtin_profiles() {
                     if ui.selectable_label(false, &p.name).clicked() {
                         pick = Some(p);
@@ -185,17 +216,29 @@ impl FastPanel {
         });
     }
 
-    fn status_ui(&mut self, ui: &mut Ui) {
+    fn status_ui(&mut self, ui: &mut Ui, cx: &PanelCtx<'_>) {
         let s = &self.snap;
         if self.extras.dropped > 0 {
             ui.colored_label(AMBER, format!("Identification skipped {} captures. Try a smaller range.", self.extras.dropped));
         }
         if !s.running {
-            if let Some(c) = s.restored_center {
+            if self.running() {
+                ui.label(RichText::new("Starting the receiver for the sweep…").color(AMBER));
+            } else if let Some(c) = s.restored_center {
                 ui.label(RichText::new(format!("Stopped after pass {}; the radio is back on {:.6} MHz.", s.pass, c / 1e6)).weak());
             }
             return;
         }
+        // one line that says what the sweep does now and where the radio goes back to: the
+        // frequencies of the spectrum, the status bar and the receiver move with each step
+        let (bc, bo) = self.return_to.unwrap_or((cx.center, cx.offset));
+        let range = s.profile.as_ref().map_or_else(|| self.saved.profile.bands.clone(), |p| p.bands.clone());
+        let banner = if s.fixed_source {
+            format!("Sweeping {range} MHz in the capture (the source does not retune)")
+        } else {
+            format!("Sweeping {range} MHz: now {:.3} MHz, step {}/{}, pass {}. Stop sweep returns the radio to {:.4} MHz.", s.center_hz / 1e6, s.hop + 1, s.hops.max(1), s.pass, (bc + bo) / 1e6)
+        };
+        ui.label(RichText::new(banner).strong().color(AMBER));
         let phase = match s.phase {
             ScanPhase::Idle => "idle",
             ScanPhase::WaitingForSource => "waiting for the source",

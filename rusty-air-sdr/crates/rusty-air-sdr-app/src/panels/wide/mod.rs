@@ -25,6 +25,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 mod identifier;
+mod identifier_ui;
 #[cfg(test)]
 mod identifier_tests;
 mod receivers;

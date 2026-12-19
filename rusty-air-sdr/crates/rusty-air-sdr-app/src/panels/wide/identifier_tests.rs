@@ -45,6 +45,10 @@ fn tetra_span() -> Vec<Complex32> {
 }
 
 fn harness(job: Job, center: f64) -> Harness<'static, State> {
+    harness_w(job, center, 520.0)
+}
+
+fn harness_w(job: Job, center: f64, width: f32) -> Harness<'static, State> {
     let panel = Identifier::new(Rc::new(Wide::spawn(WideConfig::default())));
     panel.cap.run_now(job, &tetra_span(), CENTER, RATE);
     let state = State {
@@ -53,7 +57,7 @@ fn harness(job: Job, center: f64) -> Harness<'static, State> {
         req: Requests::default(),
     };
     Harness::builder()
-        .with_size(egui::vec2(520.0, 900.0))
+        .with_size(egui::vec2(width, 900.0))
         .with_accessibility_check(false)
         .build_ui_state(
             |ui, s: &mut State| {
@@ -172,4 +176,54 @@ fn all_signals_lists_each_with_a_confidence() {
     h.run_steps(3);
     assert!(h.query_all_by_label_contains("Most likely TETRA").count() == 1);
     assert!(h.query_all_by_label_contains(" %").count() >= 2);
+}
+
+#[test]
+fn a_click_on_a_row_selects_it_and_does_not_tune() {
+    let mut h = harness(Job::All { max_n: 12 }, CENTER);
+    h.run_steps(3);
+    // the surest signal is selected: its detail is shown and it is marked on the spectrum
+    h.get_by_label("Retry");
+    let first = h.state().panel.selected;
+    assert!(first.is_some());
+    let rows: Vec<String> = h
+        .query_all_by(|_| true)
+        .filter_map(|n| egui_kittest::kittest::NodeT::accesskit_node(&n).label())
+        .filter(|l| l.starts_with("392.") && l.len() == 8)
+        .collect();
+    let other = rows.iter().find(|l| !l.starts_with("392.77")).cloned();
+    if let Some(l) = other {
+        h.get_by_label(&l).click();
+        h.run_steps(2);
+        assert_ne!(h.state().panel.selected, first);
+    }
+    let r = &h.state().req;
+    assert_eq!(
+        (r.center, r.offset, r.mode),
+        (None, None, None),
+        "selecting does not tune"
+    );
+}
+
+/// The phone: a compact list of finger-sized rows that fit the width; the detail has Tune and Decode.
+#[test]
+fn a_narrow_window_gets_a_compact_list() {
+    let mut h = harness_w(Job::All { max_n: 12 }, CENTER, 380.0);
+    h.run_steps(3);
+    let rows: Vec<egui::Rect> = h
+        .query_all_by(|_| true)
+        .filter(|n| {
+            egui_kittest::kittest::NodeT::accesskit_node(n)
+                .label()
+                .is_some_and(|l| l.starts_with("392.") && l.contains("  "))
+        })
+        .map(|n| n.rect())
+        .collect();
+    assert!(!rows.is_empty());
+    for r in &rows {
+        assert!(r.height() >= 40.0 && r.right() <= 380.5, "{r:?}");
+    }
+    let tune = h.get_by_label("Tune").rect();
+    assert!(tune.height() >= 34.0, "{tune:?}");
+    h.get_all_by_label("Decode").next().expect("Decode");
 }

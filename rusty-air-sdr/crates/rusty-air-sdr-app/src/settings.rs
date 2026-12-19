@@ -230,7 +230,7 @@ pub struct Settings {
     pub spec_max_db: f32,
     pub wf_min_db: f32,
     pub wf_max_db: f32,
-    /// Contrast, brightness and smoothing of the waterfall.
+    /// Noise floor, contrast and smoothing of the waterfall.
     pub waterfall: crate::widgets::waterfall_look::WfLook,
     /// Averaging of the spectrum trace in time, seconds (0: off).
     pub spec_avg_s: f32,

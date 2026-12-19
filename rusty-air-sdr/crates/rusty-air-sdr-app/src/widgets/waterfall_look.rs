@@ -2,10 +2,11 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 //! How the waterfall shows a weak signal: where the noise floor sits in
-//! the colours and how many dB they span (with automatic levels), and the
-//! smoothing of its rows in time (OnAir's "Auto: under the floor",
-//! "Auto: range" and "Waterfall time smoothing"). The controls are in the
-//! pop-up of the spectrum settings, on the desktop and on the phone.
+//! the colours and in the spectrum and how many dB the colours span (with
+//! automatic levels), and the smoothing of its rows in time (OnAir's
+//! "Auto: under the floor", "Auto: range" and "Waterfall time smoothing").
+//! The controls are in the pop-up of the spectrum settings, on the desktop
+//! and on the phone; the noise floor also has a slider beside the spectrum.
 
 use super::waterfall::WfLevels;
 use super::waterfall_rate::{ROW_RATES, RowCombine, rate_text};
@@ -14,8 +15,12 @@ use serde::{Deserialize, Serialize};
 
 /// Least and most dB the colours span with automatic levels.
 pub const SPAN_DB: (f32, f32) = (10.0, 80.0);
-/// Least and most dB under the noise floor where the colours start.
-pub const BELOW_DB: (f32, f32) = (0.0, 15.0);
+/// Least and most dB under the noise floor where the colours start (less
+/// than 0: the noise is under the start, black).
+pub const BELOW_DB: (f32, f32) = (-12.0, 15.0);
+/// `below_db` of the default look: the "Noise floor" control reads its
+/// value from here (0 dB), so plus lifts the noise and minus hides it.
+pub const DEFAULT_BELOW_DB: f32 = 3.0;
 /// Longest smoothing of the rows, in seconds.
 pub const MAX_SMOOTH_S: f32 = 2.0;
 
@@ -27,7 +32,8 @@ pub struct WfLook {
     pub span_db: f32,
     /// dB under the noise floor where the colours start (automatic
     /// levels): more lifts the noise, and what is just over it, out of the
-    /// dark end of the map.
+    /// dark end of the map; less than 0 puts the noise in the black. The
+    /// spectrum moves with it (`floor_lift`): the "Noise floor" control.
     pub below_db: f32,
     /// Each row averaged with the rows before it, in seconds (0: off).
     /// Smooths the noise; a short burst is smeared over a few rows.
@@ -46,7 +52,7 @@ pub struct WfLook {
 
 impl Default for WfLook {
     fn default() -> Self {
-        WfLook { span_db: 40.0, below_db: 3.0, smooth_s: 0.0, per_row: true, row_rate: 0.0, combine: RowCombine::Peak }
+        WfLook { span_db: 40.0, below_db: DEFAULT_BELOW_DB, smooth_s: 0.0, per_row: true, row_rate: 0.0, combine: RowCombine::Peak }
     }
 }
 
@@ -63,6 +69,13 @@ impl WfLook {
             row_rate: if self.row_rate.is_finite() { self.row_rate.clamp(0.0, ROW_RATES[1]) } else { 0.0 },
             combine: self.combine,
         }
+    }
+
+    /// The "Noise floor" control: dB the noise is lifted in the picture
+    /// over the default (plus: higher in the spectrum and brighter in the
+    /// waterfall; minus: lower and darker, down to out of sight).
+    pub fn floor_lift(&self) -> f32 {
+        self.below_db - DEFAULT_BELOW_DB
     }
 
     /// The waterfall range for a noise floor of `floor` dB.
@@ -83,16 +96,13 @@ impl WfLook {
     }
 
     /// The sliders. `auto`: the levels follow the noise floor (the
-    /// contrast and the brightness only work then).
+    /// noise floor and the contrast only work then).
     pub fn controls(&mut self, ui: &mut Ui, auto: bool) {
         ui.add_enabled_ui(auto, |ui| {
+            floor_slider(ui, &mut self.below_db).on_disabled_hover_text("Turn on Automatic levels, or set Min by hand");
             ui.label("Waterfall contrast");
             ui.add(egui::Slider::new(&mut self.span_db, SPAN_DB.1..=SPAN_DB.0).suffix(" dB").step_by(1.0))
                 .on_hover_text("How many dB the colours span over the noise. Fewer dB: a weak signal stands out more brightly; strong ones reach the top colour sooner.")
-                .on_disabled_hover_text("Turn on Automatic levels, or set Min and Max by hand");
-            ui.label("Waterfall brightness");
-            ui.add(egui::Slider::new(&mut self.below_db, BELOW_DB.0..=BELOW_DB.1).suffix(" dB").step_by(0.5))
-                .on_hover_text("How far under the noise floor the colours start: more lifts the noise, and what is just over it, out of the black.")
                 .on_disabled_hover_text("Turn on Automatic levels, or set Min and Max by hand");
             ui.checkbox(&mut self.per_row, "Levels per row")
                 .on_hover_text("Each waterfall row takes its colours from its own noise floor: after a gain change a weak signal shows at once and the older rows keep their colours. The scale then reads dB over the floor. Off: one range for the whole view, which follows the floor slowly.")
@@ -129,6 +139,27 @@ impl WfLook {
             });
         }
     }
+}
+
+/// The help of the "Noise floor" control.
+pub const FLOOR_HELP: &str = "Where the noise sits in the picture. Plus lifts it higher in the spectrum and brighter in the waterfall, so what is just over it shows; minus pushes it down and darker, so the noise goes out of sight and only signals stay. Works with Automatic levels.";
+
+/// The "Noise floor" slider over `below_db`, read as the lift over the
+/// default (`WfLook::floor_lift`).
+fn floor_slider(ui: &mut Ui, below_db: &mut f32) -> egui::Response {
+    ui.label("Noise floor");
+    let mut lift = *below_db - DEFAULT_BELOW_DB;
+    let r = ui
+        .add(
+            egui::Slider::new(&mut lift, (BELOW_DB.0 - DEFAULT_BELOW_DB)..=(BELOW_DB.1 - DEFAULT_BELOW_DB))
+                .custom_formatter(|v, _| format!("{v:+.1} dB"))
+                .step_by(0.5),
+        )
+        .on_hover_text(FLOOR_HELP);
+    if r.changed() {
+        *below_db = (lift + DEFAULT_BELOW_DB).clamp(BELOW_DB.0, BELOW_DB.1);
+    }
+    r
 }
 
 /// Averages rows in power over time (`WfLook::smooth_s`). Starts again when

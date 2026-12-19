@@ -178,8 +178,8 @@ pub fn rows() -> Vec<Row> {
         },
         Row {
             cat: Category::Spectrum,
-            label: "Waterfall contrast, smoothing and speed",
-            keys: "weak signal noise satellite brightness filter average speed slow lines rows per second scroll",
+            label: "Noise floor, waterfall contrast, smoothing and speed",
+            keys: "weak signal noise floor level satellite brightness filter average speed slow lines rows per second scroll",
             differs: |s, d| s.waterfall != d.waterfall,
             ui: |ui, s| {
                 ui.vertical(|ui| s.waterfall.controls(ui, s.auto_range));

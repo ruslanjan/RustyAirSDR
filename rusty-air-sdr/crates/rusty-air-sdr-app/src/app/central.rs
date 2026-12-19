@@ -13,17 +13,18 @@
 //! * a drag of the divider: more spectrum or more waterfall.
 
 use super::RustyAirSdrApp;
-use super::plot_mouse::read_wheel;
 use crate::format::{format_rate, snap_offset};
-use crate::settings::{MAX_ZOOM, SourceType};
+use crate::settings::SourceType;
 use crate::widgets::spectrum::{Band, CENTER_COLOR, SpectrumOut, SpectrumParams, Trace, TunePlan, paint_center_arrow, tune_plan};
 use crate::widgets::waterfall::DetailRow;
 use super::no_signal::{no_signal_blank, shade_no_signal};
 use crate::widgets::{view::{FreqView, bin_range, zoom_limit}, waterfall_rate::{frames_per_row, rows_per_sec}, waterfall_scale::paint_scales};
-use egui::{Align2, Color32, CursorIcon, Rect, Response, RichText, Sense, Stroke, Ui, pos2, vec2};
+use egui::{Align2, Color32, CursorIcon, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
 use rusty_air_sdr_core::Hz;
 use rusty_air_sdr_engine::{Snapshot, Tap, TapCtx, TapEvent, TapMask};
 use std::sync::Arc;
+
+mod levels;
 
 /// Share of the height that the spectrum takes when the user did not move the divider.
 pub const DEFAULT_SPEC_FRAC: f32 = 0.42;
@@ -32,12 +33,8 @@ pub const DEFAULT_SPEC_FRAC: f32 = 0.42;
 const RETUNE_TIME: std::time::Duration = std::time::Duration::from_millis(700);
 /// Height of the divider between the spectrum and the waterfall.
 const DIVIDER_H: f32 = 7.0;
-/// Zoom of one wheel notch on the Zoom slider.
-const ZOOM_PER_NOTCH: f32 = 1.25;
 /// Touch pad movement (points) that makes one tuning step.
 pub(super) const POINTS_PER_STEP: f32 = 40.0;
-/// Level change of one wheel notch on the Max and Min sliders, dB.
-const DB_PER_NOTCH: f32 = 2.0;
 
 /// Wakes the window when the engine has a new spectrum frame, so the frame
 /// is on the screen at once (the window does not poll for it).
@@ -61,15 +58,6 @@ impl Tap for RepaintTap {
             self.0.request_repaint_after(REPAINT_WAIT);
         }
     }
-}
-
-/// Wheel notches on a slider under the pointer (the C++ app does the same).
-fn slider_wheel(ui: &Ui, resp: &Response) -> f32 {
-    if !resp.contains_pointer() {
-        return 0.0;
-    }
-    let w = read_wheel(ui);
-    w.lines + w.points / POINTS_PER_STEP
 }
 
 /// Resolution of the spectrum: (Hz per FFT bin, Hz per screen pixel).
@@ -126,6 +114,7 @@ pub(super) struct Geom {
     pub divider: Option<Rect>,
     pub scale: Option<Rect>,
     pub max_slider: Option<Rect>,
+    pub floor_slider: Option<Rect>,
 }
 
 impl RustyAirSdrApp {
@@ -276,62 +265,6 @@ impl RustyAirSdrApp {
                     if band.rate > 0.0 { (vis.rate / band.rate * fft as f64).round() as usize } else { bins }
                 ));
             });
-        });
-    }
-
-    /// The vertical sliders beside the spectrum: zoom, max and min dB.
-    fn level_sliders(&mut self, ui: &mut Ui, height: f32) {
-        // the labels and the "auto" button are higher with the large controls of the phone layout
-        let row = if self.mobile.on { 36.0 } else { 22.0 };
-        let h = ((height - 4.0 * row) / 3.0).max(40.0);
-        ui.spacing_mut().slider_width = h;
-        ui.vertical_centered(|ui| {
-            ui.weak("Zoom");
-            // no spectrum yet (stopped): nothing to zoom into
-            let max = self.max_zoom();
-            let rz = ui.add_enabled(max > 1.0, egui::Slider::new(&mut self.s.zoom, 1.0..=MAX_ZOOM).vertical().logarithmic(true).show_value(false));
-            let rz = rz.on_disabled_hover_text("Start the receiver to zoom");
-            let notches = slider_wheel(ui, &rz);
-            if notches != 0.0 {
-                self.s.zoom = (self.s.zoom * ZOOM_PER_NOTCH.powf(notches)).clamp(1.0, MAX_ZOOM);
-            }
-            rz.on_hover_text(format!("Zoom x{:.1}. Ctrl + wheel on the spectrum zooms around the pointer.", self.s.zoom));
-            // with automatic levels the sliders start from the levels on the screen
-            let shown = self.spectrum.shown_range().unwrap_or((self.s.spec_min_db, self.s.spec_max_db));
-            let (mut lo, mut hi) = if self.s.auto_range { shown } else { (self.s.spec_min_db, self.s.spec_max_db) };
-            ui.weak("Max");
-            let r1 = ui
-                .add(egui::Slider::new(&mut hi, -150.0..=20.0).vertical().show_value(false))
-                .on_hover_text(format!("Top of the spectrum: {hi:.0} dB"));
-            ui.weak("Min");
-            let r2 = ui
-                .add(egui::Slider::new(&mut lo, -200.0..=0.0).vertical().show_value(false))
-                .on_hover_text(format!("Bottom of the spectrum: {lo:.0} dB"));
-            #[cfg(test)]
-            {
-                self.geom.max_slider = Some(r1.rect);
-            }
-            let (w1, w2) = (slider_wheel(ui, &r1), slider_wheel(ui, &r2));
-            hi = (hi + w1 * DB_PER_NOTCH).clamp(-150.0, 20.0);
-            lo = (lo + w2 * DB_PER_NOTCH).clamp(-200.0, 0.0);
-            if r1.changed() || r2.changed() || w1 != 0.0 || w2 != 0.0 {
-                // a level slider turns the automatic levels off; the waterfall follows.
-                // The slider that moves pushes the other one, so 5 dB always stay between them.
-                if r1.changed() || w1 != 0.0 {
-                    lo = lo.min(hi - 5.0);
-                } else {
-                    hi = hi.max(lo + 5.0);
-                }
-                self.s.auto_range = false;
-                self.s.spec_max_db = hi;
-                self.s.spec_min_db = lo;
-                let pad = ((hi - lo) / 9.0).min(10.0);
-                self.s.wf_max_db = hi - pad;
-                self.s.wf_min_db = lo + pad;
-            }
-            if ui.selectable_label(self.s.auto_range, "auto").on_hover_text("The levels follow the noise floor").clicked() {
-                self.s.auto_range = !self.s.auto_range;
-            }
         });
     }
 

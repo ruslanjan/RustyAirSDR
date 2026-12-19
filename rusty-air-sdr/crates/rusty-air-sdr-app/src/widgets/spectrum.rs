@@ -54,9 +54,11 @@ pub fn floor_and_peak(spec: &[f32]) -> Option<(f32, f32)> {
 /// Display ranges that follow the floor: the spectrum from 10 dB under the
 /// floor to 10 dB over the peak (at least 40 dB), the waterfall as `look`
 /// says (by default from 3 dB under the floor to 37 dB over it: the noise
-/// is a dark grain, not black, so a signal a dB or two over it shows).
+/// is a dark grain, not black, so a signal a dB or two over it shows). The
+/// "Noise floor" control (`WfLook::floor_lift`) moves the bottom of both:
+/// lifted, the noise sits higher in the spectrum; lowered, under its bottom.
 pub fn auto_ranges(floor: f32, peak: f32, look: &WfLook) -> ((f32, f32), (f32, f32)) {
-    let lo = floor - 10.0;
+    let lo = floor - 10.0 - look.floor_lift();
     let hi = (peak + 10.0).max(lo + 40.0);
     ((lo, hi), look.range(floor))
 }
@@ -418,6 +420,13 @@ mod tests {
         assert_eq!((c, d), (-93.0, -53.0));
         let look = WfLook { span_db: 15.0, below_db: 1.0, ..WfLook::default() };
         assert_eq!(auto_ranges(-90.0, -85.0, &look).1, (-91.0, -76.0));
+        // the noise floor lowered 10 dB: the floor is under both bottoms
+        let hidden = WfLook { below_db: -7.0, ..WfLook::default() };
+        let ((a, _), (c, _)) = auto_ranges(-90.0, -85.0, &hidden);
+        assert_eq!((a, c), (-90.0, -83.0));
+        // lifted 10 dB: 20 dB of room under it in the spectrum
+        let lifted = WfLook { below_db: 13.0, ..WfLook::default() };
+        assert_eq!(auto_ranges(-90.0, -85.0, &lifted).0, (-110.0, -70.0));
     }
 
     #[test]

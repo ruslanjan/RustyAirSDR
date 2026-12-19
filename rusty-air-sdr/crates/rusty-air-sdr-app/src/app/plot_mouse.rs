@@ -155,7 +155,7 @@ impl RustyAirSdrApp {
         };
         ui.weak(format_freq(freq));
         if ui.button("Identify signal").on_hover_text("Find out what the signal at this frequency is (the Signal identifier window)").clicked() {
-            self.identify = Some(self.identify_region(self.band(), axis, freq));
+            self.identify = Some(self.identify_rf(self.band(), axis, freq));
             self.open_panel(IDENTIFY_PANEL);
             ui.close();
         }
@@ -183,6 +183,13 @@ impl RustyAirSdrApp {
             self.s.zoom = 1.0;
             ui.close();
         }
+    }
+
+    /// [`Self::identify_region`] as radio frequencies (what the identifier
+    /// takes: the radio may move before its samples come).
+    pub(super) fn identify_rf(&self, band: Band, axis: Axis, freq: Hz) -> (Hz, Hz) {
+        let (lo, hi) = self.identify_region(band, axis, freq);
+        (band.center + lo, band.center + hi)
     }
 
     /// The region to identify for a right-click at `freq` (Hz from the

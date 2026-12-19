@@ -73,7 +73,7 @@ fn survey_all_modes() {
 /// The test signal of `mode` as a radio hears it: resampled to a span of
 /// `fs`, `off` Hz from the centre, with noise `snr` dB under it (in the
 /// signal's own width).
-fn in_span(mode: &str, fs: f64, off: f64, snr: f64, secs: f64) -> Vec<Complex32> {
+pub(crate) fn in_span(mode: &str, fs: f64, off: f64, snr: f64, secs: f64) -> Vec<Complex32> {
     let id = rusty_air_sdr_modes::registry::lookup(mode).unwrap().info.id;
     let info = rusty_air_sdr_modes::registry::info(id).unwrap();
     let mut g = rusty_air_sdr_modes::registry::generator(id).unwrap();

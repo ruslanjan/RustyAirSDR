@@ -16,7 +16,7 @@ use egui::Ui;
 use rusty_air_sdr_core::{ModeId, Station};
 use rusty_air_sdr_modes::registry;
 use rusty_air_sdr_wide::auto::{AUTO_ID_BASE, AutoConfig, AutoState};
-use rusty_air_sdr_wide::capture::{Capture, CaptureState, Job};
+use rusty_air_sdr_wide::capture::{Capture, CaptureResult, CaptureState, Cut, Job, plan_seconds};
 use rusty_air_sdr_wide::quality::QualityMeter;
 use rusty_air_sdr_wide::sigid::{self, Verdict};
 use rusty_air_sdr_wide::transponders::{Transponder, TransponderParams, detect_transponders};

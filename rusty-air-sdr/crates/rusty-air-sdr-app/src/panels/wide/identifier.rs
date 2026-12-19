@@ -4,6 +4,8 @@
 //! The signal identifier.
 
 use super::*;
+use rusty_air_sdr_engine::Snapshot;
+use std::time::SystemTime;
 
 pub(super) struct Identifier {
     wide: Rc<Wide>,
@@ -14,7 +16,12 @@ pub(super) struct Identifier {
     note: String,
     /// The note is an error (red), not a confirmation.
     note_bad: bool,
+    /// The last request (job and the RF centre it is from), for Try again.
+    last: Option<(Job, Option<f64>)>,
 }
+
+/// Why the capture buttons are off.
+const STOPPED: &str = "Start the radio or a recording first: the identifier needs live samples";
 
 /// What a button of the results asks for.
 enum Act {
@@ -35,8 +42,22 @@ impl Identifier {
             tp_min_rs: 1e6,
             note: String::new(),
             note_bad: false,
+            last: None,
         }
     }
+
+    /// Start a capture of `job` (frequencies from `rf_ref`, the radio's
+    /// centre of the samples).
+    fn ask(&mut self, job: Job, rf_ref: Option<f64>) {
+        self.last = Some((job, rf_ref));
+        self.note.clear();
+        self.cap.start(job, self.seconds, rf_ref);
+    }
+}
+
+/// The radio's centre of the engine's samples (none: not known yet).
+fn engine_center(snap: &Snapshot) -> Option<f64> {
+    (snap.center.is_finite() && snap.center > 0.0).then_some(snap.center)
 }
 
 impl Panel for Identifier {
@@ -58,51 +79,90 @@ impl Panel for Identifier {
     }
 
     fn tick(&mut self, cx: &mut PanelCtx<'_>) {
-        // "Identify signal" of the spectrum's right-click menu
-        if let Some((lo_hz, hi_hz)) = cx.identify {
-            self.cap.start(Job::One { lo_hz, hi_hz }, self.seconds);
+        // a request that gets no samples ends (timed out) even with the window closed
+        let _ = self.cap.state();
+        // "Identify signal" of the spectrum's right-click menu (radio frequencies)
+        if let Some((lo, hi)) = cx.identify {
+            match engine_center(cx.snapshot).filter(|_| cx.snapshot.running) {
+                Some(c) => self.ask(
+                    Job::One {
+                        lo_hz: lo - c,
+                        hi_hz: hi - c,
+                    },
+                    Some(c),
+                ),
+                None => {
+                    self.note = format!("{STOPPED}.");
+                    self.note_bad = true;
+                }
+            }
         }
     }
 
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
         let snap = cx.snapshot;
+        if let Some(area) = crate::widgets::sheet::area(ui.ctx()) {
+            // the phone's sheet: finger-sized buttons, text wrapped at the screen
+            ui.spacing_mut().interact_size.y = crate::widgets::phone_bar::TOUCH_H;
+            ui.spacing_mut().button_padding.y = 12.0;
+            ui.set_max_width(crate::widgets::sheet::content_size(area).x - 34.0);
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+        }
+        let running = snap.running;
+        let center = engine_center(snap);
+        let mode_width = registry::info(cx.mode).map_or(25e3, |i| i.bandwidth.abs().max(1e3));
         ui.horizontal_wrapped(|ui| {
-            if ui.button("Strongest signal").clicked() {
-                self.cap.start(
+            let button = |ui: &mut Ui, text: &str, tip: &str| {
+                ui.add_enabled(running, egui::Button::new(text))
+                    .on_hover_text(tip)
+                    .on_disabled_hover_text(STOPPED)
+                    .clicked()
+            };
+            if button(ui, "Strongest signal", "The strongest signal of the span") {
+                self.ask(
                     Job::One {
                         lo_hz: 0.0,
                         hi_hz: 0.0,
                     },
-                    self.seconds,
+                    center,
                 );
             }
-            if ui
-                .button("Tuned channel")
-                .on_hover_text("The signal the main receiver is tuned to, whatever mode is set")
-                .clicked()
-            {
-                let width_hz = registry::info(cx.mode).map_or(25e3, |i| i.bandwidth.abs().max(1e3));
-                // the capture is centred on the radio's centre: the offset is the place
-                self.cap.start(
+            if button(
+                ui,
+                "Tuned channel",
+                "The signal the main receiver is tuned to, whatever mode is set",
+            ) {
+                // the offset is from the centre of the engine's samples
+                self.ask(
                     Job::At {
-                        hz: cx.offset,
-                        width_hz,
+                        hz: snap.offset,
+                        width_hz: mode_width,
                     },
-                    self.seconds,
+                    center,
                 );
             }
-            if ui.button("All signals").clicked() {
-                self.cap.start(Job::All { max_n: 12 }, self.seconds);
+            if button(ui, "All signals", "Every signal of the span, at most 12") {
+                self.ask(Job::All { max_n: 12 }, center);
             }
             ui.label("seconds");
             ui.add(
                 egui::DragValue::new(&mut self.seconds)
                     .range(0.0..=4.0)
                     .speed(0.05)
-                    .max_decimals(2),
+                    .max_decimals(2)
+                    .custom_formatter(|v, _| {
+                        if v <= 0.0 {
+                            "auto".into()
+                        } else {
+                            format!("{v:.2}")
+                        }
+                    }),
             )
-            .on_hover_text("0: automatic");
+            .on_hover_text("auto: 2 s at low rates, less at high rates");
         });
+        if snap.sample_rate > 0.0 {
+            ui.weak(duration_text(self.seconds, snap.sample_rate, mode_width));
+        }
         if !self.note.is_empty() {
             let colour = if self.note_bad {
                 egui::Color32::LIGHT_RED
@@ -113,6 +173,9 @@ impl Panel for Identifier {
         }
         let mut act = None;
         match self.cap.state() {
+            CaptureState::Idle if !running => {
+                ui.label(format!("{STOPPED}."));
+            }
             CaptureState::Idle => {
                 ui.label("Pick what to identify, or switch Identify on over the spectrum and click a signal.");
             }
@@ -127,8 +190,23 @@ impl Panel for Identifier {
                     ui.spinner();
                     ui.label("measuring it and trying the decoders that fit");
                 });
+                if ui.button("Cancel").clicked() {
+                    self.cap.cancel();
+                }
+            }
+            CaptureState::Failed(f) => {
+                ui.colored_label(egui::Color32::LIGHT_RED, f.text());
+                if let Some((job, rf)) = self.last
+                    && ui
+                        .add_enabled(running, egui::Button::new("Try again"))
+                        .on_disabled_hover_text(STOPPED)
+                        .clicked()
+                {
+                    self.ask(job, rf);
+                }
             }
             CaptureState::Done(r) => {
+                ui.weak(capture_text(&r));
                 if r.found.is_empty() {
                     ui.label("No signal above the noise floor.");
                 }
@@ -141,9 +219,13 @@ impl Panel for Identifier {
                             if i > 0 {
                                 ui.separator();
                             }
-                            if let Some(a) =
-                                result_ui(ui, i, r.center + res.f.centre_hz, reg, res, single)
-                            {
+                            // a rejected measurement has no centre of its own: the region's
+                            let at = if res.f.valid {
+                                res.f.centre_hz
+                            } else {
+                                0.5 * (reg.lo_hz + reg.hi_hz)
+                            };
+                            if let Some(a) = result_ui(ui, i, r.center + at, reg, res, single) {
                                 act = Some(a);
                             }
                         }
@@ -252,6 +334,57 @@ impl Panel for Identifier {
             self.tp_min_rs = r;
         }
     }
+}
+
+/// How long a capture will be at `rate`: one signal (cut out of the span
+/// while collecting) and every signal (the whole span, held to the memory
+/// budget).
+fn duration_text(seconds: f64, rate: f64, width_hz: f64) -> String {
+    let (want, one, _) = plan_seconds(&Job::At { hz: 0.0, width_hz }, seconds, rate);
+    let (_, all, _) = plan_seconds(&Job::All { max_n: 12 }, seconds, rate);
+    let asked = if seconds > 0.0 {
+        format!("{want:.2} s")
+    } else {
+        format!("auto = {want:.2} s")
+    };
+    let mut t = format!("{asked}: one signal gets {one:.2} s");
+    if all + 1e-3 < want {
+        t += &format!(
+            ", all signals only {all:.2} s at {} (memory limit)",
+            sigid::rate_text(rate).replace("Bd", "S/s")
+        );
+    }
+    t
+}
+
+/// What was captured, where and when.
+fn capture_text(r: &CaptureResult) -> String {
+    let mut t = format!("{:.2} s at {} MHz", r.secs, mhz(r.center));
+    if let Some(rf) = r.requested_rf {
+        t += &format!(", asked for {} MHz", mhz(rf));
+    }
+    let ago = SystemTime::now()
+        .duration_since(r.at)
+        .map_or(0, |d| d.as_secs());
+    t += &if ago < 2 {
+        ", just now".to_string()
+    } else if ago < 120 {
+        format!(", {ago} s ago")
+    } else {
+        format!(", {} min ago", ago / 60)
+    };
+    match r.cut {
+        Some(Cut::Memory) => {
+            t += &format!(
+                " (of {:.2} s: the memory limit of a whole-span capture)",
+                r.want_secs
+            )
+        }
+        Some(Cut::EndOfInput) => t += &format!(" (of {:.2} s: the file ended)", r.want_secs),
+        Some(Cut::TimedOut) => t += &format!(" (of {:.2} s: the input was slow)", r.want_secs),
+        None => {}
+    }
+    t
 }
 
 /// How sure, as a bar with the percentage in it.

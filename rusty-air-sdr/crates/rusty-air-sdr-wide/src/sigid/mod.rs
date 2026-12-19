@@ -47,7 +47,10 @@ use identify::identify_impl;
 pub use psd::capture_seconds;
 use psd::{find_line, kmeans, lin, median, power_spec, psd, quantile, rate_line};
 use score::{calibrate, score};
-pub use signal::{identify_all, identify_at, identify_region, identify_signal};
+pub use signal::{
+    Slice, identify_all, identify_at, identify_at_in, identify_region, identify_region_in,
+    identify_signal, narrow_rate, slice_rate_at,
+};
 use text::{headline, summary};
 pub use text::{hz_text, rate_text, to_text};
 pub use verify::{MAX_TRIES, identify_verified, verify};
@@ -234,6 +237,6 @@ const UNKNOWN_BELOW: f64 = 0.30;
 const LIKELY_FROM: f64 = 0.60;
 
 #[cfg(test)]
-mod mode_tests;
+pub(crate) mod mode_tests;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

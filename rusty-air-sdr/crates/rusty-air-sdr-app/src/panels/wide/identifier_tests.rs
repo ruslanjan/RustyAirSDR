@@ -7,9 +7,10 @@
 use super::*;
 use crate::panels::Requests;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use rusty_air_sdr_core::Complex32;
 use rusty_air_sdr_engine::Snapshot;
+use rusty_air_sdr_engine::Tap as _;
 
 const RATE: f64 = 2.0e6;
 const CENTER: f64 = 392.75e6;
@@ -20,6 +21,8 @@ struct State {
     /// Where the radio is now.
     center: f64,
     req: Requests,
+    /// The engine reads a source.
+    running: bool,
 }
 
 /// The TETRA test signal `OFF` Hz from the centre of a 2 MHz span, in noise.
@@ -47,10 +50,15 @@ fn tetra_span() -> Vec<Complex32> {
 fn harness(job: Job, center: f64) -> Harness<'static, State> {
     let panel = Identifier::new(Rc::new(Wide::spawn(WideConfig::default())));
     panel.cap.run_now(job, &tetra_span(), CENTER, RATE);
+    harness_of(panel, center, true)
+}
+
+fn harness_of(panel: Identifier, center: f64, running: bool) -> Harness<'static, State> {
     let state = State {
         panel,
         center,
         req: Requests::default(),
+        running,
     };
     Harness::builder()
         .with_size(egui::vec2(520.0, 900.0))
@@ -60,6 +68,7 @@ fn harness(job: Job, center: f64) -> Harness<'static, State> {
                 let snap = Snapshot {
                     center: s.center,
                     sample_rate: RATE,
+                    running: s.running,
                     ..Snapshot::default()
                 };
                 let st = Station::default();
@@ -172,4 +181,64 @@ fn all_signals_lists_each_with_a_confidence() {
     h.run_steps(3);
     assert!(h.query_all_by_label_contains("Most likely TETRA").count() == 1);
     assert!(h.query_all_by_label_contains(" %").count() >= 2);
+}
+
+#[test]
+fn the_capture_buttons_are_off_while_stopped() {
+    let panel = Identifier::new(Rc::new(Wide::spawn(WideConfig::default())));
+    let mut h = harness_of(panel, CENTER, false);
+    h.run_steps(2);
+    for b in ["Strongest signal", "Tuned channel", "All signals"] {
+        assert!(h.get_by_label(b).accesskit_node().is_disabled(), "{b}");
+    }
+    h.get_by_label_contains("Start the radio or a recording first");
+    // the automatic duration is named, with what it gives at this rate
+    h.get_by_label_contains("auto = 2.00 s: one signal gets 2.00 s");
+    h.state_mut().running = true;
+    h.run_steps(2);
+    assert!(!h.get_by_label("All signals").accesskit_node().is_disabled());
+    h.get_by_label("All signals").click();
+    h.run_steps(2);
+    assert!(matches!(
+        h.state().panel.cap.state(),
+        CaptureState::Collecting(_)
+    ));
+    h.get_by_label("Cancel");
+}
+
+#[test]
+fn a_capture_that_ended_says_why_and_offers_try_again() {
+    let panel = Identifier::new(Rc::new(Wide::spawn(WideConfig::default())));
+    let mut tap = panel.cap.tap();
+    let mut h = harness_of(panel, CENTER, true);
+    h.run_steps(2);
+    h.get_by_label("Tuned channel").click();
+    h.run_steps(2);
+    // the receiver stops before the samples are there
+    tap.event(
+        &rusty_air_sdr_engine::TapEvent::Stopped,
+        &mut rusty_air_sdr_engine::TapCtx::default(),
+    );
+    h.run_steps(2);
+    h.get_by_label_contains("Stopped: the receiver stopped");
+    h.get_by_label("Try again").click();
+    h.run_steps(2);
+    assert!(matches!(
+        h.state().panel.cap.state(),
+        CaptureState::Collecting(_)
+    ));
+}
+
+#[test]
+fn the_result_says_what_was_captured_and_where() {
+    let mut h = harness(
+        Job::At {
+            hz: OFF,
+            width_hz: 25e3,
+        },
+        CENTER,
+    );
+    h.run_steps(3);
+    h.get_by_label_contains("s at 392.75");
+    h.get_by_label_contains("asked for 392.775");
 }

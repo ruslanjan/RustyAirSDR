@@ -37,16 +37,50 @@ const CLOCK_PPM: f64 = 3.0;
 /// decoders need take up to 4x the rate they are fed).
 const NARROW_RATE: f64 = 96e3;
 
+/// Where samples sit in a radio's span. The identifier's capture keeps
+/// only a slice of the span around one signal (brought to baseband while
+/// collecting): the slice's centre is `shift_hz` from the span's centre
+/// `rf_hz`, and the span is `span_rate` wide. The rules that name the radio's
+/// own artefacts (the centre spike) need the span, not the slice.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Slice {
+    /// The span's centre, Hz.
+    pub rf_hz: f64,
+    /// The samples' centre, Hz from the span's centre.
+    pub shift_hz: f64,
+    /// The span's sample rate.
+    pub span_rate: f64,
+}
+
+impl Slice {
+    /// Samples of the whole span.
+    pub fn whole(rf_hz: f64, fs: f64) -> Slice {
+        Slice {
+            rf_hz,
+            shift_hz: 0.0,
+            span_rate: fs,
+        }
+    }
+}
+
 /// Name the signal between `lo_hz` and `hi_hz` (from the samples' centre,
 /// `rf_hz`; lo == hi: the strongest), with the decoders of the best
 /// candidates as proof.
 pub fn identify_region(x: &[Complex32], fs: f64, rf_hz: f64, lo_hz: f64, hi_hz: f64) -> IdResult {
+    identify_region_in(x, fs, &Slice::whole(rf_hz, fs), lo_hz, hi_hz)
+}
+
+/// [`identify_region`] on samples of a slice of the span (`lo_hz` and
+/// `hi_hz` from the slice's centre). The result's `centre_hz` is from the
+/// span's centre.
+pub fn identify_region_in(x: &[Complex32], fs: f64, s: &Slice, lo_hz: f64, hi_hz: f64) -> IdResult {
     // a narrow region of a wide span: brought to baseband first. The
     // identifier and its decoders keep 4 Mi samples, 0.4 s at the 10 MS/s
     // of a HackRF: a 2 s capture was cut to that, narrow carriers came out
     // "too short a capture" and the decoders read nothing
     let c = 0.5 * (lo_hz + hi_hz);
-    let out = (3.0 * (hi_hz - lo_hz)).max(NARROW_RATE);
+    let out = narrow_rate(hi_hz - lo_hz);
+    let rf_hz = s.rf_hz + s.shift_hz;
     if hi_hz > lo_hz && out <= 0.5 * fs {
         let mut m = Vec::new();
         rusty_air_sdr_dsp::Mixer::new(fs, -c).process(x, &mut m);
@@ -59,8 +93,8 @@ pub fn identify_region(x: &[Complex32], fs: f64, rf_hz: f64, lo_hz: f64, hi_hz: 
         };
         let mut r = identify_verified(&y, out, &o, MAX_TRIES);
         // from the span's centre again (the centre spike is found there)
-        r.f.centre_hz += c;
-        explain_carrier(&mut r, fs);
+        r.f.centre_hz += c + s.shift_hz;
+        explain_carrier(&mut r, s.span_rate);
         return r;
     }
     let o = Options {
@@ -69,15 +103,32 @@ pub fn identify_region(x: &[Complex32], fs: f64, rf_hz: f64, lo_hz: f64, hi_hz: 
         hi_hz,
     };
     let mut r = identify_verified(x, fs, &o, MAX_TRIES);
-    explain_carrier(&mut r, fs);
+    r.f.centre_hz += s.shift_hz;
+    explain_carrier(&mut r, s.span_rate);
     r
+}
+
+/// The rate a region `width_hz` wide is brought to before it is named.
+pub fn narrow_rate(width_hz: f64) -> f64 {
+    (3.0 * width_hz).max(NARROW_RATE)
+}
+
+/// The rate of the slice that [`identify_at`] needs around a signal of
+/// about `width_hz` (a mode's width): wide enough to find the signal's own
+/// edges and the noise beside it.
+pub fn slice_rate_at(width_hz: f64) -> f64 {
+    (8.0 * width_hz).max(2.0 * NARROW_RATE)
 }
 
 /// Name a signal that [`find_regions`] or [`region_at`] found: its region
 /// with a margin for the skirts.
 pub fn identify_signal(x: &[Complex32], fs: f64, rf_hz: f64, reg: &Region) -> IdResult {
+    identify_signal_in(x, fs, &Slice::whole(rf_hz, fs), reg)
+}
+
+fn identify_signal_in(x: &[Complex32], fs: f64, s: &Slice, reg: &Region) -> IdResult {
     let pad = (reg.bw_hz * 0.15).max(fs / 4096.0 * 2.0);
-    identify_region(x, fs, rf_hz, reg.lo_hz - pad, reg.hi_hz + pad)
+    identify_region_in(x, fs, s, reg.lo_hz - pad, reg.hi_hz + pad)
 }
 
 /// Name the signal at `hz` (a click, the tuned channel, a scan hit). The
@@ -91,8 +142,26 @@ pub fn identify_at(
     hz: f64,
     width_hz: f64,
 ) -> (Region, IdResult) {
+    identify_at_in(x, fs, &Slice::whole(rf_hz, fs), hz, width_hz)
+}
+
+/// [`identify_at`] on samples of a slice of the span: `hz` from the slice's
+/// centre; the region and the result are from the span's centre.
+pub fn identify_at_in(
+    x: &[Complex32],
+    fs: f64,
+    s: &Slice,
+    hz: f64,
+    width_hz: f64,
+) -> (Region, IdResult) {
     let reg = region_at(x, fs, hz, width_hz.max(fs / 4096.0 * 8.0));
-    let r = identify_signal(x, fs, rf_hz, &reg);
+    let r = identify_signal_in(x, fs, s, &reg);
+    let reg = Region {
+        lo_hz: reg.lo_hz + s.shift_hz,
+        hi_hz: reg.hi_hz + s.shift_hz,
+        centre_hz: reg.centre_hz + s.shift_hz,
+        ..reg
+    };
     (reg, r)
 }
 

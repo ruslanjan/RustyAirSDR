@@ -78,7 +78,7 @@ impl RustyAirSdrApp {
         if !self.identify_tool {
             return false;
         }
-        self.identify = Some(self.identify_region(band, axis, axis.freq(x)));
+        self.identify = Some(self.identify_rf(band, axis, axis.freq(x)));
         self.open_panel(super::plot_mouse::IDENTIFY_PANEL);
         true
     }

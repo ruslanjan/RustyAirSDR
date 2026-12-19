@@ -246,7 +246,7 @@ pub struct PanelCtx<'a> {
     pub offset: Hz,
     pub station: &'a Station,
     /// The user asked on the spectrum to identify the signal in this region
-    /// (low and high edge, Hz from the centre). The identifier panel takes it.
+    /// (low and high edge, radio frequencies in Hz). The identifier panel takes it.
     pub identify: Option<(Hz, Hz)>,
     /// The user asked on the spectrum to identify all the signals of the
     /// span (`Some(true)`), or to stop that (`Some(false)`, the switch above

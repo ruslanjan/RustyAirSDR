@@ -120,6 +120,25 @@ fn the_more_tab_picks_the_sound_output() {
     assert_eq!(h.state().0.s.audio_device, "wasapi:vac2");
 }
 
+/// The Signal identifier as a phone sheet: its capture buttons are on the screen, finger sized, and off
+/// while nothing runs (they need live samples), with the reason in text and not only on hover.
+#[test]
+fn the_signal_identifier_sheet_on_the_phone() {
+    let mut h = harness(new_app(), PHONE);
+    h.run();
+    h.state_mut().0.open_panel(crate::app::plot_mouse::IDENTIFY_PANEL);
+    h.run();
+    h.run();
+    assert!(h.state().0.mobile.sheets.contains(crate::app::plot_mouse::IDENTIFY_PANEL));
+    for label in ["Strongest signal", "Tuned channel", "All signals"] {
+        let b = h.get_by_label(label);
+        let r = b.rect();
+        assert!(r.right() <= PHONE.x + 0.5 && r.height() >= 34.0, "{label}: inside the screen, finger sized: {r:?}");
+        assert!(egui_kittest::kittest::NodeT::accesskit_node(&b).is_disabled(), "{label}: off while stopped");
+    }
+    assert!(h.query_all_by_label_contains("Start the radio or a recording first").next().is_some());
+}
+
 /// HD Radio's sound settings (the digital program HD1 to HD8, digital audio on or off, the analog host) are on the phone's Decodes tab,
 /// in its Settings, inside the screen.
 #[test]

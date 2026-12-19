@@ -166,6 +166,21 @@ impl FastScanner {
         self.qual.forget(id);
     }
 
+    /// Put the steps of a pass in a random order (from `seed`); the
+    /// priority steps stay in it as often as before.
+    pub fn shuffle_order(&mut self, seed: u64) {
+        let mut x = seed | 1;
+        let o = &mut self.plan.order;
+        for i in (1..o.len()).rev() {
+            // xorshift64*
+            x ^= x >> 12;
+            x ^= x << 25;
+            x ^= x >> 27;
+            let r = x.wrapping_mul(0x2545_F491_4F6C_DD1D);
+            o.swap(i, (r % (i as u64 + 1)) as usize);
+        }
+    }
+
     /// Clear the average, max-hold and min-hold traces (not the floor).
     pub fn reset_traces(&mut self) {
         let t = &mut self.traces;
@@ -326,3 +341,7 @@ impl FastScanner {
         ev
     }
 }
+
+#[cfg(test)]
+#[path = "tests_pano.rs"]
+mod tests_pano;

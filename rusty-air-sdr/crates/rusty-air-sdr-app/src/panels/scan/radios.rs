@@ -144,7 +144,17 @@ impl RadiosPanel {
                     (Some(t), RadioRole::Scan) => format!("Parked on {:.4} MHz {}", t.freq_hz / 1e6, t.mode),
                     (Some(t), RadioRole::Decode) => format!("Decoding {:.4} MHz {}", t.freq_hz / 1e6, t.mode),
                     (Some(t), _) => format!("Listening {:.4} MHz {}", t.freq_hz / 1e6, t.mode),
-                    (None, RadioRole::Scan) => if self.sh.get().sweeping { "Sweeping" } else { "Scans (idle)" }.to_owned(),
+                    (None, RadioRole::Scan) => {
+                        let sh = self.sh.get();
+                        if sh.sweeping {
+                            "Sweeping"
+                        } else if sh.panorama {
+                            "Panorama"
+                        } else {
+                            "Scans (idle)"
+                        }
+                        .to_owned()
+                    }
                     (None, RadioRole::Off) => "Off".into(),
                     (None, _) => "Idle".into(),
                 };

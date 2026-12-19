@@ -26,6 +26,11 @@ pub(super) type SubTab = (&'static str, &'static str, Show);
 /// The sub-tabs of the Scan tab (C++ `scan_view.cpp`).
 pub(super) const SCAN_TABS: &[SubTab] = &[
     ("Sweep", "Sweep a frequency range: traces of the whole range and a list of the channels found", Show::Panel("scan_fastscan", None)),
+    (
+        "Panorama",
+        "A range wider than the radio's sample rate as one live spectrum and waterfall: the radio hops and the steps are stitched",
+        Show::Panel("scan_panorama", None),
+    ),
     ("Hunt", "Scan a channel list: stop on a signal, lockouts, hit log", Show::Panel("scan_scanner", None)),
     (
         "Channels",
@@ -109,8 +114,8 @@ impl RustyAirSdrApp {
             *name = tabs[cur].0.to_owned();
         }
         let show = tabs[cur].2;
-        // the Sweep page lays out its own plot and table to the bottom
-        if matches!(show, Show::Panel("scan_fastscan", _)) {
+        // the Sweep and Panorama pages lay out their own plots to the bottom
+        if matches!(show, Show::Panel("scan_fastscan" | "scan_panorama", _)) {
             self.show(ui, show);
             return;
         }

@@ -9,6 +9,8 @@
 //!
 //! - `scan_fastscan` (Sweep): the scan of a frequency range with traces
 //!   and a channel list (`rusty_air_sdr_scan::fastscan`).
+//! - `scan_panorama` (Panorama): a range wider than the sample rate as one
+//!   spectrum and waterfall, the radio hopping (the Sweep's scan tap).
 //! - `scan_scanner` (Hunt): scan lists, squelch, dwell, hang, lockouts, hit log.
 //! - `scan_channels` (Channels): the listening set, several receivers on
 //!   the captured band at the same time.
@@ -34,6 +36,7 @@ mod pool_bus;
 mod learn;
 mod lists;
 mod log;
+mod pano;
 mod radios;
 mod scanner;
 mod schedule;
@@ -72,6 +75,7 @@ pub fn panels() -> Vec<Box<dyn Panel>> {
     let sh = Sh::default();
     vec![
         Box::new(fast::FastPanel::new(sh.clone())),
+        Box::new(pano::PanoPanel::new(sh.clone())),
         Box::new(ScannerPanel::new(sh.clone())),
         Box::new(channels::ChannelsPanel::new(sh.clone())),
         Box::new(lists::ListsPanel::new(sh.clone())),

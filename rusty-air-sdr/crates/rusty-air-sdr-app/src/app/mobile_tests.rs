@@ -15,6 +15,9 @@ use egui_kittest::kittest::Queryable;
 #[path = "mobile_sheet_tests.rs"]
 mod sheets;
 
+#[path = "mobile_panorama_tests.rs"]
+mod panorama;
+
 const PHONE: egui::Vec2 = vec2(390.0, 800.0);
 
 fn new_app() -> RustyAirSdrApp {

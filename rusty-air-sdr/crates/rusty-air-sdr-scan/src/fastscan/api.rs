@@ -42,6 +42,13 @@ pub struct FastScanStart {
     pub park: ParkConfig,
     /// The time to wait for the radio to confirm a tune; None: 0.5 s.
     pub tune_timeout_s: Option<f64>,
+    /// The part of each capture that is kept (0.3 to 0.95, the middle of
+    /// the capture); None: the radio's usable part. Less keeps the flat
+    /// middle of the radio's filter, so a step edge shows less.
+    pub keep_frac: Option<f64>,
+    /// Visit the steps of each pass in a new random order (a panorama
+    /// then fills everywhere at once, not as one moving line).
+    pub shuffle: bool,
 }
 
 impl FastScanStart {
@@ -56,6 +63,8 @@ impl FastScanStart {
             settle_s: None,
             park: ParkConfig::default(),
             tune_timeout_s: None,
+            keep_frac: None,
+            shuffle: false,
         }
     }
 

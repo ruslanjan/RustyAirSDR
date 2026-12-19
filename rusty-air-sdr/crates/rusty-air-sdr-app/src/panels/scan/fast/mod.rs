@@ -16,7 +16,7 @@
 mod controls;
 mod extras;
 mod fw;
-mod plot;
+pub(super) mod plot;
 mod table;
 
 use super::super::{EngineHost, NewMemory, Panel, PanelCtx, PanelGroup};
@@ -171,6 +171,10 @@ impl FastPanel {
             self.msg = "No band: type ranges in MHz, for example 118-137.".into();
             return;
         }
+        if self.sh.get().panorama {
+            self.msg = "The Panorama tab is scanning: stop it first (both would retune the radio).".into();
+            return;
+        }
         self.msg.clear();
         self.view = plot::View::default();
         self.selected = None;
@@ -321,8 +325,10 @@ impl Panel for FastPanel {
         self.take_events();
         self.poll_fw(cx);
         {
+            // a start that waits for the receiver counts: the Panorama must not start then
+            let running = self.running();
             let mut sh = self.sh.get();
-            sh.sweeping = self.snap.running;
+            sh.sweeping = running;
             if !self.snap.radio.is_empty() {
                 sh.sweep_radio = self.snap.radio.clone();
             }

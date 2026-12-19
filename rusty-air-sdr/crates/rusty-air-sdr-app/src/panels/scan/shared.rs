@@ -29,6 +29,8 @@ pub(super) struct ScanShared {
     pub sweep_radio: String,
     /// The Sweep runs now.
     pub sweeping: bool,
+    /// The Panorama runs now (the Sweep waits for it).
+    pub panorama: bool,
     /// The hunt is parked on a signal now: its frequency and mode (the
     /// Channels tab opens a channel there).
     pub hunt_open: Option<(f64, String)>,
@@ -45,6 +47,7 @@ impl Default for ScanShared {
             log: VecDeque::new(),
             sweep_radio: String::new(),
             sweeping: false,
+            panorama: false,
             hunt_open: None,
             listen: Vec::new(),
         }

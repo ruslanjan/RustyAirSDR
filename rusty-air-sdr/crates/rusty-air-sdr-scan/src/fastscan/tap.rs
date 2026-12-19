@@ -238,9 +238,15 @@ impl FastScanTap {
         if let Some(tt) = s.tune_timeout_s {
             cfg.tune_timeout_s = tt.max(0.0);
         }
+        if let Some(k) = s.keep_frac {
+            cfg.crop_frac = (1.0 - k.clamp(0.3, 0.95)) / 2.0;
+        }
         match FastScanner::new(&cfg, &radio) {
             Ok(mut sc) => {
                 sc.begin_pass();
+                if s.shuffle {
+                    sc.shuffle_order(now.to_bits());
+                }
                 self.sc = Some(sc);
                 self.push_filters();
                 self.before = self.before.or(Some(t));
@@ -310,8 +316,13 @@ impl FastScanTap {
         if self.passes_done() {
             return false;
         }
+        let shuffle = self.start.as_ref().is_some_and(|s| s.shuffle);
         if let Some(s) = self.sc.as_mut() {
             s.begin_pass();
+            if shuffle {
+                let seed = s.pass().wrapping_mul(0x9E37_79B9_7F4A_7C15);
+                s.shuffle_order(seed);
+            }
         }
         true
     }

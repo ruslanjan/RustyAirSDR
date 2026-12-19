@@ -110,7 +110,9 @@ impl Search {
         cx.requests.search_on = Some(self.on);
         // Follow calls brings the receivers of Whole span, except where the control channel's grants are enough
         let follow_wide = cx.follow_calls && !follows_grants_only(cx.mode);
-        let forced = (cx.whole_span || follow_wide) && mode_supports_whole_span(cx.mode);
+        // Identify all classifies every carrier first: a forced mode would skip that (the switches above the
+        // spectrum make it one or the other; this holds when a setting slips past them)
+        let forced = !self.on && (cx.whole_span || follow_wide) && mode_supports_whole_span(cx.mode);
         self.force = if forced {
             cx.mode.0.to_owned()
         } else {

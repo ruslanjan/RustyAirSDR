@@ -5,14 +5,15 @@
 //! the frequency, with Tune, Save, Lock, Prio and x.
 
 use super::FastPanel;
+use super::hitmode::Source;
 use super::controls::AMBER;
 use crate::panels::PanelCtx;
 use egui::{Color32, RichText, Ui};
 use rusty_air_sdr_scan::fastscan::{ChannelInfo, FastScanCmd};
 
 /// The headers of the list.
-pub(in crate::panels::scan) const HEADERS: [&str; 12] =
-    ["MHz", "Type", "Seen", "BW kHz", "Peak dBFS", "SNR dB", "Best", "First seen", "Last seen", "Hits", "State", ""];
+pub(in crate::panels::scan) const HEADERS: [&str; 13] =
+    ["MHz", "Type", "Mode", "Seen", "BW kHz", "Peak dBFS", "SNR dB", "Best", "First seen", "Last seen", "Hits", "State", ""];
 
 /// Unix seconds as "HH:MM:SS" UTC.
 fn hms(t: f64) -> String {
@@ -26,22 +27,6 @@ pub(in crate::panels::scan) fn rows(channels: &[ChannelInfo], reliable_only: boo
     let mut v: Vec<&ChannelInfo> = channels.iter().filter(|c| !reliable_only || c.reliable()).collect();
     v.sort_by(|a, b| a.hit.freq_hz.total_cmp(&b.hit.freq_hz).then(a.hit.id.cmp(&b.hit.id)));
     v
-}
-
-/// The mode that Tune selects (an id or a name of the registry). FM
-/// broadcast is only for its band; a digital channel gets the automatic
-/// digital voice mode; the airband gets AM; all others get narrow FM.
-pub(super) fn tune_mode(hz: f64, hint: &str) -> &'static str {
-    let h = hint.to_ascii_lowercase();
-    if (64e6..=108e6).contains(&hz) && !h.contains("nfm") {
-        "fm"
-    } else if h.starts_with("am") || (h.is_empty() && rusty_air_sdr_scan::fastscan::guess_mode(hz) == "am") {
-        "am"
-    } else if h.contains("digital") && !h.contains("wide") {
-        "Digital voice (auto)"
-    } else {
-        "nfm"
-    }
 }
 
 /// What a button of a row asks for.
@@ -100,6 +85,18 @@ impl FastPanel {
                     if let Some(l) = label {
                         r.on_hover_text(&l.headline);
                     }
+                    // the one mode of Tune, Save, the hunt list and the log, and where it comes from
+                    let m = self.mode_at(h.freq_hz, &c.hint);
+                    let name = rusty_air_sdr_modes::registry::lookup(m.id).map_or(m.id, |d| d.info.name);
+                    let text = match m.source {
+                        Source::Memory => format!("{name} (memory)"),
+                        Source::Identified => format!("{name} (identified)"),
+                        Source::Guess => format!("{name} (guess)"),
+                    };
+                    ui.label(text).on_hover_text(format!(
+                        "{}\nTune, Save, the hunt list and the Log tab all use this mode. Store a memory on this frequency to choose another.",
+                        m.why
+                    ));
                     ui.label(format!("{} sweeps, {:.0}%", c.sweeps, c.presence * 100.0));
                     ui.label(format!("{:.1}", h.bw_hz / 1e3));
                     ui.label(format!("{:.1}", h.peak_db));
@@ -117,7 +114,7 @@ impl FastPanel {
                         if ui.small_button("Tune").clicked() {
                             act = Some((Act::Tune, i));
                         }
-                        if ui.small_button("Save").on_hover_text("Add to the memories (group Fast scan) with the guessed mode").clicked() {
+                        if ui.small_button("Save").on_hover_text("Add to the memories (group Fast scan) in the mode of the Mode column").clicked() {
                             act = Some((Act::Save, i));
                         }
                         if ui.small_button("Lock").on_hover_text("Lockout: ignore this frequency from now on").clicked() {
@@ -142,7 +139,7 @@ impl FastPanel {
         let h = rows[i].hit;
         match a {
             Act::Tune => self.tune(cx, h.freq_hz, &rows[i].hint),
-            Act::Save => self.save_hit(cx, &h),
+            Act::Save => self.save_hit(cx, &h, &rows[i].hint),
             Act::Lock => self.command(FastScanCmd::Lock(h.id)),
             Act::Prio if h.priority => {
                 let f = self.snap.priority.iter().copied().min_by(|a, b| (a - h.freq_hz).abs().total_cmp(&(b - h.freq_hz).abs())).unwrap_or(h.freq_hz);

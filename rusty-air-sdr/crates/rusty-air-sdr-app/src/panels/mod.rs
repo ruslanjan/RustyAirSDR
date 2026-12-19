@@ -18,6 +18,8 @@
 #![allow(dead_code)]
 
 mod job;
+mod tune_rf;
+pub use tune_rf::tune_rf;
 pub(crate) use job::spawn_job;
 pub mod audio;
 pub mod busy;

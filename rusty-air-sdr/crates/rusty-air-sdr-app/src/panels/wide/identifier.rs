@@ -153,14 +153,9 @@ impl Panel for Identifier {
         match act {
             Some(Act::Tune(rf, mode)) => {
                 // the frequency itself, not the offset in the capture: the
-                // radio may have been retuned since
-                let off = rf - cx.center;
-                if off.abs() <= 0.45 * snap.sample_rate.max(1.0) {
-                    cx.tune(None, Some(off));
-                } else {
-                    cx.tune(Some(rf), Some(0.0));
-                }
-                self.note_bad = false;
+                // radio may have been retuned since (the Sweep tab tunes the same way)
+                let far = crate::panels::tune_rf(cx, rf);
+                self.note_bad = !far.is_empty();
                 self.note = match mode {
                     Some(m) => {
                         cx.set_mode(m);
@@ -169,6 +164,9 @@ impl Panel for Identifier {
                     }
                     None => format!("Tuned to {} MHz.", mhz(rf)),
                 };
+                if !far.is_empty() {
+                    self.note = far;
+                }
             }
             Some(Act::Wide(spec)) => {
                 let text = format!("{} MHz as {}", mhz(spec.freq_hz), registry::name(spec.mode));

@@ -14,6 +14,8 @@ use egui_kittest::kittest::Queryable;
 
 #[path = "mobile_sheet_tests.rs"]
 mod sheets;
+#[path = "mobile_switch_tests.rs"]
+mod switch_tests;
 
 const PHONE: egui::Vec2 = vec2(390.0, 800.0);
 

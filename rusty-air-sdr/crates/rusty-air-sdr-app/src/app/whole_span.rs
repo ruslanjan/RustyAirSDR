@@ -27,12 +27,18 @@ impl RustyAirSdrApp {
             r.clicked()
         };
         let text = if self.s.whole_span { "Whole span: on" } else { "Whole span" };
-        if toggle(ui, &mut self.s.whole_span, text, "Decode every signal in the span, not only the tuned one (the Wide search window shows the list)")
-            && !self.s.whole_span
-            && !follows_grants_only(self.s.mode)
-        {
-            // Follow calls needs the receivers of Whole span (a control channel's grants do not)
-            self.s.follow_calls = false;
+        if toggle(
+            ui,
+            &mut self.s.whole_span,
+            text,
+            "Decode every signal in the span in this mode, not only the tuned one (the Wide search window shows the list). \
+             Identify all (every carrier in the mode found) goes off: one or the other.",
+        ) {
+            if !self.s.whole_span && !follows_grants_only(self.s.mode) {
+                // Follow calls needs the receivers of Whole span (a control channel's grants do not)
+                self.s.follow_calls = false;
+            }
+            self.whole_span_wins();
         }
         if self.mode_reports_calls() {
             let text = if self.s.follow_calls { "Follow calls: on" } else { "Follow calls" };
@@ -52,6 +58,7 @@ impl RustyAirSdrApp {
                 // the receivers of Whole span hear the voice channels (Capacity Plus, and learning channels)
                 if self.s.follow_calls && ok {
                     self.s.whole_span = true;
+                    self.whole_span_wins();
                 }
             }
         }
@@ -76,6 +83,34 @@ impl RustyAirSdrApp {
     /// control channel whose grants the Trunking follower follows (P25, NXDN, TETRA, ...).
     fn mode_reports_calls(&self) -> bool {
         self.s.mode.0 == "dmr" || is_trunk_mode(self.s.mode.0)
+    }
+
+    /// "Identify all signals": every carrier is identified and decoded in
+    /// the mode found. Whole span (every carrier decoded in this mode) would
+    /// give each carrier this mode before it is identified, so it goes off:
+    /// the user chooses one or the other.
+    pub(super) fn start_identify_all(&mut self) {
+        self.identify_all = Some(true);
+        self.search_on = true;
+        self.s.whole_span = false;
+        if !follows_grants_only(self.s.mode) {
+            self.s.follow_calls = false;
+        }
+    }
+
+    /// Whole span went on: it decodes every carrier in this mode, so Identify all stops.
+    fn whole_span_wins(&mut self) {
+        if self.s.whole_span && self.search_on {
+            self.identify_all = Some(false);
+            self.search_on = false;
+        }
+    }
+
+    /// The stored Follow calls switch, where this mode shows it. A switch
+    /// left on in P25 does nothing in NFM (where it is hidden): it would
+    /// start Whole span's receivers that the user cannot see or stop.
+    pub(super) fn follow_calls_here(&self) -> bool {
+        self.s.follow_calls && self.mode_reports_calls()
     }
 }
 

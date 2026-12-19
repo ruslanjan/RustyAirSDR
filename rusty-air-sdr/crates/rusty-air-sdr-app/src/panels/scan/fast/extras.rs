@@ -13,7 +13,7 @@
 
 use crate::panels::scan::channels_rec::scan_recordings_dir;
 use crossbeam_channel::{Receiver, Sender, bounded};
-use rusty_air_sdr_core::Complex32;
+use rusty_air_sdr_core::{Complex32, ModeId};
 use rusty_air_sdr_scan::fastscan::Capture;
 use rusty_air_sdr_scan::hitlog::hit_file_name;
 use rusty_air_sdr_wide::sigid::{Verdict, identify_at};
@@ -27,7 +27,14 @@ pub(in crate::panels::scan) struct Label {
     /// The best candidate ("" when not known).
     pub name: String,
     pub headline: String,
-    pub mode: Option<&'static str>,
+    /// The mode that decodes the best candidate, if the app has one.
+    pub mode: Option<ModeId>,
+    /// Its decoder read frames from the capture.
+    pub confirmed: bool,
+    /// The identifier is sure of it (verdict Likely).
+    pub likely: bool,
+    /// 0 ..= 1.
+    pub confidence: f64,
 }
 
 type Job = (f64, f64, f64, f64, Vec<Complex32>);
@@ -47,16 +54,17 @@ pub(in crate::panels::scan) struct Extras {
 pub(in crate::panels::scan) fn name_signal(freq_hz: f64, bw_hz: f64, centre_hz: f64, rate_hz: f64, x: &[Complex32]) -> Label {
     // the signal's own edges and its decoders, as the receiver's identifier
     let (_, r) = identify_at(x, rate_hz, centre_hz, freq_hz - centre_hz, bw_hz);
-    let name = match (r.verdict, r.cands.first()) {
-        (Verdict::Unknown, _) | (_, None) => String::new(),
-        (Verdict::Ambiguous, Some(c)) => format!("{}?", c.name),
-        (_, Some(c)) => c.name.clone(),
-    };
-    let mode = match (r.verdict, r.cands.first()) {
-        (Verdict::Likely, Some(c)) => c.mode.map(|id| id.0),
-        _ => None,
-    };
-    Label { freq_hz, name, headline: r.headline, mode }
+    let best = r.cands.first().filter(|_| r.verdict != Verdict::Unknown);
+    Label {
+        freq_hz,
+        // an unsure name says so
+        name: best.map(|c| if r.verdict == Verdict::Ambiguous { format!("{}?", c.name) } else { c.name.clone() }).unwrap_or_default(),
+        headline: r.headline.clone(),
+        mode: best.and_then(|c| c.mode),
+        confirmed: best.is_some_and(|c| c.decodes.is_some_and(|n| n > 0)),
+        likely: r.verdict == Verdict::Likely,
+        confidence: best.map_or(0.0, |c| c.confidence),
+    }
 }
 
 impl Extras {
@@ -67,9 +75,6 @@ impl Extras {
         self.dropped = 0;
     }
 
-    pub fn mode_at(&self, hz: f64, hint: &str) -> &'static str {
-        self.label_at(hz).and_then(|l| l.mode).unwrap_or_else(|| super::table::tune_mode(hz, hint))
-    }
 
     fn identifier(&mut self) -> Option<&Sender<Job>> {
         if self.id_tx.is_none() {
@@ -162,11 +167,20 @@ mod tests {
     #[test]
     fn identification_overrides_the_hint_for_this_sweep_only() {
         let mut e = Extras::default();
-        e.labels.push(Label { freq_hz: 450e6, name: "DMR".into(), headline: String::new(), mode: Some("dmr") });
-        assert_eq!(e.mode_at(450e6, "NFM"), "dmr");
-        assert_eq!(e.mode_at(451e6, "NFM"), "nfm");
+        let mode_at = |e: &Extras, hz: f64| super::super::hitmode::decide(hz, "NFM", e.label_at(hz), &[]).id;
+        e.labels.push(Label {
+            freq_hz: 450e6,
+            name: "DMR".into(),
+            headline: String::new(),
+            mode: Some(ModeId("dmr")),
+            confirmed: false,
+            likely: true,
+            confidence: 0.8,
+        });
+        assert_eq!(mode_at(&e, 450e6), "dmr");
+        assert_eq!(mode_at(&e, 451e6), "nfm");
         e.reset_identification();
-        assert_eq!(e.mode_at(450e6, "NFM"), "nfm");
+        assert_eq!(mode_at(&e, 450e6), "nfm");
     }
 
     #[test]

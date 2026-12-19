@@ -7,8 +7,7 @@
 use super::RustyAirSdrApp;
 use super::central::{Axis, POINTS_PER_STEP};
 use crate::format::format_freq;
-use crate::widgets::region::signal_bins;
-use crate::widgets::spectrum::{Band, SpectrumOut, floor_and_peak};
+use crate::widgets::spectrum::{Band, SpectrumOut};
 use crate::widgets::view::{FreqView, wheel_steps};
 use egui::{CursorIcon, PointerButton, Rect, Response, Sense, Ui, pos2};
 use rusty_air_sdr_core::Hz;
@@ -161,10 +160,13 @@ impl RustyAirSdrApp {
         }
         if ui
             .button("Identify all signals")
-            .on_hover_text("Find the carriers of the span, identify each one and decode it (the Wide search window)")
+            .on_hover_text(
+                "Find the carriers of the span, identify each one and decode it in the mode found (the Wide search \
+                 window). Whole span (every carrier in this mode) goes off: one or the other.",
+            )
             .clicked()
         {
-            self.identify_all = Some(true);
+            self.start_identify_all();
             self.open_panel(SEARCH_PANEL);
             ui.close();
         }
@@ -186,33 +188,15 @@ impl RustyAirSdrApp {
     }
 
     /// The region to identify for a right-click at `freq` (Hz from the
-    /// centre): the signal there, or a small part of the view around it.
+    /// centre): what the user sees there, finest first. A faint mark under
+    /// the pointer (when the marks are shown), else the signal in the fine
+    /// trace of a zoomed view, else the signal in the spectrum, else a
+    /// small part of the view around it.
     pub(super) fn identify_region(&self, band: Band, axis: Axis, freq: Hz) -> (Hz, Hz) {
-        let spec = &self.snap.spectrum;
-        let n = spec.len();
-        let bin = if n > 0 { band.rate / n as f64 } else { 0.0 };
-        let at = freq - band.center;
-        let found = (bin > 0.0)
-            .then(|| {
-                let i = (((freq - band.lo()) / bin).floor().max(0.0) as usize).min(n - 1);
-                // the pointer may be 6 pixels beside the signal
-                let reach = (6.0 * axis.hz_per_px() / bin).ceil() as usize;
-                let floor = floor_and_peak(spec)?.0;
-                signal_bins(spec, i, floor, reach)
-            })
-            .flatten();
-        match found {
-            Some(r) => {
-                // some room on each side for the skirts of the signal
-                let pad = (r.len() as f64 * 0.15 + 2.0) * bin;
-                let lo = r.start as f64 * bin - band.rate / 2.0 - pad;
-                let hi = r.end as f64 * bin - band.rate / 2.0 + pad;
-                (lo.max(-band.rate / 2.0), hi.min(band.rate / 2.0))
-            }
-            None => {
-                let half = (axis.view.rate * 0.02).max(bin * 8.0);
-                (at - half, at + half)
-            }
-        }
+        let snap = &self.snap;
+        let hz_per_px = axis.hz_per_px();
+        let faint = if self.s.faint_marks { snap.faint.as_deref().map(|f| f.signals.as_slice()) } else { None };
+        let detail = snap.detail.as_deref().map(|d| crate::widgets::region::Fine { db: &d.spectrum, span: d.span, fft: d.fft_size });
+        crate::widgets::region::click_region(&snap.spectrum, detail, faint.unwrap_or(&[]), band, hz_per_px, axis.view.rate, freq)
     }
 }

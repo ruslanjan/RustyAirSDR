@@ -4,7 +4,8 @@
 //! NXDN layer 3 messages (NXDN TS 1-D): building and parsing the 72 / 80 / 147-bit message bodies (type byte, call type, option, source and
 //! destination ids, cipher, status, short data text, site / service info), the type and call type names, and the AMBE+2 voice frame bit order.
 
-/// VCALL: voice call set-up.
+/// VCALL: voice call set-up on a traffic or conventional channel. On a control channel's CAC the same number is VCALL_RESP, the
+/// answer to a radio's call request: no call is on the air there.
 pub const VCALL: i32 = 0x01;
 /// VCALL_ASSGN: voice call assignment on a trunked (Type-C) system's control channel (NXDN TS 1-A 6.4.1.23): CC option, call type,
 /// voice call option, source, destination, call timer (6 bits), then the 10-bit channel number of the traffic channel, or with direct
@@ -15,6 +16,8 @@ pub const VCALL_ASSGN: i32 = 0x04;
 pub const VCALL_ASSGN_DUP: i32 = 0x05;
 /// TX_REL: transmission release.
 pub const TX_REL: i32 = 0x08;
+/// DISC: disconnect, the end of a call (traffic channel; the same body as VCALL).
+pub const DISC: i32 = 0x11;
 /// IDLE.
 pub const IDLE: i32 = 0x10;
 /// SITE_INFO (control channel).
@@ -146,7 +149,7 @@ pub fn build(m: &Msg, bits: &mut [u8]) -> usize {
     let mut w = W { b: bits, n: 0 };
     w.put(m.typ as u32 & 0x3F, 8);
     match m.typ {
-        VCALL | TX_REL => {
+        VCALL | TX_REL | DISC => {
             w.put(m.option as u32, 8);
             w.put(m.call_type as u32, 3);
             w.put(0, 5);
@@ -217,7 +220,7 @@ pub fn parse(bits: &[u8], m: &mut Msg) -> bool {
     let mut r = R { b: bits, p: 0 };
     *m = Msg { typ: (r.get(8) & 0x3F) as i32, ..Msg::default() };
     match m.typ {
-        VCALL | TX_REL => {
+        VCALL | TX_REL | DISC => {
             if n < 64 {
                 return false;
             }
@@ -338,6 +341,7 @@ pub fn msg_name(t: i32) -> &'static str {
         VCALL_ASSGN => "VCALL_ASSGN\0",
         VCALL_ASSGN_DUP => "VCALL_ASSGN_DUP\0",
         TX_REL => "TX_REL\0",
+        DISC => "DISC\0",
         IDLE => "IDLE\0",
         SITE_INFO => "SITE_INFO\0",
         SRV_INFO => "SRV_INFO\0",

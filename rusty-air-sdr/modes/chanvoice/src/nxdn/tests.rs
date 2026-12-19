@@ -192,3 +192,81 @@ fn dfa_grant_has_its_frequency() {
         "{s:#?}"
     );
 }
+
+/// A busy Type-C control channel answers call requests with VCALL_RESP (the number of VCALL on the CAC) beside its grants. That
+/// answer is no call: before, each one opened a call with no voice that the next one ended, a 0 s call in the Calls tab.
+#[test]
+fn control_channel_answers_are_no_calls() {
+    use signal::{Kind, Tx};
+    let mut a = Tx::new(Kind::CallResponse, 4800);
+    (a.src, a.dst, a.ran, a.dur_s) = (1001, 200, 5, 0.4);
+    let mut b = Tx::new(Kind::CallResponse, 4800);
+    (b.src, b.dst, b.ran, b.dur_s) = (1003, 201, 5, 0.4);
+    let mut g = Tx::new(Kind::Grant, 4800);
+    (g.src, g.dst, g.ran, g.channel, g.dur_s) = (1001, 200, 5, 0x2A5, 0.4);
+    let mut sig = NxdnGen::new(ID, vec![a, g, b], 25.0, 0.0, 0.0);
+    let mut r = rx::NxdnRx::new();
+    let d = run(&mut sig, &mut r, 3.0, 4096);
+    let s: Vec<&str> = d.iter().map(|d| d.summary.as_str()).collect();
+    assert!(d.iter().any(|d| f(d, "type") == "grant"), "{s:#?}");
+    assert!(!d.iter().any(|d| f(d, "type") == "call"), "{s:#?}");
+    assert!(!r.status().text.contains("call"), "{}", r.status().text);
+}
+
+/// A Type-D (Icom IDAS) repeater sends its SCCH where the others send the SACCH. Before, no frame of its voice passed a check, so
+/// the receiver lost the call three frames after its VCALL: a call of 0 s with no sound. Now the voice goes to the codec, the
+/// SCCH's busy repeater message names a late-entry call's talkgroup and its repeater 31 ends the call.
+#[test]
+fn idas_voice_plays() {
+    use signal::{Kind, Tx};
+    let n = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let _g = crate::common::test_codec::install("ambe2", 12, n.clone());
+    let mut t = Tx::new(Kind::IdasVoice, 2400);
+    (t.src, t.dst, t.call_type, t.channel, t.dur_s) = (305, 77, 1, 3, 2.0);
+    let mut sig = NxdnGen::new(ID, vec![t], 20.0, 0.0, 0.0);
+    let mut r = rx::NxdnRx::new();
+    let d = run(&mut sig, &mut r, 3.0, 4096);
+    let s: Vec<&str> = d.iter().map(|d| d.summary.as_str()).collect();
+    let end = d
+        .iter()
+        .find(|d| f(d, "type") == "call" && !f(d, "duration_s").is_empty())
+        .unwrap_or_else(|| panic!("{s:#?}"));
+    assert_eq!(
+        (f(end, "src"), f(end, "dst"), f(end, "released")),
+        ("305", "77", "true"),
+        "{s:#?}"
+    );
+    assert!(
+        f(end, "duration_s").parse::<f64>().unwrap_or(0.0) > 1.5,
+        "{s:#?}"
+    );
+    assert!(
+        f(end, "voice_frames").parse::<u32>().unwrap_or(0) >= 90,
+        "{s:#?}"
+    );
+    assert!(
+        d.iter()
+            .any(|d| f(d, "type") == "call" && f(d, "voice") == "on" && f(d, "src") == "305"),
+        "{s:#?}"
+    );
+    assert!(n.load(std::sync::atomic::Ordering::Relaxed) >= 90);
+}
+
+/// Joining an IDAS call late (no VCALL heard): the busy repeater message gives the talkgroup, and the call is told at once.
+#[test]
+fn idas_late_entry_gets_its_talkgroup() {
+    use signal::{Kind, Tx};
+    let mut t = Tx::new(Kind::IdasVoice, 2400);
+    (t.src, t.dst, t.call_type, t.channel, t.dur_s) = (-1, 77, 1, 3, 2.0);
+    let mut sig = NxdnGen::new(ID, vec![t], 20.0, 0.0, 0.0);
+    let mut r = rx::NxdnRx::new();
+    let d = run(&mut sig, &mut r, 3.0, 4096);
+    let s: Vec<&str> = d.iter().map(|d| d.summary.as_str()).collect();
+    assert!(
+        d.iter().any(|d| f(d, "type") == "call"
+            && f(d, "voice") == "on"
+            && f(d, "dst") == "77"
+            && f(d, "src") == "-1"),
+        "{s:#?}"
+    );
+}

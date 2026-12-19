@@ -36,7 +36,7 @@ fn crc_catches_bit_error() {
 
 #[test]
 fn channels_round_trip_and_fix_errors() {
-    for (c, fix) in [(Ch::Sacch, 3usize), (Ch::Facch1, 3), (Ch::Cac, 10)] {
+    for (c, fix) in [(Ch::Sacch, 3usize), (Ch::Facch1, 3), (Ch::Cac, 10), (Ch::Scch, 3)] {
         let ni = chan::info_bits(c);
         let na = chan::air_bits(c);
         let mut info = [0u8; 155];
@@ -91,7 +91,8 @@ fn vcall_octets_match_nxdn_layout() {
 
 #[test]
 fn voice_call_assignment_round_trips() {
-    let m = msg::Msg { typ: msg::VCALL_ASSGN, call_type: 1, option: 0x80, src: 1001, dst: 2002, timer: 5, channel: 517, ..Default::default() };
+    let m =
+        msg::Msg { typ: msg::VCALL_ASSGN, call_type: 1, option: 0x80, src: 1001, dst: 2002, timer: 5, channel: 517, ..Default::default() };
     let mut bits = [0u8; 144];
     assert_eq!(msg::build(&m, &mut bits), 72);
     let mut p = msg::Msg::default();
@@ -153,4 +154,18 @@ fn site_info_fields_and_dfa() {
     assert_eq!(msg::dfa_freq_hz(p.ca_info, 100), Some(400e6 + 312_500.0));
     assert_eq!(msg::dfa_freq_hz(0, 100), None);
     assert_eq!(msg::dfa_freq_hz((1 << 23) | (7 << 18) | (2 << 21), 100), None);
+}
+
+/// The Type-D SCCH CRC-7 (DSD-FME `crc7_scch`: x^7 + x^3 + 1, start all ones): all-zero bits give the start value shifted
+/// through the register, and a SACCH block does not pass as an SCCH.
+#[test]
+fn scch_crc7() {
+    assert_eq!(crate::crc::crc7(&[]), 0x7F);
+    assert_eq!(crate::crc::crc7(&[0]), 0x77);
+    let info = [1u8, 0, 1, 1, 0, 0, 1, 0, 1, 1, 1, 0, 0, 0, 1, 0, 1, 0, 0, 1, 1, 0, 1, 0, 1, 1];
+    let mut air = [0u8; 60];
+    chan::encode(Ch::Sacch, &info, &mut air).unwrap();
+    let soft: Vec<f32> = air.iter().map(|&b| if b != 0 { 1.0 } else { -1.0 }).collect();
+    let mut out = [0u8; 26];
+    assert!(!chan::decode(Ch::Scch, &soft, &mut out).unwrap().ok);
 }

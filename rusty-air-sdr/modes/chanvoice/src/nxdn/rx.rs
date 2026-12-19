@@ -56,6 +56,8 @@ struct Call {
     start_s: f64,
     voice: u32,
     late: bool,
+    /// The "starts" decode was given (once an address of the call is known).
+    told: bool,
 }
 
 pub struct NxdnRx {
@@ -137,7 +139,7 @@ impl NxdnRx {
         self.out.push(d);
     }
 
-    fn end_call(&mut self, released: bool) {
+    pub(super) fn end_call(&mut self, released: bool) {
         self.voice.end_call();
         if let Some(c) = self.call.take() {
             let dur = self.now() - c.start_s;
@@ -170,6 +172,41 @@ impl NxdnRx {
         }
     }
 
+    /// The start of the call, at once, when an address of it is known (the trunking follower learns the channel of a grant
+    /// from it; the Calls tab shows the call while it is on the air). The call's decode with its length comes when it ends.
+    pub(super) fn tell_start(&mut self) {
+        let Some(c) = self
+            .call
+            .as_mut()
+            .filter(|c| !c.told && (c.src >= 0 || c.dst >= 0))
+        else {
+            return;
+        };
+        c.told = true;
+        let c = c.clone();
+        let d = Decode::new(
+            ID,
+            format!(
+                "NXDN{} call {} -> {} ({}){} starts",
+                if c.baud == 2400 { "48" } else { "96" },
+                id_text(c.src),
+                id_text(c.dst),
+                call_type_name(c.call_type),
+                if c.cipher != 0 { ", encrypted" } else { "" },
+            ),
+        )
+        .field("type", "call")
+        .field("src", c.src)
+        .field("dst", c.dst)
+        .field("call_type", call_type_name(c.call_type))
+        .field("encrypted", c.cipher != 0)
+        .field("ran", c.ran)
+        .field("baud", c.baud)
+        // the receiver tells the end of the call (release, another call or the signal lost)
+        .field("voice", "on");
+        self.emit(d);
+    }
+
     fn end_data(&mut self) {
         if let Some((m, text, _, baud)) = self.sd.take() {
             let d = Decode::new(
@@ -200,6 +237,9 @@ impl NxdnRx {
     /// traffic channel names the channel the receiver is already on).
     fn on_msg(&mut self, m: Msg, baud: u32, ran: i32, from_sacch: bool, cac: bool) {
         match m.typ {
+            // on a control channel these numbers are other messages (VCALL_RESP, the answer to a call request; no TX_REL
+            // there): the call is on a traffic channel, which the grant names
+            msg::VCALL | msg::TX_REL | msg::DISC if cac => {}
             msg::VCALL => {
                 if let Some(c) = &mut self.call
                     && (c.src == m.src || c.src < 0)
@@ -209,6 +249,7 @@ impl NxdnRx {
                     c.dst = m.dst;
                     c.call_type = m.call_type;
                     c.cipher = m.cipher;
+                    self.tell_start();
                     return;
                 }
                 self.end_call(false);
@@ -222,30 +263,12 @@ impl NxdnRx {
                     start_s: self.now(),
                     voice: 0,
                     late: from_sacch,
+                    told: false,
                 });
-                // the start of the call, at once (the trunking follower learns the channel of a grant from it); the
-                // call's decode with its length comes when it ends
-                let d = Decode::new(
-                    ID,
-                    format!(
-                        "NXDN{} call {} -> {} ({}){} starts",
-                        if baud == 2400 { "48" } else { "96" },
-                        id_text(m.src),
-                        id_text(m.dst),
-                        call_type_name(m.call_type),
-                        if m.cipher != 0 { ", encrypted" } else { "" },
-                    ),
-                )
-                .field("type", "call")
-                .field("src", m.src)
-                .field("dst", m.dst)
-                .field("call_type", call_type_name(m.call_type))
-                .field("encrypted", m.cipher != 0)
-                .field("ran", ran)
-                .field("baud", baud);
-                self.emit(d);
+                self.tell_start();
             }
             msg::VCALL_ASSGN | msg::VCALL_ASSGN_DUP if cac => self.grant(&m, ran),
+            msg::DISC => self.end_call(true),
             msg::TX_REL => {
                 if self.sd.is_some() {
                     self.end_data();
@@ -361,7 +384,11 @@ impl NxdnRx {
             ID,
             format!(
                 "NXDN {} {} -> {}{} on {} {ch}{}{}",
-                if m.typ == msg::VCALL_ASSGN_DUP { "VCALL_ASSGN_DUP" } else { "VCALL_ASSGN" },
+                if m.typ == msg::VCALL_ASSGN_DUP {
+                    "VCALL_ASSGN_DUP"
+                } else {
+                    "VCALL_ASSGN"
+                },
                 id_text(m.src),
                 if group { "TG " } else { "" },
                 id_text(m.dst),

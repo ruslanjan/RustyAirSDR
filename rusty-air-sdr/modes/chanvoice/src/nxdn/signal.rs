@@ -21,6 +21,11 @@ pub enum Kind {
     Data(String),
     /// A control channel sending VCALL_ASSGN for the call `src` -> `dst` on `channel` (with DFA in `ca_info`: the frequency number).
     Grant,
+    /// A control channel answering a call request (VCALL_RESP, the number of VCALL on the CAC) for `src` -> `dst`.
+    CallResponse,
+    /// A Type-D (Icom IDAS) repeater: VCALL on FACCH1, voice frames with the SCCH (busy repeater: `dst` on repeater `channel`),
+    /// the SCCH termination (repeater 31) and TX_REL. With `src` below 0 the VCALL is left out (a call joined late).
+    IdasVoice,
 }
 
 #[derive(Clone, Debug)]
@@ -162,6 +167,23 @@ impl Fb<'_> {
         };
         self.frame(l, &air);
     }
+    /// A Type-D SCCH: INFO4 busy repeater message (area 0, go to `rep1`, home `rep2`, `id`, unit call bit).
+    fn scch(&self, rep1: i32, rep2: i32, id: i32, unit: bool, p: &mut Vec<u8>) {
+        let mut info = [0u8; 25];
+        let mut put = |at: usize, w: usize, v: i32| {
+            for i in 0..w {
+                info[at + i] = ((v >> (w - 1 - i)) & 1) as u8;
+            }
+        };
+        put(0, 2, 0);
+        put(3, 5, rep1);
+        put(8, 5, rep2);
+        put(13, 11, id);
+        put(24, 1, i32::from(unit));
+        let mut air = [0u8; 60];
+        let _ = chan::encode(Ch::Scch, &info, &mut air);
+        p.extend_from_slice(&air);
+    }
     fn facch_frame(&mut self, a: &Msg, b: &Msg) {
         let mut p = Vec::new();
         self.sacch(0, None, &mut p);
@@ -232,6 +254,63 @@ pub fn tx_symbols(tx: &Tx) -> Vec<f32> {
                 };
                 fb.cac_frame(&s);
             }
+        }
+        Kind::CallResponse => {
+            let n = ((tx.dur_s / frame_s).round() as usize).max(1);
+            for f in 0..n {
+                let s = Msg {
+                    typ: if f % 2 == 1 { msg::IDLE } else { msg::VCALL },
+                    ..m
+                };
+                fb.cac_frame(&s);
+            }
+        }
+        Kind::IdasVoice => {
+            let v = Msg {
+                typ: msg::VCALL,
+                ..m
+            };
+            let idas = |fct, opt| Lich {
+                rfct: 3,
+                fct,
+                opt,
+                dir: 1,
+            };
+            let unit = tx.call_type == 4;
+            // `src` below 0: the call is joined late, its first frame has no VCALL
+            let first = if tx.src < 0 {
+                Msg {
+                    typ: msg::IDLE,
+                    ..Msg::default()
+                }
+            } else {
+                v
+            };
+            let mut p = Vec::new();
+            fb.scch(tx.channel, 1, tx.dst, unit, &mut p);
+            fb.facch(&first, &mut p);
+            fb.facch(&first, &mut p);
+            fb.frame(idas(0, 0), &p);
+            let n = ((tx.dur_s / frame_s).round() as usize).max(1);
+            let mut vfn = 0;
+            for _ in 0..n {
+                let mut p = Vec::new();
+                fb.scch(tx.channel, 1, tx.dst, unit, &mut p);
+                for _ in 0..4 {
+                    p.extend_from_slice(&known_voice(vfn));
+                    vfn += 1;
+                }
+                fb.frame(idas(2, 3), &p);
+            }
+            let mut p = Vec::new();
+            fb.scch(31, 1, tx.dst, unit, &mut p);
+            let r = Msg {
+                typ: msg::TX_REL,
+                ..v
+            };
+            fb.facch(&r, &mut p);
+            fb.facch(&r, &mut p);
+            fb.frame(idas(0, 0), &p);
         }
         Kind::Status => {
             let s = Msg {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-//! The NXDN coded channels (NXDN TS 1-A section 4.4): SACCH, FACCH1 and CAC. Information bits plus CRC plus four tail zeros go through the K=5
+//! The NXDN coded channels (NXDN TS 1-A section 4.4): SACCH, FACCH1 and CAC, and the SCCH of Type-D (IDAS) systems. Information bits plus CRC plus four tail zeros go through the K=5
 //! convolutional code (G1 = 1 + D^3 + D^4, G2 = 1 + D + D^2 + D^4), are punctured, and block interleaved; decoding is a soft Viterbi
 //! (positive soft value = a 1) followed by the CRC check. Fixed buffers, no allocation.
 use crate::crc;
@@ -15,6 +15,9 @@ pub enum Ch {
     Facch1 = 1,
     /// Common access channel: 155 bits + CRC-16.
     Cac = 2,
+    /// Site control channel of a Type-D (Icom IDAS) repeater, in the place of the SACCH: 25 bits + CRC-7, the same code and
+    /// interleaver as the SACCH (as DSD-FME `idas_scch`).
+    Scch = 3,
 }
 
 impl Ch {
@@ -46,6 +49,7 @@ fn spec(c: Ch) -> Spec {
         Ch::Sacch => Spec { info: 26, crc: 6, rows: 12, cols: 5, punct: &PUN_SACCH },
         Ch::Facch1 => Spec { info: 80, crc: 12, rows: 16, cols: 9, punct: &PUN_FACCH },
         Ch::Cac => Spec { info: 155, crc: 16, rows: 12, cols: 25, punct: &PUN_CAC },
+        Ch::Scch => Spec { info: 25, crc: 7, rows: 12, cols: 5, punct: &PUN_SACCH },
     }
 }
 
@@ -70,6 +74,7 @@ fn crc_of(c: Ch, b: &[u8]) -> u32 {
         Ch::Sacch => crc::crc6(b),
         Ch::Facch1 => crc::crc12(b),
         Ch::Cac => crc::crc16(b),
+        Ch::Scch => crc::crc7(b),
     }
 }
 

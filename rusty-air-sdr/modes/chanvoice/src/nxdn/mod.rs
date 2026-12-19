@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-//! NXDN (NXDN48 and NXDN96): frame sync, LICH, SACCH superframes, FACCH1 and CAC through `rusty_air_sdr_nxdn` (a port of
-//! `core/src/nxdn`). Calls, talkgroups, unit ids, status, short data and the site of a control channel are decoded; the
-//! AMBE+2 voice frames are counted, never decoded.
+//! NXDN (NXDN48 and NXDN96): frame sync, LICH, SACCH superframes, the SCCH of Type-D (Icom IDAS) repeaters, FACCH1 and CAC
+//! through `rusty_air_sdr_nxdn` (a port of `core/src/nxdn`). Calls, talkgroups, unit ids, status, short data and the site and
+//! grants of a control channel are decoded; the AMBE+2 voice frames of clear calls go to the `ambe2` codec plug-in.
 
 pub mod rx;
 pub mod signal;

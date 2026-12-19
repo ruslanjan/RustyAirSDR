@@ -74,6 +74,7 @@ impl NxdnRx {
         let mut voice = 0u32;
         let mut frames: Vec<[u8; 72]> = Vec::new();
         let mut msgs: Vec<(Msg, i32, bool, bool)> = Vec::new();
+        let mut msgs_scch: Option<[u8; 26]> = None;
         if l.rfct == 0 {
             let mut info = [0u8; 155];
             if chan::decode(Ch::Cac, &sb, &mut info).is_some_and(|d| d.ok) {
@@ -87,7 +88,16 @@ impl NxdnRx {
             }
         } else {
             let mut info = [0u8; 26];
-            if chan::decode(Ch::Sacch, &sb[..60], &mut info).is_some_and(|d| d.ok) {
+            // a Type-D (IDAS) repeater sends its SCCH where the others send the SACCH
+            let idas = l.rfct == 3;
+            if idas && chan::decode(Ch::Scch, &sb[..60], &mut info).is_some_and(|d| d.ok) {
+                any = true;
+                sacch_ok = true;
+                self.sf_ok = [false; 4];
+                msgs_scch = Some(info);
+            } else if idas {
+                self.sf_ok = [false; 4];
+            } else if chan::decode(Ch::Sacch, &sb[..60], &mut info).is_some_and(|d| d.ok) {
                 any = true;
                 sacch_ok = true;
                 let st = bits_i32(&info[0..2]);
@@ -115,7 +125,12 @@ impl NxdnRx {
             } else {
                 self.sf_ok = [false; 4];
             }
+            // FACCH2 / UDCH (fct 1) fill the frame: no FACCH1 and no voice; voice only in a superframe (fct 2), the other
+            // halves of fct 0 / 3 carry nothing for us (DSD-FME nxdn_frame.c LICH table)
             for h in 0..2 {
+                if l.fct == 1 {
+                    break;
+                }
                 let hb = &sb[60 + 144 * h..60 + 144 * (h + 1)];
                 let facch = l.opt == 0 || (l.opt == 1 && h == 0) || (l.opt == 2 && h == 1);
                 if facch {
@@ -127,7 +142,7 @@ impl NxdnRx {
                             msgs.push((m, self.ran, false, false));
                         }
                     }
-                } else {
+                } else if l.fct == 2 {
                     voice += 2;
                     // two AMBE+2 frames of 72 bits in the half (as the C++ nxdn_rx.cpp: a bit is 1 when its soft value is > 0)
                     for vf in 0..2 {
@@ -142,6 +157,9 @@ impl NxdnRx {
         }
         for (m, ran, sf, cac) in msgs {
             self.on_msg(m, baud, ran, sf, cac);
+        }
+        if let Some(b) = msgs_scch {
+            self.on_scch(&b[..25]);
         }
         // voice only from frames that are surely ours
         let sure = sacch_ok && lich_ok && !f.fly;
@@ -182,5 +200,29 @@ impl NxdnRx {
             };
         }
         any
+    }
+
+    /// The SCCH of a Type-D (Icom IDAS) repeater, in the place of the SACCH (layout as DSD-FME `NXDN_decode_scch`): a busy
+    /// repeater message (INFO4) names the call's destination, and repeater 31 ends the call.
+    fn on_scch(&mut self, b: &[u8]) {
+        let sf = bits_i32(&b[0..2]);
+        let rep1 = bits_i32(&b[3..8]);
+        let id = bits_i32(&b[13..24]);
+        let unit = b[24] & 1 != 0;
+        // INFO4 that is no idle / halt / free repeater or site id message
+        if sf != 0 || matches!(id, 2041 | 2044 | 2045 | 2046) || rep1 == 0 {
+            return;
+        }
+        if rep1 == 31 {
+            self.end_call(true);
+            return;
+        }
+        if let Some(c) = &mut self.call
+            && c.dst < 0
+        {
+            c.dst = id;
+            c.call_type = if unit { 4 } else { 1 };
+            self.tell_start();
+        }
     }
 }

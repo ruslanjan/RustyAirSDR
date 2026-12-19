@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-//! NXDN CRCs over bit arrays (one bit per byte), NXDN TS 1-A section 4: CRC-6, CRC-12 and CRC-16 with all-ones start values.
+//! NXDN CRCs over bit arrays (one bit per byte), NXDN TS 1-A section 4: CRC-6, CRC-7 (Type-D SCCH), CRC-12 and CRC-16 with all-ones start values.
 
 /// Bitwise CRC over `bits` (one bit per byte, bit 0 used): `w` bits wide, polynomial `poly`, start value `init`.
 fn crc_gen(bits: &[u8], w: u32, poly: u32, init: u32) -> u32 {
@@ -20,6 +20,10 @@ fn crc_gen(bits: &[u8], w: u32, poly: u32, init: u32) -> u32 {
 /// CRC-6 (x^6 + x^5 + x^2 + x + 1), the SACCH check.
 pub fn crc6(bits: &[u8]) -> u32 {
     crc_gen(bits, 6, 0x27, 0x3F)
+}
+/// CRC-7 (x^7 + x^3 + 1, start all ones), the Type-D SCCH check (DSD-FME `crc7_scch`).
+pub fn crc7(bits: &[u8]) -> u32 {
+    crc_gen(bits, 7, 0x09, 0x7F)
 }
 /// CRC-12 (x^12 + x^11 + x^3 + x^2 + x + 1), the FACCH1 check.
 pub fn crc12(bits: &[u8]) -> u32 {

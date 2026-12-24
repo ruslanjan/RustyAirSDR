@@ -134,6 +134,8 @@ pub fn check(path: &Path) -> Result<&'static str, String> {
             Err(format!("{name} is not a recording that the app can play (SigMF, WAV with I and Q as its two channels, .cu8, .cs8, .cs16 or .cf32), or it is damaged."))
         }
         Ok(i) if i.total_samples() == Some(0) => Err(format!("{name} has no samples.")),
+        // the name gives no rate either, so it could not play
+        Ok(_) if alone && known.is_err() => Err(format!("the small .sigmf-meta file, which has the sample rate, was not picked. {PICK_BOTH}")),
         Ok(_) if alone => Ok(" Its small .sigmf-meta file, which has the frequency and the rate, was not picked."),
         Ok(_) if known.is_err() => Ok(" Its sample rate is not known: type it in Hz on the Radio tab, in the rate field under Source."),
         Ok(_) => Ok(""),

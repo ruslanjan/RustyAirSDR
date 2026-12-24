@@ -130,12 +130,19 @@ fn move_recording(files: &[PathBuf], to: &Path, number_file: &Path, taken: &mut 
         return Ok(1);
     };
     std::fs::create_dir_all(to)?;
-    let started = std::fs::read_to_string(number_file).ok().and_then(|t| t.trim().parse().ok());
+    let mut started = std::fs::read_to_string(number_file).ok().and_then(|t| t.trim().parse().ok());
+    // Android does not list the files of an earlier install, and this app cannot read them, but their names are taken
+    let is_other = |n: usize| files.iter().zip(with_number(files, to, n)).any(|(a, b)| std::fs::symlink_metadata(&b).is_ok() && !same_content(a, &b));
+    // no file has moved under this number yet, and none can
+    if started.is_some_and(|n| files.iter().all(|f| f.exists()) && is_other(n)) {
+        std::fs::remove_file(number_file)?;
+        started = None;
+    }
     let n = match started {
         Some(n) => n,
         // a complete copy without a number: the version before this one was stopped
         None if files.iter().zip(with_number(files, to, 1)).all(|(a, b)| same_content(a, &b)) => 1,
-        None => (1..10_000).find(|n| !taken.contains(&stem(&numbered(first, *n)))).ok_or_else(|| Error::other("no free name"))?,
+        None => (1..10_000).find(|n| !taken.contains(&stem(&numbered(first, *n))) && !is_other(*n)).ok_or_else(|| Error::other("no free name"))?,
     };
     if started.is_none()
         && let Err(e) = write_number(number_file, n)
@@ -420,6 +427,27 @@ mod tests {
             assert_eq!(std::fs::read(new.join("r.sigmf-data")).unwrap(), b"other");
             assert_eq!(std::fs::read(new.join("r_2.sigmf-data")).unwrap(), b"iq");
             assert!(!old.exists(), "state {i}");
+            let _ = std::fs::remove_dir_all(&t);
+        }
+    }
+
+    #[test]
+    fn a_hidden_file_of_an_earlier_install_takes_its_name() {
+        // an older version of the app stopped at this number, before any file moved
+        for number in [None, Some("1")] {
+            let (t, old, new) = folders(&format!("hidden_{}", number.is_some()));
+            write(&old, &[("r.sigmf-data", "iq"), ("r.sigmf-meta", "meta")]);
+            write(&new, &[("r.sigmf-meta", "other")]);
+            let files = [old.join("r.sigmf-data"), old.join("r.sigmf-meta")];
+            let number_file = old.join("r.move-number");
+            if let Some(n) = number {
+                std::fs::write(&number_file, n).unwrap();
+            }
+            // Android does not list the file, so its name is not in the set
+            assert_eq!(move_recording(&files, &new, &number_file, &mut HashSet::new()).unwrap(), 2);
+            assert_eq!(names(&new), ["r.sigmf-meta", "r_2.sigmf-data", "r_2.sigmf-meta"]);
+            assert_eq!(std::fs::read(new.join("r.sigmf-meta")).unwrap(), b"other");
+            assert!(names(&old).is_empty());
             let _ = std::fs::remove_dir_all(&t);
         }
     }

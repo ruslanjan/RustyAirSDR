@@ -239,6 +239,8 @@ pub fn list_iq_files(dir: &Path, max: usize) -> Vec<PathBuf> {
     let mut v = list_files(dir, &IQ_EXTENSIONS, usize::MAX);
     v.retain(|p| !(p.extension().is_some_and(|x| x.eq_ignore_ascii_case("sigmf-data")) && rusty_air_sdr_source::sigmf::has_meta(p)));
     v.retain(|p| !p.file_name().is_some_and(|n| is_audio_recording(&n.to_string_lossy())));
+    // a Rewind clip: a .cs8 file with its .sigmf-meta
+    v.retain(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("sigmf-meta") || x.eq_ignore_ascii_case("sigmf-data")) || std::fs::metadata(p.with_extension("sigmf-meta")).map_or(true, |m| m.len() == 0));
     v.truncate(max);
     v
 }
@@ -408,12 +410,12 @@ mod tests {
     fn the_iq_list_has_no_audio_recordings() {
         let dir = std::env::temp_dir().join(format!("rasdr_iq_list_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        for n in ["rusty_air_sdr_audio_nfm_145.500MHz_1.wav", "rusty_air_sdr_audio_nfm_145.500MHz_1.mp3", "SDRSharp_IQ.wav", "rusty_air_sdr_nfm_145.500MHz_2.4Msps_1.cs8"] {
+        for n in ["rusty_air_sdr_audio_nfm_145.500MHz_1.wav", "rusty_air_sdr_audio_nfm_145.500MHz_1.mp3", "SDRSharp_IQ.wav", "rusty_air_sdr_nfm_145.500MHz_2.4Msps_1.cs8", "tm.cs8", "tm.sigmf-meta"] {
             std::fs::write(dir.join(n), b"x").unwrap();
         }
         let mut names: Vec<_> = list_iq_files(&dir, 10).iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
         names.sort();
-        assert_eq!(names, ["SDRSharp_IQ.wav", "rusty_air_sdr_nfm_145.500MHz_2.4Msps_1.cs8"]);
+        assert_eq!(names, ["SDRSharp_IQ.wav", "rusty_air_sdr_nfm_145.500MHz_2.4Msps_1.cs8", "tm.sigmf-meta"]);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

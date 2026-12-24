@@ -27,7 +27,7 @@ An F-Droid build (no drivers that need closed vendor libraries, no update check)
 | HackRF, Airspy, Airspy HF+, RX888 on USB | The same steps; the source is the radio's driver. |
 | `rtl_tcp` | On the **Radio** tab, set the source to rtl_tcp and type the host and the port. The server can be a computer on the network (`rtl_tcp -a 0.0.0.0`) or a driver app on the phone. |
 | SpyServer, KiwiSDR, OpenWebRX, HPSDR, TCI | The source is the network radio's driver. |
-| IQ recordings | **More > Open IQ file** lists the recordings of the app. For a file from another app or a computer, use **Pick a file on the phone…** there. |
+| IQ recordings | **More > Open IQ file** lists the recordings of the app. For a file from another app or a computer, or from before a reinstall, use **Pick a file on the phone…** there. A SigMF recording is two files: a large one and a very small one with the same time. Hold one, tap the other, then tap Select. |
 
 A dongle takes its power from the phone. If the phone does not find it, use a USB hub with its own power supply.
 
@@ -56,14 +56,14 @@ Low power** draws the screen 10 times per second.
 
 The file dialogs of the desktop program do not exist on Android. The app has the file picker of the system for two
 tasks: **Open IQ file > Pick a file on the phone…** and **Help > Voice codecs > Import .so or .zip…**. The picked file
-is copied into the folder `picked` of the app (an older copy is deleted first), because the program reads files by
+(or the two files of a SigMF recording) is copied into the folder `picked` of the app (the older copies are deleted when a new recording is open), because the program reads files by
 their path.
 
 For all other tasks the app uses the folder `Download/RustyAirSDR` of the phone, which each file manager and a computer
 on USB can open:
 
 - `Recordings`: the IQ and audio recordings, `Recordings/Calls/<date>` (Record each call), `Recordings/Scan` and
-  `Recordings/SSB conversations`; `Clips`: the audio clips; `Voice`: the calls of the voice monitor.
+  `Recordings/SSB conversations`; `Clips`: the audio clips; `Images`: the pictures of **Data > Images**; `Voice`: the calls of the voice monitor.
 - "Save" (exports, pictures, lists) writes into `Download/RustyAirSDR` and shows the path.
 - **Radio > Open folder** opens the recordings in the file manager. If the phone has none for a folder, the app opens the
   downloads, or copies the path.
@@ -80,6 +80,35 @@ a message says so, and the next start tries again. The recordings folder can be 
 another folder in `Download` or `Documents`; where the app cannot write, it uses the default folder and says so. "Open"
 dialogs work for IQ recordings only (the list of **Open IQ file**). Settings, data and logs are in the internal storage
 of the app. The log also goes to `logcat` with the tag `RustyAirSDR`.
+
+### When a recording ends by itself
+
+- The samples and the sound go to the file about once per second, and an IQ recording has its `.sigmf-meta` from its
+  first second. When Android or a crash ends the app, the recording is good up to that second. Two kinds of recordings
+  are in memory until they end, and are lost then: a call of **Record each call**, and an SSB conversation.
+- When the user swipes the app away, the app closes all its files first (Android waits at most 4 seconds).
+- When the storage is full, or the folder is moved or deleted, the recording stops. A message at the bottom of the screen
+  and the Record section say so.
+- A `.sigmf-data` file of an older version without `.sigmf-meta` is in the lists of recordings too: the rate and the
+  frequency come from its name, the sample format from its first samples. For a "Channel only" recording the rate in the
+  name is the one of the radio, so such a file plays at the wrong speed.
+
+## Behind another app
+
+While the app receives, records or transmits, a notification shows the mode and the frequency, and the app runs on when another app
+is on the screen or the screen is off (`ReceiverService.java`, a foreground service). Its **Stop** button stops the
+recordings, the sweep, the transmission and all receivers. The notification goes 2 seconds after the last work ends. When
+nothing runs, the app needs no notification and Android can pause it.
+
+- A transmission that the user started goes on too: a message to its end, a beacon or a contact on Ham > Operate from
+  slot to slot until Stop. Push to talk ends when the app leaves the screen.
+- Android 13 and later ask once if the app may show notifications. Without that permission the app runs on too, but
+  only Android's own list of active apps shows it.
+- If Android pauses the app all the same (some phones do, to save the battery), nothing is recorded in that time. The
+  app then says for how many seconds, at the bottom of the screen and in the Record section, and the SigMF file gets a new
+  capture with the time at which the recording goes on.
+- The service holds a wake lock, so receiving with the screen off uses the battery.
+- To swipe the app away ends it, as before.
 
 ## Windows
 
@@ -124,7 +153,7 @@ adb install -r rusty-air-sdr/android/build/rustyairsdr-*.apk
 ```
 
 The script has no Gradle step: `cargo` builds `librustyairsdr_android.so` (`crates/rusty-air-sdr-android`), `javac` and `d8`
-build the one Java class (`android/java`: the activity with the file picker), `aapt2` links the manifest and the resources (`android/`), and `zipalign` and `apksigner`
+build the Java classes (`android/java`: the activity with the file picker, and the service), `aapt2` links the manifest and the resources (`android/`), and `zipalign` and `apksigner`
 finish the file. `ABIS="arm64-v8a x86_64"` adds the library for an emulator. `PROFILE=ci` builds faster (no LTO).
 
 ### Signing
@@ -157,6 +186,8 @@ For a local build, set `ANDROID_KEYSTORE` (the path of the file) and the same th
   devices. On Android, `rusty-air-sdr-app/src/android/usb.rs` asks `UsbManager` through JNI: the device list, the permission
   dialog, and `openDevice`. The pure-Rust drivers (`nusb`) then run on the file descriptor of the connection. The
   drivers themselves did not change.
+- **Without the window.** Behind another app `winit` gives `eframe` no frames. The event loop of `android/service.rs` then
+  runs the receivers and the panels 10 times per second. `away.rs` decides when, and starts and ends the service.
 - **Folders.** `android_main` points the data, state and temporary folders into the app's internal storage.
 - **System bars.** The app leaves the status bar and the navigation bar free (`android::inset_panels`).
 
@@ -174,7 +205,6 @@ For a local build, set `ANDROID_KEYSTORE` (the path of the file) and the same th
 - On a desktop system each codec plug-in runs in a helper process, so a fault in it stops only that codec. An Android
   app cannot start a program from its data folder, so on Android the plug-ins and mbelib are loaded into the app (as
   in OnAir SDR for Android). A fault in a codec file stops the app.
-- The app stops receiving when Android stops the activity in the background. A foreground service is not made yet.
 - "Open" dialogs other than **Open IQ file** give no file on Android.
 - When Android destroys the activity, the process of the app ends, and the next start of the app is a new process
   (`MainActivity.onDestroy`): the window loop of the native code runs only once in a process. The native code does

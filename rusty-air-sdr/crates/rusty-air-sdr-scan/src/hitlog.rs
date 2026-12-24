@@ -10,8 +10,8 @@
 //! (the scanner panel uses [`HitWriter`]), never from the engine thread.
 
 use crate::util::{csv_field, csv_split, iso_utc_ms};
+use rusty_air_sdr_core::files::append_line;
 use serde::{Deserialize, Serialize};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// One held hit.
@@ -207,21 +207,17 @@ impl HitLogFile {
 
     /// Append one hit; rotate first when the line would pass `max_bytes`.
     pub fn append(&self, h: &HitRecord) -> std::io::Result<()> {
-        let line = to_json_line(h) + "\n";
+        let line = to_json_line(h);
         if let Some(dir) = self.path.parent()
             && !dir.as_os_str().is_empty()
         {
             std::fs::create_dir_all(dir)?;
         }
         let size = std::fs::metadata(&self.path).map(|m| m.len()).unwrap_or(0);
-        if self.max_bytes > 0 && size > 0 && size + line.len() as u64 > self.max_bytes {
+        if self.max_bytes > 0 && size > 0 && size + line.len() as u64 + 1 > self.max_bytes {
             self.rotate()?;
         }
-        let mut f = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)?;
-        f.write_all(line.as_bytes())
+        append_line(&self.path, line.as_bytes())
     }
 
     fn rotate(&self) -> std::io::Result<()> {
@@ -248,8 +244,9 @@ impl HitLogFile {
             .collect();
         files.push(self.path.clone());
         for p in files {
-            if let Ok(t) = std::fs::read_to_string(&p) {
-                out.extend(t.lines().filter_map(from_json_line));
+            // a line cut inside a character spoils only itself
+            if let Ok(b) = std::fs::read(&p) {
+                out.extend(String::from_utf8_lossy(&b).lines().filter_map(from_json_line));
             }
         }
         out

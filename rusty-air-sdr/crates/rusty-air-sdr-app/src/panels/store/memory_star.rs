@@ -44,6 +44,10 @@ impl MemoriesPanel {
         if added + removed > 0 {
             self.save();
         }
+        if added + removed > 0 && self.unread() {
+            self.status = "Not saved: the memories file could not be read, so it is not changed. The change is lost when the app closes.".to_owned();
+            return;
+        }
         self.status = match (added, removed, dup, list.first().is_some_and(|n| n.toggle)) {
             (1, 0, 0, true) => "Bookmark stored.".to_owned(),
             (0, 1, 0, true) => "Bookmark removed.".to_owned(),

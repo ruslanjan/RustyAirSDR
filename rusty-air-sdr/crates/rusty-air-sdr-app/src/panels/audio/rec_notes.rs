@@ -14,9 +14,15 @@ fn file(dir: &Path) -> PathBuf {
     dir.join(NOTES_FILE)
 }
 
-/// The notes of a folder (file name to note). A bad file gives no notes.
+/// The notes of a folder (file name to note). A bad file gives no notes and
+/// is kept as `notes.json.corrupt`.
 pub(super) fn load(dir: &Path) -> BTreeMap<String, String> {
-    std::fs::read_to_string(file(dir)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    let Some(b) = rusty_air_sdr_store::saves::load(&file(dir), "recording notes") else { return BTreeMap::new() };
+    serde_json::from_slice(&b).unwrap_or_else(|e| {
+        log::warn!("the notes of the recordings are damaged: {e}");
+        rusty_air_sdr_store::util::set_aside(&file(dir));
+        BTreeMap::new()
+    })
 }
 
 /// Writes the notes; empty notes are not kept.
@@ -30,6 +36,7 @@ pub(super) fn save(dir: &Path, notes: &mut BTreeMap<String, String>) -> Result<(
     if notes.is_empty() && !file(dir).exists() {
         return Ok(());
     }
+    rusty_air_sdr_store::saves::check(&file(dir)).map_err(|e| format!("notes: {e}"))?;
     let text = serde_json::to_string_pretty(notes).map_err(|e| e.to_string())?;
     rusty_air_sdr_store::util::write_atomic(&file(dir), text.as_bytes()).map_err(|e| format!("notes: {e}"))
 }

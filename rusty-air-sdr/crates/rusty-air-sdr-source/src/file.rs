@@ -73,7 +73,19 @@ fn ext_lower(p: &Path) -> String {
 /// without reading its samples.
 pub fn probe(path: &Path, opts: &FileOptions) -> Result<FileInfo> {
     let name_hints = hints::parse_path(path);
-    let mut info = if sigmf::is_sigmf_path(path) {
+    let mut info = if let Some(format) = sigmf::without_meta(path) {
+        // the app was ended before it wrote the meta file: the name has the rate
+        FileInfo {
+            data_path: path.to_path_buf(),
+            container: Container::Raw,
+            format,
+            rate: 0.0,
+            center: 0.0,
+            data_offset: 0,
+            data_end: None,
+            description: None,
+        }
+    } else if sigmf::is_sigmf_path(path) {
         probe_sigmf(path)?
     } else {
         let ext = ext_lower(path);

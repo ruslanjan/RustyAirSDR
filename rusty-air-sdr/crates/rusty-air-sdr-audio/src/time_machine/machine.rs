@@ -187,6 +187,7 @@ impl TimeMachine {
             head: AtomicU64::new(0),
             base: AtomicU64::new(0),
             cancel: AtomicBool::new(false),
+            enough: AtomicBool::new(false),
         });
         self.shared
             .radio_rate
@@ -254,6 +255,7 @@ impl TimeMachine {
         if let Some(w) = self.worker.take() {
             let _ = w.join();
         }
+        r.enough.store(false, Ordering::Relaxed);
         let sh = self.shared.clone();
         sh.busy.store(true, Ordering::Release);
         sh.save_pos.store(0, Ordering::Relaxed);
@@ -273,6 +275,14 @@ impl TimeMachine {
             })?;
         self.worker = Some(th);
         Ok(())
+    }
+
+    /// A running save does not wait for the seconds after the trigger: it
+    /// writes what is in memory and ends. Returns at once.
+    pub fn finish(&self) {
+        if let Some(r) = self.ring() {
+            r.enough.store(true, Ordering::Relaxed);
+        }
     }
 
     /// Waits for a running save to end (tests, shutdown).
@@ -329,7 +339,7 @@ fn save(
     r: Arc<Ring>,
     path: PathBuf,
     start: u64,
-    end: u64,
+    mut end: u64,
     center: Hz,
     sigmf: bool,
 ) {
@@ -337,7 +347,7 @@ fn save(
     let mut err = String::new();
     let (mut written, mut missing) = (0u64, 0u64);
     match std::fs::File::create(&path) {
-        Err(e) => err = format!("cannot create {}: {e}", path.display()),
+        Err(e) => err = crate::storage::cannot_create(&path, &e),
         Ok(f) => {
             let mut f = std::io::BufWriter::with_capacity(1 << 20, f);
             let mut pos = start;
@@ -351,9 +361,12 @@ fn save(
                     last_move = Instant::now();
                 }
                 let upto = head.min(end);
+                if r.enough.load(Ordering::Relaxed) {
+                    end = upto.max(pos);
+                }
                 if upto <= pos {
-                    if last_move.elapsed() > Duration::from_secs(3) {
-                        break; // the radio stopped: keep what there is
+                    if r.enough.load(Ordering::Relaxed) || last_move.elapsed() > Duration::from_secs(3) {
+                        break; // the app closes or the radio stopped: keep what there is
                     }
                     std::thread::sleep(Duration::from_millis(10));
                     continue;
@@ -380,7 +393,7 @@ fn save(
                 pos += n;
                 sh.save_pos.store(pos - start, Ordering::Relaxed);
             }
-            if let Err(e) = f.flush()
+            if let Err(e) = f.flush().and_then(|()| crate::storage::check(&path))
                 && err.is_empty()
             {
                 err = format!("cannot write {}: {e}", path.display());
@@ -393,7 +406,8 @@ fn save(
     if err.is_empty() && written == 0 {
         err = "no samples were saved".into();
     }
-    if !err.is_empty() {
+    let ok = err.is_empty();
+    if !ok {
         let _ = std::fs::remove_file(&path);
     } else if sigmf {
         let info = SigmfInfo {
@@ -405,17 +419,19 @@ fn save(
             description: "RustyAirSDR time machine: the samples around a trigger".into(),
             ..Default::default()
         };
-        let _ = write_sigmf_beside(&path, info);
+        if let Err(e) = write_sigmf_beside(&path, info) {
+            // the samples are good: the name has the rate and the frequency
+            err = format!("saved without its SigMF file: {e}");
+        }
     }
     let mut res = sh.results.lock().unwrap_or_else(|e| e.into_inner());
-    if err.is_empty() {
+    if ok {
         res.saves += 1;
         res.last_path = path;
         res.last_seconds = written as f64 / r.rate;
         res.last_missing = missing;
-    } else {
-        res.error = err;
     }
+    res.error = err;
     drop(res);
     sh.busy.store(false, Ordering::Release);
 }

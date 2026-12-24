@@ -213,6 +213,7 @@ fn the_window_draws_previews_encodes_and_saves() {
     // the settings files are written (at most once a second)
     p.last_save = Instant::now() - Duration::from_secs(2);
     draw(&mut p, 1);
+    assert!(rusty_air_sdr_store::saves::wait(Duration::from_secs(60)));
     let saved = std::fs::read_to_string(dir.join(persist::SETTINGS_FILE)).unwrap();
     assert!(saved.contains("w=352\n") && saved.contains("rs.ts="));
     assert!(

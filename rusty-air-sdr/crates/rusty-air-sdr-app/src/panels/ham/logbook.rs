@@ -32,6 +32,8 @@ pub(super) struct LogPanel {
     loaded: bool,
     load_job: Job<Result<Logbook, String>>,
     save_job: Job<Result<(), String>>,
+    /// The log file is being read or could not be read: it is not written.
+    unread: bool,
     /// An export (ADIF, Cabrillo): its own job, so neither it nor the autosave loses its note.
     export_job: Job<Result<String, String>>,
     dirty: bool,
@@ -64,6 +66,7 @@ impl LogPanel {
             loaded: false,
             load_job: Job::none(),
             save_job: Job::none(),
+            unread: false,
             export_job: Job::none(),
             dirty: false,
             status: String::new(),
@@ -84,6 +87,7 @@ impl LogPanel {
 impl LogPanel {
     pub(super) fn open(&mut self, path: String) {
         self.s.path = path.clone();
+        self.unread = true;
         self.load_job = Job::start(move || {
             let mut lb = new_logbook();
             lb.load(std::path::Path::new(&path))
@@ -100,7 +104,8 @@ impl LogPanel {
     }
 
     pub(super) fn save_now(&mut self) {
-        if self.s.path.is_empty() || self.save_job.running() {
+        // a log that could not be read is not replaced by the few QSOs of this run
+        if self.s.path.is_empty() || self.save_job.running() || self.unread {
             return;
         }
         let text = self.book.export_adif();
@@ -346,13 +351,14 @@ impl Panel for LogPanel {
         if let Some(r) = self.load_job.poll() {
             match r {
                 Ok(mut lb) => {
+                    self.unread = false;
                     lb.enrich = self.enricher();
                     self.book = lb;
                     self.publish = true;
                     self.status = format!("{} QSOs", self.book.len());
                     self.hits_for = "\u{0}".into();
                 }
-                Err(e) => self.status = format!("Cannot open the log: {e}"),
+                Err(e) => self.status = format!("Cannot open the log: {e}. New QSOs are not saved until it opens."),
             }
         }
         if let Some(Err(e)) = self.save_job.poll() {
@@ -392,6 +398,7 @@ impl Panel for LogPanel {
                 self.book = new_logbook();
                 self.book.enrich = self.enricher();
                 self.s.path = p.to_string_lossy().into_owned();
+                self.unread = false;
                 self.changed();
             }
             if ui.button("Import ADIF...").clicked()

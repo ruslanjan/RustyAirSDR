@@ -3,7 +3,8 @@
 <!-- Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors -->
 <!--
   RustyAirSDR for Android. The app is one activity (java/.../MainActivity.java, a NativeActivity
-  with the file picker) that loads librustyairsdr_android.so (crates/rusty-air-sdr-android).
+  with the file picker) that loads librustyairsdr_android.so (crates/rusty-air-sdr-android), and one service
+  (ReceiverService.java) that keeps it running behind another app.
   build-apk.sh sets the version and the SDK levels when it links the resources. See docs/ANDROID.md.
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
@@ -15,6 +16,16 @@
 
     <!-- The recordings go to Download/RustyAirSDR. Android 11 and later need no permission for that. -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+
+    <!-- ReceiverService: the app runs on behind another app while it receives or records. The type "connectedDevice"
+         (a radio on USB or on the network) also needs one of a list of permissions: CHANGE_NETWORK_STATE is the one
+         that Android gives without a question. Android 13 and later ask the user for POST_NOTIFICATIONS. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <!-- USB radios need a phone that can be a USB host (USB OTG). Network radios do not. -->
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
@@ -49,5 +60,10 @@
                 android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
                 android:resource="@xml/usb_device_filter" />
         </activity>
+
+        <service
+            android:name=".ReceiverService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback|connectedDevice" />
     </application>
 </manifest>

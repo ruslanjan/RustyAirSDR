@@ -7,8 +7,8 @@
 //! (TXT, SRT, JSON, CSV) and a file (one JSON object for each line) with a
 //! retention limit. The file has the same format as the C++ file.
 
+use rusty_air_sdr_core::files::{append_line, read_patiently, write_atomic};
 use std::collections::VecDeque;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -130,6 +130,10 @@ struct Inner {
     next_id: u64,
     ver: u64,
     path: Option<PathBuf>,
+    /// The file at `path` could not be read: it is not written again as a whole.
+    unread: bool,
+    /// Lines for the file that could not be written yet, oldest first.
+    waiting: VecDeque<String>,
 }
 
 /// The list of transcripts, in memory and (when a file is attached) in a
@@ -148,6 +152,8 @@ impl Default for TranscriptStore {
                 next_id: 1,
                 ver: 0,
                 path: None,
+                unread: false,
+                waiting: VecDeque::new(),
             }),
         }
     }
@@ -160,18 +166,34 @@ fn now_wall() -> i64 {
 }
 
 impl Inner {
-    fn rewrite(&self) {
+    /// Adds the lines that wait to the file; after an error they stay for the
+    /// next entry.
+    fn append(&mut self) {
         let Some(path) = &self.path else { return };
-        let tmp = path.with_extension("jsonl.tmp");
-        let done = std::fs::File::create(&tmp).and_then(|f| {
-            let mut w = std::io::BufWriter::new(f);
-            for e in &self.v {
-                writeln!(w, "{}", transcript_to_json(e))?;
+        while let Some(line) = self.waiting.front() {
+            if let Err(e) = append_line(path, line.as_bytes()) {
+                log::warn!("cannot save a transcript: {e}");
+                break;
             }
-            w.flush()
-        });
-        if done.is_err() || std::fs::rename(&tmp, path).is_err() {
-            let _ = std::fs::remove_file(&tmp);
+            self.waiting.pop_front();
+        }
+        while self.waiting.len() > self.max {
+            self.waiting.pop_front();
+        }
+    }
+
+    fn rewrite(&mut self) {
+        let Some(path) = &self.path else { return };
+        if self.unread {
+            // the file has entries that are not in the list
+            return;
+        }
+        let text: String = self.v.iter().map(|e| transcript_to_json(e) + "\n").collect();
+        if let Err(e) = write_atomic(path, text.as_bytes()) {
+            log::warn!("cannot save the transcripts: {e}");
+        } else {
+            // the list holds them
+            self.waiting.clear();
         }
     }
 }
@@ -198,10 +220,10 @@ impl TranscriptStore {
         e.id = g.next_id;
         g.next_id += 1;
         g.ver += 1;
-        if let Some(p) = &g.path
-            && let Ok(mut f) = std::fs::OpenOptions::new().append(true).create(true).open(p)
-        {
-            let _ = writeln!(f, "{}", transcript_to_json(&e));
+        if g.path.is_some() {
+            let line = transcript_to_json(&e);
+            g.waiting.push_back(line);
+            g.append();
         }
         let id = e.id;
         g.v.push_back(e);
@@ -288,15 +310,28 @@ impl TranscriptStore {
     }
 
     /// Loads what the file holds (entries older than the retention are
-    /// skipped), then every `add` is appended. Err: the file is not writable.
+    /// skipped), then every `add` is appended. Err: the file is not writable,
+    /// or it cannot be read; then `add` still appends.
     pub fn attach_file(&self, path: &Path) -> Result<(), String> {
         let mut g = self.lock();
         g.path = None;
+        g.unread = false;
+        g.waiting.clear();
         if let Some(d) = path.parent() {
             let _ = std::fs::create_dir_all(d);
         }
         let mut dropped = false;
-        if let Ok(text) = std::fs::read(path) {
+        let text = match read_patiently(path) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => {
+                // new entries still go to its end
+                g.path = Some(path.to_owned());
+                g.unread = true;
+                return Err(format!("cannot read {}: {e}. Older transcripts are not shown; new ones are added to the file.", path.display()));
+            }
+        };
+        if !text.is_empty() {
             let oldest = now_wall() - g.days * 86400;
             for line in String::from_utf8_lossy(&text).lines() {
                 if line.is_empty() {

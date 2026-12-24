@@ -11,10 +11,13 @@
 //! the left panel (`side`), the right panel of the mode (`right`), the
 //! spectrum and waterfall in the middle, and the status bar (`status`).
 
+mod begun;
 mod central;
 mod no_signal;
 mod docking;
 mod docking_menu;
+#[cfg(any(target_os = "android", test))]
+mod leave;
 mod lessons;
 mod link;
 mod menu;
@@ -82,6 +85,8 @@ pub struct Options {
     pub size: Option<(f32, f32)>,
     /// The zoom of the spectrum (a screenshot of a zoomed view).
     pub zoom: Option<f32>,
+    /// The saved settings (None: a screenshot or a test).
+    pub store: Option<crate::settings_file::SettingsFile>,
 }
 
 /// Least time between two device commands that a slider sends (gain, ppm):
@@ -152,6 +157,8 @@ pub struct RustyAirSdrApp {
     cpu: status::CpuMeter,
     /// When the last device command of a slider (gain, ppm) went out.
     last_device_send: Option<Instant>,
+    /// When Start went to the engine, until it receives (`begun.rs`).
+    begun: Option<begun::Begun>,
     /// When the last centre frequency went to the radio.
     last_center_send: Option<Instant>,
     /// Pan of the spectrum view: the view centre minus the band centre, Hz.
@@ -219,6 +226,7 @@ pub struct RustyAirSdrApp {
 }
 
 impl RustyAirSdrApp {
+    #[cfg(test)]
     pub fn new(cc: &eframe::CreationContext<'_>, opts: Options) -> Self {
         Self::with_id(&cc.egui_ctx, cc.storage, opts, 1)
     }
@@ -279,6 +287,7 @@ impl RustyAirSdrApp {
             settings_window: settings_window::SettingsWindow::default(),
             cpu: status::CpuMeter::default(),
             last_device_send: None,
+            begun: None,
             last_center_send: None,
             view_pan: 0.0,
             followed_offset: None,
@@ -426,6 +435,9 @@ impl eframe::App for RustyAirSdrApp {
             self.lessons_ui(&ctx);
         }
         self.tour_ui(&ctx);
+        if !self.mobile.on && let Some(t) = crate::filedlg::take_notice() {
+            crate::notice::show(&ctx, t);
+        }
         // a copy or a save that shows nothing else gets a note above the bottom bars
         crate::notice::ui(&ctx, if self.mobile.on { 84.0 } else { 60.0 });
 

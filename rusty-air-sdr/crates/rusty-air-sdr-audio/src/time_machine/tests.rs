@@ -76,6 +76,15 @@ fn saves_the_window_around_a_trigger() {
     assert_eq!(s.last_seconds, 1.5);
     let raw = std::fs::read(&p).unwrap();
     assert_eq!(raw.len(), 15_000 * 2);
+    // the app closes while a save waits for the seconds after the trigger
+    let q = d.join("end.cs8");
+    tm.trigger(&q, 1.0, 60.0, 100e6, true).unwrap();
+    tm.finish();
+    let t0 = std::time::Instant::now();
+    tm.wait();
+    assert!(t0.elapsed().as_secs() < 2);
+    assert_eq!((tm.stats().error.as_str(), tm.stats().last_seconds), ("", 1.0));
+    assert_eq!(std::fs::metadata(&q).unwrap().len(), 10_000 * 2);
     // the first sample is sample 40 000 of the stream
     let want = block(40_000, 15_000);
     for (i, w) in want.iter().enumerate() {

@@ -100,6 +100,8 @@ ndk-context = "0.1"
 # The same crate that winit uses: it gives the type of the Android app.
 android-activity = { version = "0.6", features = ["native-activity"] }
 libc = "0.2"
+# The event loop of the window, so that the receivers go on without the window (src/android/service.rs).
+winit = { version = "0.30", default-features = false, features = ["android-native-activity"] }
 
 # The icon of the Windows program file (build.rs).
 [target.'cfg(windows)'.build-dependencies]

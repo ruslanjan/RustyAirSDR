@@ -151,3 +151,43 @@ fn the_studio_makes_a_signal_and_shows_its_measurements() {
     h.run_steps(2);
     assert_eq!(h.state().s.test.kind, rusty_air_sdr_tx::studio::TestKind::MultiTone);
 }
+
+#[test]
+fn a_stop_during_the_start_sends_nothing() {
+    let mut p = TxPanel::default();
+    p.s.what = What::Carrier;
+    p.s.seconds = 5.0;
+    let mut h = harness(p, 1400.0);
+    h.run_steps(2);
+    // as Start in a frame, and the Stop button of Android's notification before the next one
+    h.state_mut().s.target = Target::DummyLoad;
+    let snap = Snapshot::default();
+    let st = Station::default();
+    let mut r = Requests::default();
+    let cx = PanelCtx {
+        snapshot: &snap,
+        new_decodes: &[],
+        new_text: &[],
+        mode: ModeId("cw"),
+        center: 145.5e6,
+        offset: 0.0,
+        station: &st,
+        identify: None,
+        identify_all: None,
+        whole_span: false,
+        follow_calls: false,
+        muted: false,
+        source: None,
+        new_memories: &[],
+        requests: &mut r,
+    };
+    h.state_mut().start(&cx);
+    assert!(h.state().transmitting().is_some_and(|t| t == "145.500 MHz"), "{}", h.state().message);
+    h.state_mut().stop_all();
+    run_until(&mut h, |p| !p.sending());
+    h.step();
+    let p = h.state();
+    assert!(!p.sending());
+    assert_eq!(p.message, "stopped");
+    assert!(p.session.as_ref().is_none_or(|s| s.stats().samples == 0));
+}

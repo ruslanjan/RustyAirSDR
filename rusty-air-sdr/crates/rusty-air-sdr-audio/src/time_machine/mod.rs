@@ -41,6 +41,8 @@ struct Ring {
     /// History older than this is not valid (a retune).
     base: AtomicU64,
     cancel: AtomicBool,
+    /// The save that runs ends with what it has.
+    enough: AtomicBool,
 }
 
 /// What the time machine holds and did.

@@ -433,12 +433,25 @@ impl MemoryBank {
         util::write_atomic(path, self.to_json().as_bytes())
     }
 
+    /// The memories in the file, for a part of the app that does not save
+    /// them (`crate::saves::peek`). A missing file is an empty bank.
+    pub fn peek(path: &Path) -> std::io::Result<MemoryBank> {
+        let mut b = MemoryBank::default();
+        if let Some(bytes) = crate::saves::peek(path)? {
+            let text = String::from_utf8_lossy(&bytes);
+            if !text.trim().is_empty() {
+                b.from_json(&text);
+            }
+        }
+        Ok(b)
+    }
+
     /// Load `memories.json`; a missing file is an empty bank. A file that
-    /// cannot be read at all is copied to `<name>.corrupt` first, so the
-    /// next save does not lose it.
+    /// is damaged is kept as `<name>.corrupt`, so the next save does not lose
+    /// it.
     pub fn load(&mut self, path: &Path) -> LoadReport {
         self.v.clear();
-        let Ok(bytes) = std::fs::read(path) else {
+        let Some(bytes) = crate::saves::load(path, "memories") else {
             return LoadReport::default();
         };
         let text = String::from_utf8_lossy(&bytes);
@@ -446,14 +459,11 @@ impl MemoryBank {
             return LoadReport::default();
         }
         let mut rep = self.from_json(&text);
-        if !rep.ok() {
-            let mut c = path.as_os_str().to_owned();
-            c.push(".corrupt");
-            let _ = std::fs::copy(path, &c);
-            rep.log.push(format!(
-                "the unreadable file was kept as {}",
-                Path::new(&c).display()
-            ));
+        if serde_json::from_str::<serde::de::IgnoredAny>(&text).is_err() || !rep.ok() {
+            rep.damaged = util::set_aside(path);
+            if let Some(c) = &rep.damaged {
+                rep.log.push(format!("the damaged file was kept as {}", c.display()));
+            }
         }
         rep
     }

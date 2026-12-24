@@ -28,7 +28,7 @@ impl PresetsPanel {
 
     pub(super) fn persist(&mut self) {
         if let Some(s) = &self.store {
-            let _ = write_later(self.path(), s.to_text().into_bytes());
+            saves::later(self.path(), "presets", s.to_text().into_bytes());
         }
     }
 
@@ -76,8 +76,10 @@ impl PresetsPanel {
 impl PresetsPanel {
     pub(super) fn load_store(&mut self) {
         if self.store.is_none() {
-            let (s, notes) =
-                preset::Store::load(&self.path()).unwrap_or_else(|e| (preset::Store::default(), e));
+            let path = self.path();
+            let (s, notes) = preset::Store::load(&path).unwrap_or_else(|e| {
+                (preset::Store::default(), format!("The presets file was damaged ({e}){}", super::kept_text(&path)))
+            });
             if !notes.is_empty() {
                 self.status = notes;
             }

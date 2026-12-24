@@ -108,15 +108,14 @@ impl Memories {
             let path = self.path.get_or_insert_with(|| rusty_air_sdr_store::default_root().join("memories.json")).clone();
             let stamp = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
             if stamp != self.stamp {
-                self.stamp = stamp;
-                let mut b = rusty_air_sdr_store::memory::MemoryBank::default();
-                if stamp.is_some() {
-                    b.load(&path);
+                // another program holds the file: keep the list, look again next time
+                if let Ok(b) = rusty_air_sdr_store::memory::MemoryBank::peek(&path) {
+                    self.stamp = stamp;
+                    self.from_file = b.all().iter().filter(|m| !m.mode.is_empty()).map(|m| (m.freq_hz as f64, m.mode.clone())).collect();
+                    // the file has what was stored before it was written
+                    self.added.clear();
+                    changed = true;
                 }
-                self.from_file = b.all().iter().filter(|m| !m.mode.is_empty()).map(|m| (m.freq_hz as f64, m.mode.clone())).collect();
-                // the file has what was stored before it was written
-                self.added.clear();
-                changed = true;
             }
         }
         if changed {

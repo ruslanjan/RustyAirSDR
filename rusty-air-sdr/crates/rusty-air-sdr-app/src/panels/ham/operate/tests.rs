@@ -150,6 +150,12 @@ fn a_mode_change_of_the_receiver_stops_a_wspr_beacon() {
         p.step(T - 1.0, cx, &[]);
     });
     p.beacon.start();
+    p.armed = true;
+    assert!(p.beacon.active() && p.transmitting().is_some_and(|t| t.starts_with("WSPR  14.")), "{:?}", p.transmitting());
+    // the Stop button of the notification (Android)
+    Panel::stop_all(&mut p);
+    assert!(!p.beacon.active() && !p.armed && p.transmitting().is_none());
+    p.beacon.start();
     assert!(p.beacon.active());
     with_cx(&[], |cx| {
         cx.mode = ModeId("nfm");

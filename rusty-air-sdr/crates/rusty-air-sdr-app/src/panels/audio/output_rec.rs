@@ -77,6 +77,10 @@ pub(super) struct RecorderPanel {
     pub(super) captions: Option<Arc<super::stt_hub::SttHub>>,
     /// "Record each call".
     pub(super) calls: super::call_rec::CallRecorder,
+    /// The seconds of [`Self::paused`] that the user was told.
+    pub(super) pause_told: [f64; 2],
+    /// The errors of the IQ and the audio recording that the user was told.
+    pub(super) error_told: [String; 2],
 }
 
 impl RecorderPanel {
@@ -178,6 +182,8 @@ impl Panel for RecorderPanel {
         engine.add_tap(self.calls.tap());
     }
     fn tick(&mut self, cx: &mut PanelCtx<'_>) {
+        self.tell_pause();
+        self.tell_error();
         self.keep_or_stop(cx);
         crate::panels::busy::set_iq_recording(self.iq.active());
         if let Some(on) = self.calls.desk().lock().want_auto.take() {
@@ -199,11 +205,16 @@ impl Panel for RecorderPanel {
     fn share_calls(&mut self, desk: &crate::widgets::calls::desk::CallDesk) {
         self.calls.set_desk(desk.clone());
     }
+    fn stop_all(&mut self) {
+        self.stop_audio();
+        self.iq.stop();
+    }
     fn exit(&mut self) {
+        self.stop_all();
         self.calls.finish();
     }
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
-        folder_row(ui, "Folder:", &mut self.s.dir);
+        folder_row(ui, "Folder:", &mut self.s.dir, &default_dir("Recordings"));
         self.stopped_line(ui, cx.snapshot.running);
         let freq = cx.center + cx.offset;
         let mode = cx.mode.0;
@@ -310,6 +321,7 @@ impl Panel for RecorderPanel {
         if !q.error.is_empty() {
             ui.colored_label(egui::Color32::LIGHT_RED, q.error);
         }
+        self.pause_line(ui);
         if !self.error.is_empty() {
             ui.colored_label(egui::Color32::LIGHT_RED, &self.error);
         }

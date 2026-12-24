@@ -19,7 +19,10 @@ struct Rig {
 impl Rig {
     /// The window with a running FM receiver on 100 MHz, 2.4 MHz wide.
     fn new() -> Rig {
-        let ctx = egui::Context::default();
+        Rig::in_context(egui::Context::default())
+    }
+
+    fn in_context(ctx: egui::Context) -> Rig {
         let cc = eframe::CreationContext::_new_kittest(ctx.clone());
         let mut app = RustyAirSdrApp::new(&cc, Options { no_engine: true, ..Options::default() });
         app.s.center = 100e6;
@@ -299,4 +302,25 @@ fn a_zoomed_view_asks_for_a_finer_spectrum_and_draws_it() {
     r.run(vec![]);
     assert!(!r.app.waterfall.fine_shown());
     assert_eq!(r.app.waterfall.shown().0.len(), 256);
+}
+
+/// Reading the sound outputs takes a while on Windows and macOS. The "Find devices" button was narrower until then,
+/// and when it grew the left panel and the spectrum moved: a click in that moment tuned beside the signal.
+#[test]
+fn finding_sound_outputs_does_not_move_the_spectrum() {
+    fn slow() -> Vec<rusty_air_sdr_engine::OutputDevice> {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        Vec::new()
+    }
+    let ctx = egui::Context::default();
+    crate::widgets::sound_output::read(&ctx, false, slow);
+    let mut r = Rig::in_context(ctx);
+    assert!(crate::widgets::sound_output::reading(&r.ctx), "the frames came before the list");
+    let x = r.app.geom.x;
+    while crate::widgets::sound_output::reading(&r.ctx) {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    r.run(vec![]);
+    r.run(vec![]);
+    assert_eq!(r.app.geom.x, x);
 }

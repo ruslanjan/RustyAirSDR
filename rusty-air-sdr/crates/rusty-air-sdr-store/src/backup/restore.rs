@@ -249,6 +249,7 @@ pub fn extract_to(root: &Path, entries: &[Entry], plan: &[PlanOp], dry_run: bool
         }
         match util::write_atomic(&target, &e.data) {
             Ok(()) => {
+                crate::saves::forget_failed(&target);
                 let inside = std::fs::canonicalize(&target).is_ok_and(|t| t.starts_with(&root_c));
                 if inside {
                     rep.written += 1;

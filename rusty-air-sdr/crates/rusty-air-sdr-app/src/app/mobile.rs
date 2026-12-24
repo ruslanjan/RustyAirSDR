@@ -39,6 +39,12 @@ pub(super) struct MobileUi {
     pub sheets: std::collections::BTreeSet<String>,
     /// The file list is open (Android has no file dialog): its folder and files.
     pub files: Option<(std::path::PathBuf, Vec<std::path::PathBuf>)>,
+    /// The file list was opened or read again: show its top.
+    pub files_top: bool,
+    /// When the copies of the earlier picks go (egui's clock).
+    pub discard_at: Option<f64>,
+    /// Why the last pick gave no recording, for the file list.
+    pub pick_error: String,
     /// A notice for the user (where a file went), and when it came.
     pub notice: Option<(String, f64)>,
     /// When a finger was last on the screen (seconds of egui's clock).
@@ -52,6 +58,14 @@ pub(super) enum PhoneStatus {
     Error(String),
     /// The recording was played to its end.
     EndOfFile,
+}
+
+/// The copy of the earlier pick stays this long after a good one, seconds: until the settings with
+/// the new file are saved, a stopped app would start with the old one.
+const DISCARD_AFTER: f64 = 60.0;
+
+fn copying_text(bytes: u64) -> String {
+    format!("Copying the picked files: {:.0} MB…", bytes as f64 / 1e6)
 }
 
 /// Time that a notice stays on the screen, seconds.
@@ -88,32 +102,58 @@ impl RustyAirSdrApp {
     /// Takes the answer of the file picker of Android (`crate::picker`).
     pub(super) fn picker_poll(&mut self, ctx: &egui::Context) {
         use crate::picker::PickFor;
+        crate::picker::clean_at_start(std::path::Path::new(&self.s.source.file_path));
         if crate::picker::pending() {
             // the copy of the picked file ends without an event of the window
             ctx.request_repaint_after(std::time::Duration::from_millis(300));
+        }
+        // not during a pick: its unfinished copy is in the same folder
+        if !crate::picker::pending() && self.mobile.discard_at.is_some_and(|t| ctx.input(|i| i.time) > t) {
+            self.mobile.discard_at = None;
+            crate::picker::discard_others(std::path::Path::new(&self.s.source.file_path));
         }
         let Some((what, answer)) = crate::picker::poll() else {
             return;
         };
         match (what, answer) {
-            (_, Ok(None)) => {}
+            (_, Ok(files)) if files.is_empty() => {}
+            (PickFor::IqFile, Err(why)) => self.pick_failed(format!("The recording was not opened: {why}.")),
             (_, Err(why)) => crate::filedlg::set_notice(format!("The file could not be read: {why}.")),
-            (PickFor::IqFile, Ok(Some(path))) => {
-                self.mobile.files = None;
-                self.use_file(&path);
-                self.show_phone_tab(PhoneTab::Spectrum);
-            }
-            (PickFor::Codecs, Ok(Some(path))) => {
+            (PickFor::IqFile, Ok(files)) => match crate::picker::recording(&files).and_then(|p| crate::picker::check(&p).map(|hint| (p, hint))) {
+                Ok((path, hint)) => {
+                    self.mobile.files = None;
+                    self.use_file(&path);
+                    self.mobile.discard_at = Some(ctx.input(|i| i.time) + DISCARD_AFTER);
+                    self.show_phone_tab(PhoneTab::Spectrum);
+                    crate::filedlg::set_notice(format!("Opened {}.{hint}", path.file_name().unwrap_or_default().to_string_lossy()));
+                }
+                // the list stays open, to pick again
+                Err(why) => {
+                    crate::picker::discard(&files);
+                    self.pick_failed(format!("The recording was not opened: {why}"));
+                }
+            },
+            (PickFor::Codecs, Ok(files)) => {
+                let path = &files[0];
                 let mut report = crate::codec_import::Report::default();
                 match rusty_air_sdr_codecs::paths::user_codec_dir() {
-                    Some(to) => crate::codec_import::import_file(&path, &to, &mut report),
+                    Some(to) => crate::codec_import::import_file(path, &to, &mut report),
                     None => report.refused.push((path.display().to_string(), "no codecs folder".into())),
                 }
                 // the copy in the files folder is not necessary after the import
-                let _ = std::fs::remove_file(&path);
+                crate::picker::discard(&files);
                 self.codecs.rescan();
                 crate::filedlg::set_notice(report.text().unwrap_or_else(|| "These codecs are installed already.".to_owned()));
             }
+        }
+    }
+
+    /// Shows why a pick gave no recording: in the file list, which would cover a notice, when that is open.
+    fn pick_failed(&mut self, why: String) {
+        if self.mobile.files.is_some() {
+            self.mobile.pick_error = why;
+        } else {
+            crate::filedlg::set_notice(why);
         }
     }
 
@@ -226,6 +266,9 @@ impl RustyAirSdrApp {
         if let Some(text) = crate::filedlg::moving() {
             ui.weak(text);
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
+        }
+        if let Some(n) = crate::picker::copied() {
+            ui.weak(copying_text(n));
         }
         if let Some(text) = crate::filedlg::take_notice() {
             self.mobile.notice = Some((text, now));
@@ -376,6 +419,8 @@ impl RustyAirSdrApp {
             }
         }
         self.mobile.files = Some((dir, files));
+        self.mobile.pick_error.clear();
+        self.mobile.files_top = true;
     }
 
     /// The file list: the recordings of the files folder.
@@ -383,22 +428,44 @@ impl RustyAirSdrApp {
         let Some((dir, files)) = &self.mobile.files else {
             return;
         };
-        let (mut open, mut picked, mut again) = (true, None, false);
-        egui::Window::new("Open IQ file").open(&mut open).collapsible(false).anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0)).show(ctx, |ui| {
-            let shared = crate::filedlg::shared_dir();
-            ui.label(format!("Recordings in {}", shared.as_ref().unwrap_or(dir).display()));
-            // Android shows an app only its own files in the shared folder
-            ui.weak(if shared.is_some() { "For a file from another app or a computer, pick it on the phone." } else { "Copy recordings to this folder with a file manager or from a computer." });
-            again = ui.button("Read the folder again").clicked();
-            if cfg!(target_os = "android") && ui.button("Pick a file on the phone…").on_hover_text("Opens the file picker of Android. The file is copied into the folder of the app.").clicked() {
-                // an error is shown as a notice (`picker::start`)
-                let _ = crate::picker::start(crate::picker::PickFor::IqFile);
+        let (mut open, mut picked, mut again, mut pick) = (true, None, false, false);
+        let error = &self.mobile.pick_error;
+        let window = egui::Window::new("Open IQ file").open(&mut open).collapsible(false);
+        let area = crate::widgets::sheet::area(ctx);
+        let window = if area.is_some() { crate::widgets::sheet::sheet(ctx, window) } else { window.anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0)) };
+        let to_top = std::mem::take(&mut self.mobile.files_top);
+        window.scroll([false, false]).show(ctx, |ui| {
+            // all in one scroll area: a low screen has no room for the text above a list
+            let h = if area.is_some() { ui.available_height() } else { (ctx.content_rect().height() - 90.0).clamp(120.0, 640.0) };
+            let mut scroll = egui::ScrollArea::vertical().auto_shrink([false, area.is_none()]).max_height(h).min_scrolled_height(h);
+            if to_top {
+                scroll = scroll.vertical_scroll_offset(0.0);
             }
-            ui.separator();
-            if files.is_empty() {
-                ui.label("No recordings in this folder.");
-            }
-            egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+            scroll.show(ui, |ui| {
+                // first: a low screen shows only a few lines
+                if cfg!(target_os = "android") {
+                    pick = ui
+                        .add_enabled(!crate::picker::pending(), egui::Button::new("Pick a file on the phone…"))
+                        .on_hover_text("Opens the file picker of Android. The files are copied into the folder of the app.")
+                        .clicked();
+                }
+                if let Some(n) = crate::picker::copied() {
+                    ui.label(copying_text(n));
+                } else if !error.is_empty() {
+                    ui.colored_label(ui.visuals().error_fg_color, error);
+                }
+                let shared = crate::filedlg::shared_dir();
+                ui.label(format!("Recordings in {}", shared.as_ref().unwrap_or(dir).display()));
+                // Android shows an app only its own files in the shared folder, and after a reinstall none of the old ones
+                ui.weak(if shared.is_some() { "Recordings from before a reinstall, from another app or from a computer are not in this list: pick them on the phone." } else { "Copy recordings to this folder with a file manager or from a computer." });
+                again = ui.button("Read the folder again").clicked();
+                if cfg!(target_os = "android") {
+                    ui.weak(crate::picker::PICK_BOTH);
+                }
+                ui.separator();
+                if files.is_empty() {
+                    ui.label("No recordings in this folder.");
+                }
                 for p in files {
                     let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                     if ui.add(egui::Button::new(name).min_size(vec2(ui.available_width(), 38.0))).clicked() {
@@ -407,6 +474,12 @@ impl RustyAirSdrApp {
                 }
             });
         });
+        if pick {
+            self.mobile.pick_error.clear();
+            if let Err(why) = crate::picker::start(crate::picker::PickFor::IqFile) {
+                self.mobile.pick_error = format!("The file picker did not open: {why}.");
+            }
+        }
         if again {
             let dir = dir.clone();
             self.open_file_list(dir);

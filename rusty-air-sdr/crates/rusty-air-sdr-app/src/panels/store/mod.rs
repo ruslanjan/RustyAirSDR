@@ -13,6 +13,7 @@
 use super::{EngineHost, NewMemory, Panel, PanelCtx, PanelGroup, Slot};
 use egui::Ui;
 use rusty_air_sdr_engine::Command;
+use rusty_air_sdr_store::saves;
 use rusty_air_sdr_store::bandplan::{self, Registry};
 use rusty_air_sdr_store::export::{self, Format};
 use rusty_air_sdr_store::listfmt::{self, ImportPreview, ListFormat, MergeRule};
@@ -139,7 +140,8 @@ impl Shared {
 
 type Sh = Rc<RefCell<Shared>>;
 
-/// Write a file on a thread; the result comes back on the receiver.
+/// Write a file that the user chose on a thread; the result comes back on
+/// the receiver. The app's own files use `saves::later`.
 fn write_later(path: PathBuf, data: Vec<u8>) -> Receiver<Result<String, String>> {
     let (tx, rx) = channel();
     crate::panels::spawn_job(move || {
@@ -149,6 +151,11 @@ fn write_later(path: PathBuf, data: Vec<u8>) -> Receiver<Result<String, String>>
         let _ = tx.send(r);
     });
     rx
+}
+
+/// "The damaged file is kept as ..." after `util::set_aside`.
+fn kept_text(path: &std::path::Path) -> String {
+    util::set_aside(path).map(|p| format!("; the damaged file is kept as {}", p.display())).unwrap_or_default()
 }
 
 /// Write a small export now and say how it went (for the status line).

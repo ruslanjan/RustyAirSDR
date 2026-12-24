@@ -42,7 +42,7 @@ fn row_of(path: &Path) -> Option<RecRow> {
     let md = std::fs::metadata(path).ok()?;
     let modified = md.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() as i64);
     let mut r = RecRow { mode: mode_of(&name), name, path: path.to_path_buf(), modified, iq: false, seconds: 0.0, rate: 0.0, center: 0.0 };
-    let audio = lower.starts_with("rusty_air_sdr_audio_");
+    let audio = crate::filedlg::is_audio_recording(&lower);
     match ext {
         "mp3" => {
             r.seconds = md.len() as f64 * 8.0 / (f64::from(rusty_air_sdr_audio::MP3_KBPS) * 1000.0);
@@ -53,10 +53,9 @@ fn row_of(path: &Path) -> Option<RecRow> {
                 r.rate = f64::from(h.rate);
             }
         }
-        "sigmf-data" => return None, // listed by its .sigmf-meta
-        // the data file of a SigMF pair: listed by its .sigmf-meta
-        _ if ext != "sigmf-meta" && path.with_extension("sigmf-meta").exists() => return None,
-        _ if ext == "wav" || ext == "sigmf-meta" || IqFormat::from_extension(ext).is_some() => {
+        // the data file of a SigMF pair: listed by its .sigmf-meta (alone when that is missing or empty)
+        _ if ext != "sigmf-meta" && rusty_air_sdr_source::sigmf::has_meta(path) => return None,
+        _ if ext == "wav" || ext.starts_with("sigmf-") || IqFormat::from_extension(ext).is_some() => {
             let info = probe(path, &FileOptions::default()).ok()?;
             r.iq = true;
             r.rate = info.rate;
@@ -225,6 +224,13 @@ mod tests {
         w.write_f32(&vec![0.0; 96_000]).unwrap();
         w.finish().unwrap();
         std::fs::write(dir.join("notes.txt"), "x").unwrap();
+        // an older version was ended while it recorded: no .sigmf-meta
+        let lone = dir.join("rusty_air_sdr_dmr_430.000MHz_1Msps_20261017-101500.sigmf-data");
+        std::fs::write(&lone, vec![3u8; 3_000_000]).unwrap();
+        let rows = list_recordings(&dir);
+        let r = rows.iter().find(|r| r.path == lone).unwrap();
+        assert_eq!((r.iq, r.rate, r.center, r.seconds), (true, 1e6, 430e6, 1.5));
+        std::fs::remove_file(&lone).unwrap();
         let rows = list_recordings(&dir);
         assert_eq!(rows.len(), 2);
         let iq = rows.iter().find(|r| r.iq).unwrap();

@@ -11,6 +11,7 @@
 use super::{now_unix, utc_text};
 use crate::panels::{Panel, PanelCtx, PanelGroup};
 use egui::{Color32, RichText, Ui};
+use rusty_air_sdr_store::saves;
 use rusty_air_sdr_tools::insight::{Hub, Insight, MAX_RECENT, compass8, dur_text, weekday_name};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -83,12 +84,13 @@ impl InsightsPanel {
     fn start(&mut self) {
         self.started = true;
         self.hub.set_tz_offset(chrono::Local::now().offset().local_minus_utc());
-        if let Ok(t) = std::fs::read_to_string(self.heat_path()) {
-            self.hub.heat.load(&t);
+        // a file that was cut inside a character still gives its other lines
+        if let Some(b) = saves::load(&self.heat_path(), "insights") {
+            self.hub.heat.load(&String::from_utf8_lossy(&b));
         }
         for name in super::insights_field::KEPT_FILES {
-            if let Ok(t) = std::fs::read_to_string(self.dir.join(name)) {
-                self.hub.field.load(name, &t);
+            if let Some(b) = saves::load(&self.dir.join(name), "insights") {
+                self.hub.field.load(name, &String::from_utf8_lossy(&b));
             }
         }
         for m in &self.s.my_meters {
@@ -97,10 +99,9 @@ impl InsightsPanel {
     }
 
     fn save_heatmap(&self) {
-        let _ = std::fs::create_dir_all(&self.dir);
-        let _ = std::fs::write(self.heat_path(), self.hub.heat.save());
+        saves::later(self.heat_path(), "insights", self.hub.heat.save().into_bytes());
         for (name, text) in self.hub.field.save() {
-            let _ = std::fs::write(self.dir.join(name), text);
+            saves::later(self.dir.join(name), "insights", text.into_bytes());
         }
     }
 

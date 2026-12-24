@@ -81,3 +81,33 @@ fn a_channel_outside_the_band_is_not_sent_and_settings_round_trip() {
     q.load("not json");
     assert_eq!(q.saved.set.channels().len(), 1);
 }
+
+/// A full storage ends the recording: "rec" must not stay lit, and the next Rec makes a new file.
+#[test]
+fn a_recorder_that_failed_switches_rec_off() {
+    let dir = std::env::temp_dir().join(format!("scan-rec-fail-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    // the folder is a file: nothing can be written in it
+    std::fs::write(&dir, b"x").unwrap();
+    let mut p = ChannelsPanel::new(Sh::default());
+    p.running = true;
+    p.saved.set.set_span(446.1e6, 2.4e6);
+    let id = p.saved.set.add(446.5e6, "nfm", 12_500.0, MAX_LISTEN).unwrap();
+    p.saved.set.find_mut(id).unwrap().recording = true;
+    let r = ChannelRecorder::start(&dir, 446.5e6, "nfm").unwrap();
+    r.sender().unwrap().send(rusty_air_sdr_core::AudioBlock { rate: 8000, channels: 1, samples: vec![0.1; 800] }).unwrap();
+    p.recorders.insert(id, r);
+    p.sync_recorders();
+    let end = Instant::now() + std::time::Duration::from_secs(20);
+    while p.recording() && Instant::now() < end {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        p.sync_recorders();
+    }
+    assert!(!p.recording() && !p.saved.set.channels()[0].recording);
+    assert!(p.msg.starts_with("hit_") && p.msg.contains(" is not saved completely: "), "{}", p.msg);
+    // there is room again: Rec makes a new recorder
+    p.saved.set.find_mut(id).unwrap().recording = true;
+    p.sync_recorders();
+    assert!(p.recording() && p.specs()[0].audio_out.is_some());
+    let _ = std::fs::remove_file(dir);
+}

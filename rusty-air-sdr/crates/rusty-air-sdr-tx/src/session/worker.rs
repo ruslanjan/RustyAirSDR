@@ -8,6 +8,17 @@ pub fn stop_all() {
     STOP_EPOCH.fetch_add(1, Ordering::SeqCst);
 }
 
+impl Begun {
+    pub fn now() -> Begun {
+        Begun(STOP_EPOCH.load(Ordering::SeqCst))
+    }
+
+    /// [`stop_all`] was called since.
+    pub fn stopped(self) -> bool {
+        self != Begun::now()
+    }
+}
+
 impl Default for SessionConfig {
     fn default() -> Self {
         SessionConfig {
@@ -20,6 +31,7 @@ impl Default for SessionConfig {
             id: None,
             audit: None,
             callsign: String::new(),
+            begun: None,
         }
     }
 }
@@ -55,10 +67,10 @@ impl TxSession {
             tap: Mutex::new(Vec::new()),
         });
         let sh = shared.clone();
-        let epoch = STOP_EPOCH.load(Ordering::SeqCst);
+        let begun = cfg.begun.unwrap_or_else(Begun::now);
         let thread = std::thread::Builder::new()
             .name("rusty-air-sdr-tx".into())
-            .spawn(move || run(sink, payload, cfg, sh, epoch))
+            .spawn(move || run(sink, payload, cfg, sh, begun))
             .ok();
         if thread.is_none() {
             let mut s = shared.stats.lock().unwrap_or_else(|e| e.into_inner());
@@ -216,11 +228,11 @@ fn run(
     payload: Box<dyn Payload>,
     cfg: SessionConfig,
     sh: Arc<Shared>,
-    epoch: u64,
+    begun: Begun,
 ) {
     let rate = sink.sample_rate();
     let started = unix_now();
-    let stopped = || sh.stop.load(Ordering::SeqCst) || STOP_EPOCH.load(Ordering::SeqCst) != epoch;
+    let stopped = || sh.stop.load(Ordering::SeqCst) || begun.stopped();
     sh.note(format!(
         "start: {} into {}",
         payload.describe(),

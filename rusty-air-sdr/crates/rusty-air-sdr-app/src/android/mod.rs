@@ -10,15 +10,19 @@
 //!   internal storage of the app), because Android has no home folder;
 //! * USB radios come from the USB service of Android (`usb`);
 //! * the log also goes to `logcat` (tag `RustyAirSDR`);
+//! * a foreground service keeps the app running while it receives or records
+//!   and another app is on the screen (`service`);
 //! * the window is the whole screen, and the app starts with the phone
 //!   layout and the touch interface (`app::mobile`).
 
 mod insets;
 mod picker;
+mod service;
 mod storage;
 mod usb;
 
-pub(crate) use picker::{pick_file, take_picked};
+pub(crate) use picker::{pick_copied, pick_file, take_picked};
+pub(crate) use service::AndroidService;
 pub(crate) use storage::{open_folder, shared_dir};
 
 pub use android_activity::AndroidApp;
@@ -95,7 +99,7 @@ pub(crate) fn insets_of(window_px: f32, content: (i32, i32), pixels_per_point: f
 }
 
 /// Keeps the status bar and the navigation bar of Android free: an empty
-/// panel at the top and at the bottom of the window.
+/// panel at each side of the window that a bar covers.
 pub(crate) fn inset_panels(ui: &mut egui::Ui) {
     let Some((activity, app)) = current() else {
         return;
@@ -109,6 +113,22 @@ pub(crate) fn inset_panels(ui: &mut egui::Ui) {
     }
     if bottom > 0.0 {
         egui::Panel::bottom("android-inset-bottom").exact_size(bottom).show_separator_line(false).show(ui, |_| {});
+    }
+    // the app gets no event when Android changes the insets: look again after
+    // a turn, and while a bar is at the side (a turn by 180 degrees moves it
+    // to the other side in a window of the same size)
+    let size = ui.ctx().viewport_rect().size();
+    let turned = ui.ctx().data_mut(|d| std::mem::replace(d.get_temp_mut_or(egui::Id::new("android-inset-size"), egui::Vec2::ZERO), size)) != size;
+    // the bar of the three buttons is at the side when the phone is on its side
+    let (left, right) = insets::sides(activity, ppp, MAX_INSET);
+    if turned || left > 0.0 || right > 0.0 {
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+    }
+    if left > 0.0 {
+        egui::Panel::left("android-inset-left").exact_size(left).resizable(false).show_separator_line(false).show(ui, |_| {});
+    }
+    if right > 0.0 {
+        egui::Panel::right("android-inset-right").exact_size(right).resizable(false).show_separator_line(false).show(ui, |_| {});
     }
 }
 
@@ -182,6 +202,7 @@ pub fn android_main(app: AndroidApp) {
     // left (it can end later than this start) is not for this one.
     let number = APP.set(app.clone());
     forget_activity_state();
+    rusty_air_sdr_store::saves::new_run();
     let _end = ActivityEnd(number);
     log::info!("Android activity {number} started");
     // before the window: the panels take their folders when they are made
@@ -191,10 +212,12 @@ pub fn android_main(app: AndroidApp) {
     // eframe has no default folder for its settings file on Android
     native.persistence_path = app.internal_data_path().map(|d| d.join("settings").join("app.ron"));
     native.android_app = Some(app);
+    // the app writes this file itself, and eframe gets another one: `opts` must go to the window
+    let opts = Options { store: crate::settings_file::SettingsFile::of_window(&mut native), ..Options::default() };
     if let Some(p) = native.persistence_path.as_ref().and_then(|p| p.parent()) {
         let _ = std::fs::create_dir_all(p);
     }
-    let code = crate::run_window(native, Options::default());
-    log::info!("the Android activity {number} closed ({code:?})");
+    let end = service::run_window(native, opts);
+    log::info!("the Android activity {number} closed ({end:?})");
     log::logger().flush();
 }

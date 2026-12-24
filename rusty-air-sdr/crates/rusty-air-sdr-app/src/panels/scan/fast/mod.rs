@@ -359,6 +359,22 @@ impl Panel for FastPanel {
         self.handle = engine.add_tap(Box::new(tap)).map(|_| h);
         self.snap = FastScanSnapshot::default();
     }
+    fn uses_radio(&self) -> bool {
+        self.fw.is_some() || self.pending_start.is_some()
+    }
+    fn recording(&self) -> bool {
+        self.extras.recording() > 0
+    }
+    fn stop_all(&mut self) {
+        self.pending_tune = None;
+        if self.running() {
+            self.stop();
+        }
+        if let Some(f) = &mut self.fw {
+            f.stay_stopped = true;
+        }
+        self.extras.finish_all();
+    }
     fn tick(&mut self, cx: &mut PanelCtx<'_>) {
         self.memories.refresh(cx.new_memories);
         if let Some(h) = self.active() {

@@ -156,9 +156,7 @@ impl AppHost {
     }
 
     fn bank(&self) -> MemoryBank {
-        let mut b = MemoryBank::default();
-        let _ = b.load(&self.root.join("memories.json"));
-        b
+        MemoryBank::peek(&self.root.join("memories.json")).unwrap_or_default()
     }
 }
 

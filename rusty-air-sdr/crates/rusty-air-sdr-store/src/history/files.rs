@@ -136,7 +136,10 @@ impl History {
         }
         if dirty || idx.days.len() != h.days.len() {
             h.index_dirty = true;
-            h.save_index()?;
+            // the index can be made again: a full storage must not hide the history
+            if let Err(e) = h.save_index() {
+                log::warn!("cannot save the index of the history: {e}");
+            }
         }
         Ok(h)
     }

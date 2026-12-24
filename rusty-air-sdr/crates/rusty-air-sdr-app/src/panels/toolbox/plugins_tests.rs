@@ -22,6 +22,22 @@ fn plugin(root: &Path, folder: &str, id: &str) -> std::path::PathBuf {
 }
 
 #[test]
+fn a_state_file_that_was_locked_at_the_start_keeps_its_list() {
+    let dir = std::env::temp_dir().join(format!("rusty-air-sdr-plugin-locked-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let file = State::path(&dir);
+    // a folder cannot be read as a file
+    std::fs::create_dir_all(&file).unwrap();
+    let mut p = PluginsPanel::with_dir(Some(dir.clone()));
+    assert!(p.state.safe_mode);
+    std::fs::remove_dir(&file).unwrap();
+    std::fs::write(&file, "safe_mode = false\ndisabled = [\"one\"]\n").unwrap();
+    p.set_enabled("two", false);
+    assert_eq!(State::load(&dir), State { safe_mode: false, disabled: vec!["one".into(), "two".into()] });
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn the_list_shows_what_the_run_did_and_what_is_new() {
     let root = temp_dir("plugins-list");
     let (user, other, src) = (root.join("user"), root.join("other"), root.join("src"));

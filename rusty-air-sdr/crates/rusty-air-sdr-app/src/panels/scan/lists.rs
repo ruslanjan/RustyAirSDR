@@ -53,9 +53,10 @@ impl ListsPanel {
 
     fn load_data(&mut self) {
         let root = rusty_air_sdr_store::default_root();
-        let mut bank = MemoryBank::default();
-        let rep = bank.load(&root.join("memories.json"));
-        let note = rep.error.map(|e| format!("memories.json: {e}")).unwrap_or_default();
+        let (bank, note) = match MemoryBank::peek(&root.join("memories.json")) {
+            Ok(b) => (b, String::new()),
+            Err(e) => (MemoryBank::default(), format!("memories.json: {e}")),
+        };
         let reg = Registry::with_user_dir(&root.join("bandplans"));
         self.data = Some((bank.all().to_vec(), reg.plans().to_vec(), note));
     }

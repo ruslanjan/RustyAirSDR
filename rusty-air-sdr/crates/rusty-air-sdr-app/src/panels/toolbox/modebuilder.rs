@@ -160,7 +160,7 @@ impl ModeBuilderPanel {
         };
         let path = self.dir.join(file_name(&d.id));
         let _ = std::fs::create_dir_all(&self.dir);
-        self.note = match std::fs::write(&path, &self.s.text) {
+        self.note = match rusty_air_sdr_store::util::write_atomic(&path, self.s.text.as_bytes()) {
             Ok(()) => format!("Saved {}", path.display()),
             Err(e) => format!("Could not save {}: {e}", path.display()),
         };

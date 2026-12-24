@@ -21,6 +21,10 @@ rusty-air-sdr-codecs.workspace = true
 libloading = "0.9.1"
 cpal = { workspace = true, optional = true }
 
+# The clock that goes on while the machine sleeps (src/pause.rs).
+[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
+rustix = { version = "1", features = ["time"] }
+
 [features]
 default = ["device"]
 # Audio output devices through cpal (ALSA on Linux, CoreAudio, WASAPI).

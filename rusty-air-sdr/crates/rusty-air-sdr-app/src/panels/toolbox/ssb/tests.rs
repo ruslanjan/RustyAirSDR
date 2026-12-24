@@ -64,6 +64,46 @@ fn listen_tunes_inside_or_retunes_outside_the_span() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// The Stop button of Android's notification, and a receiver that stops: the
+/// clips are written, nothing records any more, and no clip replaces another.
+#[test]
+fn a_stop_ends_the_clips() {
+    let dir = temp_dir("ssb-stop");
+    let mut p = SsbPanel::new(dir.clone());
+    lock(&p.core).auto_record = true;
+    p.demo = true;
+    run_demo(&p.core, &p.demo_busy, &p.demo_now, 12.0);
+    // the demo gives no more sound: its clips are written, also when nobody presses Stop demo
+    assert!(!p.recording() && !lock(&p.core).clips.is_empty());
+    p.demo = false;
+    let rows = lock(&p.core).book.list(&p.v.filter(), SortBy::Activity);
+    assert!(rows.iter().all(|c| !c.recording), "no row says Rec on");
+    let id = rows[0].id;
+    let sound = (8000.0, vec![0.1f32; 8000]);
+    lock(&p.core).book.set_recording(id, true);
+    lock(&p.core).rec.insert(id, sound.clone());
+    assert!(p.recording());
+    p.stop_all();
+    assert!(!p.recording() && !lock(&p.core).book.find(id).unwrap().recording);
+    let n = lock(&p.core).clips.len();
+    assert!(n > 0);
+    // more sound of the same conversation, then the receiver stops
+    lock(&p.core).rec.insert(id, sound.clone());
+    let st = Station::default();
+    with_snap(&Snapshot::default(), &[], &st, 14.2e6, |cx| p.tick(cx));
+    assert!(p.recording(), "blocks can still wait");
+    lock(&p.core).fed = Instant::now().checked_sub(Duration::from_secs(2));
+    with_snap(&Snapshot::default(), &[], &st, 14.2e6, |cx| p.tick(cx));
+    assert!(!p.recording());
+    // Clear and Stop demo write what records
+    lock(&p.core).rec.insert(id, sound);
+    lock(&p.core).clear();
+    let clips = lock(&p.core).clips.clone();
+    assert_eq!(clips.len(), n + 2);
+    assert!(clips.iter().all(|c| c.exists()) && clips.iter().collect::<std::collections::HashSet<_>>().len() == n + 2, "{clips:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[test]
 fn texts() {
     assert_eq!(age_text(-3.0), "0s");

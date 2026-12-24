@@ -371,9 +371,9 @@ impl Store {
 
     /// A missing file is an empty store.
     pub fn load(path: &Path) -> Result<(Store, String), String> {
-        match std::fs::read(path) {
-            Err(_) => Ok((Store::default(), String::new())),
-            Ok(b) => {
+        match crate::saves::load(path, "presets") {
+            None => Ok((Store::default(), String::new())),
+            Some(b) => {
                 let v: Value = serde_json::from_slice(&b).map_err(|e| e.to_string())?;
                 Store::from_json(&v)
             }

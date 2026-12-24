@@ -29,6 +29,8 @@ pub(super) struct FwRun {
     pub fallback: FastScanStart,
     /// The sweep got blocks from the radio.
     ran: Arc<AtomicBool>,
+    /// The receiver does not start again after the sweep (everything was stopped).
+    pub stay_stopped: bool,
 }
 
 impl FwRun {
@@ -116,7 +118,7 @@ impl FastPanel {
         let Some(thread) = thread else { return false };
         // the receiver lets the radio go
         cx.requests.commands.push(rusty_air_sdr_engine::Command::Stop);
-        self.fw = Some(FwRun { handle, stop, thread: Some(thread), fallback: s.clone(), ran });
+        self.fw = Some(FwRun { handle, stop, thread: Some(thread), fallback: s.clone(), ran, stay_stopped: false });
         self.msg = "HackRF firmware sweep (receive only).".into();
         true
     }
@@ -131,6 +133,9 @@ impl FastPanel {
         let Some(mut f) = self.fw.take() else { return };
         let r = f.thread.take().map_or(Ok(()), |t| t.join().unwrap_or_else(|_| Err("the sweep thread failed".into())));
         self.snap = f.handle.snapshot();
+        if f.stay_stopped {
+            return;
+        }
         cx.start_receiver();
         match r {
             Err(e) if !f.ran.load(Ordering::Relaxed) && !f.stop.load(Ordering::Relaxed) => {

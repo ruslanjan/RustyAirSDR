@@ -74,7 +74,7 @@ impl VideoGenPanel {
     pub fn new(root: PathBuf) -> Self {
         let mut cfg = GenConfig::default();
         let mut advanced = false;
-        let read = |name: &str| std::fs::read_to_string(root.join(name)).unwrap_or_default();
+        let read = |name: &str| String::from_utf8_lossy(&rusty_air_sdr_store::saves::load(&root.join(name), "video generator").unwrap_or_default()).into_owned();
         let saved = [
             read(persist::SETTINGS_FILE),
             read(persist::OVERLAY_FILE),
@@ -162,10 +162,7 @@ impl VideoGenPanel {
         ];
         for ((text, name), saved) in texts.into_iter().zip(names).zip(self.saved.iter_mut()) {
             if text != *saved {
-                let _ = std::fs::create_dir_all(&self.root);
-                if let Err(e) = rusty_air_sdr_store::util::write_atomic(&self.root.join(name), text.as_bytes()) {
-                    log::warn!("video generator: cannot write {name}: {e}");
-                }
+                rusty_air_sdr_store::saves::later(self.root.join(name), "video generator", text.clone().into_bytes());
                 *saved = text;
             }
         }

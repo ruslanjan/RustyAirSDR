@@ -226,7 +226,7 @@ fn write_words(w: &[i16], rate: u32, path: &Path, mp3: bool) -> std::io::Result<
         out.write_all(&b)?;
         out.flush()?;
     }
-    Ok(())
+    rusty_air_sdr_audio::storage::check(path)
 }
 
 /// Takes the first free name of `path`, `<stem>_2`, `<stem>_3` ... (the sound file and its JSON both free): the file

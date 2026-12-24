@@ -20,9 +20,8 @@ pub(super) struct MemoriesPanel {
     builtin_list: usize,
     region: String,
     pub(super) status: String,
+    /// An export.
     job: Option<Receiver<Result<String, String>>>,
-    /// The job writes an export (its note is shown), not the autosave.
-    job_is_export: bool,
     dirty: bool,
     recent: recent::Recent,
 }
@@ -45,7 +44,6 @@ impl MemoriesPanel {
             region: String::new(),
             status: String::new(),
             job: None,
-            job_is_export: false,
             dirty: false,
             recent: Default::default(),
         }
@@ -62,13 +60,29 @@ impl MemoriesPanel {
             if let Some(e) = &rep.error {
                 self.status = format!("memories.json: {e}");
             }
-            if let Ok(t) = std::fs::read_to_string(self.path("memory-lists.json")) {
+            if let Some(c) = &rep.damaged {
+                // what could be read is saved again
+                self.dirty |= rep.loaded > 0;
+                self.status = format!("The memories file was damaged: {} memories were read. The damaged file is kept as {}.", rep.loaded, c.display());
+            }
+            let lists = self.path("memory-lists.json");
+            if let Some(b) = saves::load(&lists, "memory lists") {
+                let t = String::from_utf8_lossy(&b);
                 self.lists.from_json(&t);
+                if serde_json::from_str::<serde_json::Value>(&t).is_err() {
+                    self.dirty = true;
+                    self.status = format!("The file of the memory lists was damaged{}", super::kept_text(&lists));
+                }
             }
             self.lists.sync(&b);
             self.bank = Some(b);
         }
         self.bank.get_or_insert_with(MemoryBank::default)
+    }
+
+    /// The memories file is there but could not be read.
+    pub(super) fn unread(&self) -> bool {
+        saves::check(&self.path("memories.json")).is_err()
     }
 
     pub(super) fn save(&mut self) {
@@ -78,9 +92,8 @@ impl MemoriesPanel {
         let json = b.to_json();
         let lists = self.lists.to_json();
         let (p1, p2) = (self.path("memories.json"), self.path("memory-lists.json"));
-        self.job = Some(write_later(p1, json.into_bytes()));
-        self.job_is_export = false;
-        let _ = write_later(p2, lists.into_bytes());
+        saves::later(p1, "memories", json.into_bytes());
+        saves::later(p2, "memory lists", lists.into_bytes());
     }
 
     pub(super) fn import(&mut self) {
@@ -126,7 +139,6 @@ impl MemoriesPanel {
         };
         let text = listfmt::write_list(self.bank().all(), f);
         self.job = Some(write_later(path, text.into_bytes()));
-        self.job_is_export = true;
     }
 }
 
@@ -149,8 +161,6 @@ impl Panel for MemoriesPanel {
         cx.requests.starred = Some(self.starred(cx.center + cx.offset, cx.mode.as_str()));
         if let Some(r) = poll(&mut self.job) {
             match r {
-                // the autosave says nothing; an export does
-                Ok(_) if !self.job_is_export => {}
                 Ok(m) => self.status = m,
                 Err(e) => self.status = e,
             }
@@ -283,10 +293,18 @@ impl Panel for MemoriesPanel {
             view.iter().map(|&i| bank.all()[i].clone()).collect()
         };
         if rows.is_empty() {
-            ui.weak(if self.bank().is_empty() {
+            let text = if self.bank().is_empty() && self.unread() {
+                "The memories file could not be read, so your memories are not shown. They are still in the file."
+            } else if self.bank().is_empty() {
                 "No memories yet. Press the star beside the frequency to keep the tuned frequency and mode."
             } else {
                 "No memory matches the search."
+            };
+            // as wide as what is seen: on a phone the rows above can be wider than the window
+            let seen = ui.clip_rect().right() - ui.cursor().left() - ui.spacing().item_spacing.x;
+            ui.scope(|ui| {
+                ui.set_max_width(seen.clamp(120.0, ui.available_width().max(120.0)));
+                ui.add(egui::Label::new(egui::RichText::new(text).weak()).wrap());
             });
         }
         egui::ScrollArea::both()

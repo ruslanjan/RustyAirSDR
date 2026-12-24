@@ -34,6 +34,8 @@ mod output_rec;
 mod rec_library;
 mod rec_notes;
 mod record_slot;
+#[cfg(test)]
+pub(crate) use record_slot::pause_text;
 mod sound_copy;
 mod stt_hub;
 mod stt_panel;
@@ -99,6 +101,11 @@ fn default_dir(sub: &str) -> String {
         .into_owned()
 }
 
+/// The folder of the field `dir`; an empty field means the default folder `sub`.
+fn folder_or(dir: &str, sub: &str) -> String {
+    if dir.trim().is_empty() { default_dir(sub) } else { dir.to_owned() }
+}
+
 /// Android: a saved folder in the app's own folder, which file managers
 /// cannot open, becomes the same folder of `Download/RustyAirSDR`.
 fn use_shared(dir: &mut String) {
@@ -150,12 +157,13 @@ fn ready_dir_or(dir: &mut String, def: String) -> Result<Option<String>, String>
     Ok(Some(text))
 }
 
-fn folder_row(ui: &mut Ui, label: &str, dir: &mut String) {
+/// `default`: the folder that an empty field stands for (Android: shown without the root of the storage, to fit).
+fn folder_row(ui: &mut Ui, label: &str, dir: &mut String, default: &str) {
     ui.horizontal_wrapped(|ui| {
         let name_lbl = ui.label(label);
-        ui.text_edit_singleline(dir).labelled_by(name_lbl.id);
+        ui.add(egui::TextEdit::singleline(dir).hint_text(default.strip_prefix("/storage/emulated/0/").unwrap_or(default))).labelled_by(name_lbl.id);
         if ui.button("Open").on_hover_text("Open this folder in the file manager").clicked() {
-            crate::widgets::codecs::reveal(ui.ctx(), Path::new(&*dir));
+            crate::widgets::codecs::reveal(ui.ctx(), Path::new(if dir.trim().is_empty() { default } else { dir }));
         }
         // Android has no dialog that gives the path of a folder
         if !cfg!(target_os = "android")

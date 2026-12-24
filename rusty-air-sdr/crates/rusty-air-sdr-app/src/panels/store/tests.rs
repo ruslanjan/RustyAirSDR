@@ -31,6 +31,19 @@ fn settings_round_trip() {
 }
 
 #[test]
+fn the_star_says_when_the_memories_cannot_be_saved() {
+    let dir = std::env::temp_dir().join(format!("rusty-air-sdr-star-locked-{}", std::process::id()));
+    // a folder cannot be read as a file
+    std::fs::create_dir_all(dir.join("memories.json")).unwrap();
+    let sh: Sh = Rc::default();
+    sh.borrow_mut().root = Some(dir.clone());
+    let mut p = memories::MemoriesPanel::new(sh);
+    p.take_new(&[NewMemory { freq_hz: 446e6, mode: "nfm".into(), toggle: true, ..NewMemory::default() }]);
+    assert!(p.status.starts_with("Not saved: the memories file could not be read"), "{}", p.status);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn the_star_stores_and_removes_a_bookmark() {
     let dir = std::env::temp_dir().join(format!("rusty-air-sdr-star-test-{}", std::process::id()));
     let sh: Sh = Rc::default();

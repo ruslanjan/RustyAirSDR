@@ -22,6 +22,7 @@ pub mod listfmt;
 pub mod memory;
 pub mod packs;
 pub mod preset;
+pub mod saves;
 pub mod session;
 pub mod store;
 pub mod util;
@@ -72,7 +73,13 @@ pub fn default_root() -> PathBuf {
 /// and macOS the same folder is also the user's folder of codec plug-ins
 /// (`rusty-air-sdr-codecs` `user_codec_dir`) and of plugins
 /// (`rusty-air-sdr-plugin` `user_plugin_dir`), which are searched only there.
-const STAYS: [&str; 4] = ["app.ron", "workspaces", "codecs", "plugins"];
+const STAYS: [&str; 3] = ["workspaces", "codecs", "plugins"];
+
+/// The settings, their copies and temporary files, and eframe's file.
+fn stays(name: &std::ffi::OsStr) -> bool {
+    let n = name.to_string_lossy();
+    STAYS.iter().any(|s| n.eq_ignore_ascii_case(s)) || ["app.ron", "window.ron"].iter().any(|s| n.to_ascii_lowercase().starts_with(s))
+}
 
 /// The entries of [`STAYS`] that versions before this fix moved into the
 /// new data folder; [`pick_root`] moves them back.
@@ -111,7 +118,7 @@ fn move_back(old: &std::path::Path, new: &std::path::Path) {
     }
 }
 
-/// Move every entry of `old` but [`STAYS`] into `new` (made here). False, with
+/// Move every entry of `old` but those that stay into `new` (made here). False, with
 /// everything back in `old`, when one of them cannot move.
 fn move_data(old: &std::path::Path, new: &std::path::Path) -> bool {
     let Ok(entries) = std::fs::read_dir(old) else {
@@ -120,7 +127,7 @@ fn move_data(old: &std::path::Path, new: &std::path::Path) -> bool {
     let names: Vec<_> = entries
         .flatten()
         .map(|e| e.file_name())
-        .filter(|n| !STAYS.iter().any(|s| n.eq_ignore_ascii_case(s)))
+        .filter(|n| !stays(n))
         .collect();
     if std::fs::create_dir_all(new).is_err() {
         return false;

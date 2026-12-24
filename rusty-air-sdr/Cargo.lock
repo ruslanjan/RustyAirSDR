@@ -3819,6 +3819,7 @@ dependencies = [
  "serde",
  "serde_json",
  "ureq",
+ "winit",
  "winresource",
 ]
 
@@ -3831,6 +3832,7 @@ dependencies = [
  "libloading 0.9.1",
  "log",
  "rtrb",
+ "rustix 1.1.6",
  "rusty-air-sdr-codecs",
  "rusty-air-sdr-core",
  "rusty-air-sdr-dsp",

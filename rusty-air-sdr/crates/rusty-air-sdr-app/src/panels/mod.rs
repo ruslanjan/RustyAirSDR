@@ -18,6 +18,7 @@
 #![allow(dead_code)]
 
 mod job;
+pub(crate) mod late;
 mod tune_rf;
 pub use tune_rf::tune_rf;
 pub(crate) use job::spawn_job;
@@ -164,8 +165,21 @@ pub trait Panel {
     fn share_calls(&mut self, desk: &crate::widgets::calls::desk::CallDesk) {
         let _ = desk;
     }
+    /// Stop from outside the window (Android's notification): end the recordings, the sweep or the transmission.
+    /// Nothing may start the receiver again.
+    fn stop_all(&mut self) {}
     /// The app or this receiver closes: finish what must not be lost (files being written). Must not wait long.
-    fn exit(&mut self) {}
+    fn exit(&mut self) {
+        self.stop_all();
+    }
+    /// True while the panel uses the radio without the receiver.
+    fn uses_radio(&self) -> bool {
+        false
+    }
+    /// What the panel sends now, or again by itself in a later slot ("FT8  14.074 MHz").
+    fn transmitting(&self) -> Option<String> {
+        None
+    }
     /// True while the panel records something (the "rec" light of the top bar).
     fn recording(&self) -> bool {
         false

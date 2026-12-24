@@ -138,6 +138,24 @@ fn stop_always_works() {
     stop_all();
     assert!(s.wait(Duration::from_secs(1)));
     assert!(s.stats().stopped);
+    // a stop while the signal is made and the radio opens: nothing is sent
+    let begun = Begun::now();
+    assert!(!begun.stopped());
+    stop_all();
+    let (sink, out) = keep(100_000.0, false);
+    let mut s = TxSession::start(
+        sink,
+        Box::new(Carrier {
+            rate: 100_000.0,
+            level: 1.0,
+        }),
+        SessionConfig {
+            begun: Some(begun),
+            ..SessionConfig::default()
+        },
+    );
+    assert!(s.wait(Duration::from_secs(1)));
+    assert!(s.stats().stopped && out.lock().unwrap().is_empty());
 }
 
 #[test]

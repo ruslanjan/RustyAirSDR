@@ -21,6 +21,11 @@ mod worker;
 
 pub use worker::{start_checked, stop_all};
 
+/// The moment the user asked for a transmission. Making the signal and
+/// opening a radio take time: [`stop_all`] in that time must count too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Begun(u64);
+
 /// Each block is at most this long, so that a stop acts within it.
 pub const BLOCK_S: f64 = 0.01;
 
@@ -55,6 +60,8 @@ pub struct SessionConfig {
     /// Where the attempt is written (None: nowhere).
     pub audit: Option<Arc<AuditLog>>,
     pub callsign: String,
+    /// When the user asked for it (None: at the start of the session).
+    pub begun: Option<Begun>,
 }
 
 /// What the panel shows of a running or ended session.

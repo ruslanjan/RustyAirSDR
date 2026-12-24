@@ -81,6 +81,14 @@ impl Sink {
         }
     }
 
+    /// Waits until the storage has the data (see [`crate::storage`]).
+    pub fn sync_file(&mut self) -> Result<()> {
+        match self {
+            Sink::Wav(w) => w.sync_file().map_err(|e| e.to_string()),
+            Sink::Mp3(w) => w.sync_file().map_err(text),
+        }
+    }
+
     /// True when the file cannot grow more (WAV ends at 4 GB).
     pub fn full(&self) -> bool {
         matches!(self, Sink::Wav(w) if w.bytes() > WAV_MAX_DATA)

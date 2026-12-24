@@ -348,6 +348,7 @@ impl CallRecorder {
     /// been given. Waits at most [`LAST_SAVES`].
     pub(crate) fn finish(&mut self) {
         let Some(worker) = self.worker.take() else { return };
+        self.recording.clear();
         let (auto, mut dir, mp3, freq_hz) = self.last.clone();
         {
             let d = self.desk.lock();

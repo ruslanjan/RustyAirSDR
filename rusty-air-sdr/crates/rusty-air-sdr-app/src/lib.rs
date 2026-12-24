@@ -13,7 +13,10 @@ mod android;
 mod android_current;
 mod app;
 mod applog;
+#[cfg(any(target_os = "android", test))]
+mod away;
 mod colormap;
+mod colors;
 mod dock;
 #[cfg(windows)]
 mod cpu_windows;
@@ -33,7 +36,9 @@ mod format;
 mod panels;
 mod prefs;
 mod receivers;
+mod save_note;
 mod settings;
+mod settings_file;
 mod settings_load;
 mod settings_servers;
 mod shot;
@@ -122,7 +127,7 @@ fn native_options(persist_window: bool, size: Option<(f32, f32)>) -> eframe::Nat
     }
 }
 
-/// Runs the window until it closes.
+/// Runs the window until it closes (Android: `android::service::run_window`).
 fn run_window(native: eframe::NativeOptions, opts: Options) -> ExitCode {
     let result = eframe::run_native(
         "rustyairsdr",
@@ -161,7 +166,15 @@ pub fn run() -> ExitCode {
     if !shot {
         rusty_air_sdr_plugin::install_system();
     }
-    run_window(native_options(!shot, opts.size), opts)
+    let mut native = native_options(!shot, opts.size);
+    let mut opts = opts;
+    if shot {
+        // nothing is read or written: eframe gets a file that does not exist
+        native.persistence_path = Some(std::env::temp_dir().join(format!("rustyairsdr-screenshot-{}.ron", std::process::id())));
+    } else {
+        opts.store = settings_file::SettingsFile::of_window(&mut native);
+    }
+    run_window(native, opts)
 }
 
 #[cfg(target_os = "android")]

@@ -128,6 +128,8 @@ pub struct LoadReport {
     pub log: Vec<String>,
     /// Set when nothing at all could be read.
     pub error: Option<String>,
+    /// The file was damaged: where it is kept.
+    pub damaged: Option<std::path::PathBuf>,
 }
 
 /// The memories, in the user's order.

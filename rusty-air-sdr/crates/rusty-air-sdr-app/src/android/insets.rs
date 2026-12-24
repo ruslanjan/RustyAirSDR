@@ -19,8 +19,18 @@ const DEFAULT_TOP: f32 = 28.0;
 /// The time between two reads (the insets change when the screen turns).
 const REFRESH: Duration = Duration::from_millis(700);
 
-/// The insets of the window, (top, bottom) in pixels (`None`: Android gave none).
-type WindowInsets = Option<(i32, i32)>;
+/// The insets of the window in pixels (`None`: Android gave none).
+type WindowInsets = Option<Sides>;
+
+/// What the system bars cover at each side of the window, pixels. The left
+/// or the right is not zero on a phone on its side with three-button navigation.
+#[derive(Clone, Copy)]
+struct Sides {
+    top: i32,
+    bottom: i32,
+    left: i32,
+    right: i32,
+}
 
 /// The last read: its time, the number of the activity that it is from, and
 /// the value.
@@ -37,9 +47,9 @@ fn fresh(read_activity: u64, age: Duration, activity: u64) -> bool {
     read_activity == activity && age < REFRESH
 }
 
-/// `activity.getWindow().getDecorView().getRootWindowInsets()`: the top and
-/// the bottom inset in pixels. `None` before the window is attached.
-fn window_insets<'j>(env: &mut Env<'j>, activity: &JObject<'j>) -> JResult<Option<(i32, i32)>> {
+/// `activity.getWindow().getDecorView().getRootWindowInsets()`: the
+/// insets in pixels. `None` before the window is attached.
+fn window_insets<'j>(env: &mut Env<'j>, activity: &JObject<'j>) -> JResult<WindowInsets> {
     let window = env.call_method(activity, jni_str!("getWindow"), jni_sig!("()Landroid/view/Window;"), &[])?.l()?;
     if window.is_null() {
         return Ok(None);
@@ -54,12 +64,14 @@ fn window_insets<'j>(env: &mut Env<'j>, activity: &JObject<'j>) -> JResult<Optio
     }
     let top = env.call_method(&insets, jni_str!("getSystemWindowInsetTop"), jni_sig!("()I"), &[])?.i()?;
     let bottom = env.call_method(&insets, jni_str!("getSystemWindowInsetBottom"), jni_sig!("()I"), &[])?.i()?;
-    Ok(Some((top, bottom)))
+    let left = env.call_method(&insets, jni_str!("getSystemWindowInsetLeft"), jni_sig!("()I"), &[])?.i()?;
+    let right = env.call_method(&insets, jni_str!("getSystemWindowInsetRight"), jni_sig!("()I"), &[])?.i()?;
+    Ok(Some(Sides { top, bottom, left, right }))
 }
 
 /// The insets of the window of the activity `activity` in pixels, read again
 /// after [`REFRESH`] and for each new activity.
-fn read(activity: u64) -> Option<(i32, i32)> {
+fn read(activity: u64) -> WindowInsets {
     let mut last = LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some((at, of, v)) = *last
         && fresh(of, at.elapsed(), activity)
@@ -87,7 +99,13 @@ pub(super) fn combine(content: (f32, f32), window: Option<(i32, i32)>, pixels_pe
 /// The parts of the window that the system bars cover: (top, bottom), points.
 /// `activity`: the number of the current activity (`super::current`).
 pub(super) fn insets(activity: u64, content: (f32, f32), pixels_per_point: f32, max: f32) -> (f32, f32) {
-    combine(content, read(activity), pixels_per_point, max)
+    combine(content, read(activity).map(|s| (s.top, s.bottom)), pixels_per_point, max)
+}
+
+/// The same at the sides: (left, right), points.
+pub(super) fn sides(activity: u64, pixels_per_point: f32, max: f32) -> (f32, f32) {
+    // no content rectangle here and no usual width: without a value the sides are free
+    read(activity).map_or((0.0, 0.0), |s| combine((0.0, 0.0), Some((s.left, s.right)), pixels_per_point, max))
 }
 
 #[cfg(test)]

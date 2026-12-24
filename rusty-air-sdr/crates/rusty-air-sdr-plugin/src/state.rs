@@ -15,7 +15,9 @@
 //! of the plugin manager of the C++ program (`core/src/plugin`).
 
 use crate::manifest::is_id;
+use rusty_air_sdr_core::files::{read_patiently, set_aside, write_atomic};
 use serde::{Deserialize, Serialize};
+use std::io::{Error, ErrorKind};
 use std::path::{Path, PathBuf};
 
 /// The name of the state file in the user plugin folder.
@@ -45,31 +47,43 @@ impl State {
     /// the default state. A file that cannot be read gives safe mode,
     /// because the list of disabled plugins is then not known.
     pub fn load(dir: &Path) -> State {
-        let path = State::path(dir);
-        let Ok(meta) = std::fs::metadata(&path) else {
-            return State::default();
-        };
-        let text = if meta.len() <= MAX_STATE { std::fs::read_to_string(&path).ok() } else { None };
-        match text.and_then(|t| toml::from_str::<State>(&t).ok()) {
-            Some(mut s) => {
-                s.disabled.retain(|id| is_id(id, 64));
-                s.disabled.truncate(MAX_DISABLED);
-                s
-            }
-            None => {
-                log::warn!("{} cannot be read: no plugin is loaded", path.display());
-                State { safe_mode: true, disabled: Vec::new() }
-            }
-        }
+        State::read(dir).unwrap_or_else(|e| {
+            log::warn!("{} cannot be read ({e}): no plugin is loaded", State::path(dir).display());
+            State { safe_mode: true, disabled: Vec::new() }
+        })
     }
 
-    /// Writes the state into a plugin folder (the folder is made).
+    /// The same, with an error for a file that is there but cannot be read
+    /// or is damaged (`InvalidData`).
+    pub fn read(dir: &Path) -> std::io::Result<State> {
+        let damaged = |e: String| Error::new(ErrorKind::InvalidData, e);
+        let path = State::path(dir);
+        match std::fs::metadata(&path) {
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(State::default()),
+            Ok(m) if m.is_file() && m.len() > MAX_STATE => return Err(damaged("too large".into())),
+            _ => {}
+        }
+        let text = String::from_utf8(read_patiently(&path)?).map_err(|e| damaged(e.to_string()))?;
+        let mut s: State = toml::from_str(&text).map_err(|e| damaged(e.to_string()))?;
+        s.disabled.retain(|id| is_id(id, 64));
+        s.disabled.truncate(MAX_DISABLED);
+        Ok(s)
+    }
+
+    /// Writes the state into a plugin folder (the folder is made). A damaged
+    /// file is kept as `.corrupt`; one that cannot be read is not replaced.
     pub fn save(&self, dir: &Path) -> Result<(), String> {
         let text = toml::to_string(self).map_err(|e| e.to_string())?;
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let path = State::path(dir);
-        let part = dir.join(format!("{STATE_FILE}.part"));
-        std::fs::write(&part, text).and_then(|()| std::fs::rename(&part, &path)).map_err(|e| format!("{}: {e}", path.display()))
+        match State::read(dir) {
+            Err(e) if e.kind() == ErrorKind::InvalidData => {
+                set_aside(&path);
+            }
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+            Ok(_) => {}
+        }
+        write_atomic(&path, text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))
     }
 
     pub fn is_disabled(&self, id: &str) -> bool {

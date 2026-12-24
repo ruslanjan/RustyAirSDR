@@ -128,7 +128,8 @@ fn rate_change_ends() {
     .unwrap();
     feed(&mut tap, &tuning(1e6), 100, 2);
     feed(&mut tap, &tuning(2e6), 100, 2);
-    std::thread::sleep(Duration::from_millis(50));
+    // told at once, not at a stop
+    until("the error", || !r.active() && r.stats().error.contains("rate"));
     r.stop();
     assert!(r.stats().error.contains("rate"));
     assert_eq!(std::fs::metadata(&p).unwrap().len(), 4 * 200);
@@ -180,5 +181,113 @@ fn sigmf_beside_raw_makes_no_second_file() {
     assert_eq!(rusty_air_sdr_source::sigmf::find_data(&meta, &m).unwrap(), raw);
     assert_eq!(data_path(&raw, true), d.join("clip.sigmf-data"));
     assert_eq!(data_path(&raw, false), raw);
+    std::fs::remove_dir_all(d).ok();
+}
+
+/// Waits until `f` holds.
+fn until(what: &str, f: impl Fn() -> bool) {
+    let end = std::time::Instant::now() + Duration::from_secs(20);
+    while !f() {
+        assert!(std::time::Instant::now() < end, "{what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_running_recording_is_good_at_each_moment() {
+    let d = tmp("live");
+    let mut r = IqRecorder::new();
+    let mut tap = r.tap();
+    r.start(&d.join("live.cs8"), IqRecOptions::default()).unwrap();
+    // less than the buffer of the file, and no stop: as when Android ends the app
+    feed(&mut tap, &tuning(1e6), 10_000, 3);
+    let data = d.join("live.sigmf-data");
+    until("the samples are in the file", || std::fs::metadata(&data).is_ok_and(|m| m.len() == 60_000));
+    let info = rusty_air_sdr_source::probe(&d.join("live.sigmf-meta"), &Default::default()).unwrap();
+    assert_eq!((info.rate, info.center, info.total_samples()), (1e6, 100e6, Some(30_000)));
+    assert!(r.active());
+    r.stop();
+    assert!(!d.join("live.sigmf-meta.part").exists());
+    std::fs::remove_dir_all(d).ok();
+}
+
+#[test]
+fn a_pause_of_the_app_is_told_and_starts_a_capture() {
+    use std::sync::atomic::AtomicU64;
+    static SLEPT: AtomicU64 = AtomicU64::new(0);
+    fn clock() -> Duration {
+        crate::pause::now() + Duration::from_secs(SLEPT.load(Ordering::Relaxed))
+    }
+    let d = tmp("pause");
+    let mut r = IqRecorder::new();
+    r.clock = clock;
+    let mut tap = r.tap();
+    r.start(&d.join("p.cs8"), IqRecOptions::default()).unwrap();
+    feed(&mut tap, &tuning(1e6), 10_000, 2);
+    until("two blocks", || r.stats().seconds > 0.0199);
+    assert_eq!(r.stats().paused, 0.0);
+    // the jump can fall between two waits of the writer: then it is not seen, so jump until it is
+    until("the pause", || {
+        SLEPT.fetch_add(49, Ordering::Relaxed);
+        std::thread::sleep(Duration::from_millis(7));
+        r.stats().paused > 48.0
+    });
+    feed(&mut tap, &tuning(1e6), 10_000, 1);
+    until("the third block", || r.stats().seconds > 0.0299);
+    r.stop();
+    assert!(r.stats().paused > 48.0);
+    let meta: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(d.join("p.sigmf-meta")).unwrap()).unwrap();
+    assert_eq!(meta["captures"].as_array().unwrap().len(), 2, "{meta}");
+    assert_eq!(meta["captures"][1]["core:sample_start"], 20_000);
+    std::fs::remove_dir_all(d).ok();
+}
+
+#[test]
+fn a_second_recording_keeps_the_first_and_a_deleted_folder_is_told() {
+    let d = tmp("twice");
+    let p = d.join("x.cs8");
+    let mut r = IqRecorder::new();
+    let mut tap = r.tap();
+    let mut paths = Vec::new();
+    for _ in 0..2 {
+        r.start(&p, IqRecOptions::default()).unwrap();
+        feed(&mut tap, &tuning(1e6), 100, 2);
+        r.stop();
+        paths.push(r.stats().path);
+    }
+    assert_eq!(paths, [d.join("x.sigmf-data"), d.join("x_2.sigmf-data")]);
+    assert!(paths.iter().all(|p| p.metadata().unwrap().len() == 400 && p.with_extension("sigmf-meta").exists()));
+    // Windows does not delete an open file
+    #[cfg(unix)]
+    {
+        r.start(&p, IqRecOptions::default()).unwrap();
+        feed(&mut tap, &tuning(1e6), 100, 2);
+        until("the first block", || r.stats().bytes == 400);
+        std::fs::remove_dir_all(&d).unwrap();
+        until("the error", || !r.active() && r.stats().error.contains("deleted"));
+        r.stop();
+        assert!(!paths[0].exists() && !d.exists());
+        assert!(r.stats().error.contains("deleted"), "{}", r.stats().error);
+    }
+    std::fs::remove_dir_all(d).ok();
+}
+
+#[test]
+fn a_recording_at_its_size_limit_is_complete_and_left_alone() {
+    let d = tmp("cap");
+    let mut r = IqRecorder::new();
+    let mut tap = r.tap();
+    r.start(&d.join("x.cs8"), IqRecOptions { max_bytes: 300, ..Default::default() }).unwrap();
+    feed(&mut tap, &tuning(1e6), 100, 3);
+    until("the end", || !r.active() && !r.stats().active && r.stats().cap_reached);
+    let meta = d.join("x.sigmf-meta");
+    until("the meta file", || std::fs::read_to_string(&meta).is_ok_and(|t| t.contains("core:sample_count")));
+    // the user takes the pair away before Stop
+    std::fs::remove_dir_all(&d).unwrap();
+    std::fs::create_dir_all(&d).unwrap();
+    std::thread::sleep(Duration::from_millis(1200));
+    r.stop();
+    assert_eq!(r.stats().error, "");
+    assert_eq!((r.stats().bytes, meta.exists()), (300, false));
     std::fs::remove_dir_all(d).ok();
 }

@@ -18,7 +18,7 @@ mod tests;
 mod ui;
 
 use super::now_unix;
-use crate::panels::{EngineHost, Panel, PanelCtx, PanelGroup};
+use crate::panels::{late, EngineHost, Panel, PanelCtx, PanelGroup};
 use egui::Ui;
 use rusty_air_sdr_core::ModeId;
 use rusty_air_sdr_engine::{Tap, TapCtx, TapEvent, TapMask};
@@ -55,6 +55,8 @@ pub(super) struct Core {
     pub(super) scanner: Scanner,
     pub(super) book: ConversationBook,
     pub(super) auto_record: bool,
+    /// When the last block came.
+    fed: Option<Instant>,
     /// The audio of the conversations that record: (rate, samples).
     rec: HashMap<u32, (f64, Vec<f32>)>,
     /// The folder of the clip files.
@@ -69,6 +71,7 @@ impl Core {
             scanner: Scanner::new(ScannerOptions::default()),
             book: ConversationBook::new(BookOptions::default()),
             auto_record: false,
+            fed: None,
             rec: HashMap::new(),
             clip_dir,
             clips: Vec::new(),
@@ -77,6 +80,7 @@ impl Core {
 
     /// Feed one block; returns the events of the book.
     pub(super) fn process(&mut self, x: &[Complex32], rate: f64, centre: f64, t: f64) -> Vec<BookEvent> {
+        self.fed = Some(Instant::now());
         let dets = self.scanner.feed(x, rate, centre, t);
         let mut ev = self.book.update(t, &dets);
         if dets.is_empty() {
@@ -85,7 +89,10 @@ impl Core {
         for e in &ev {
             match e.kind {
                 EventType::New if self.auto_record => self.book.set_recording(e.id, true),
-                EventType::Ended => self.finish(e.id),
+                EventType::Ended => {
+                    self.finish(e.id);
+                    self.book.set_recording(e.id, false);
+                }
                 _ => {}
             }
         }
@@ -112,10 +119,23 @@ impl Core {
         let name = format!("ssb_{:.0}_{}_{}.wav", c.dial_hz, c.side.name(), c.start_t as i64);
         crate::filedlg::ask_shared_dir();
         let dir = self.folder();
-        let path = dir.join(name);
+        let base = dir.join(name);
+        // an earlier part of the conversation stays
+        let path = (1..).map(|n| rusty_air_sdr_audio::wav::nth_path(&base, n)).find(|p| !p.exists()).unwrap_or(base);
         let _ = std::fs::create_dir_all(&dir);
-        if std::fs::write(&path, wav_bytes(&pcm, rate.round() as u32)).is_ok() {
-            self.clips.push(path);
+        match std::fs::write(&path, wav_bytes(&pcm, rate.round() as u32)) {
+            Ok(()) => {
+                self.clips.push(path.clone());
+                late::check_later(path);
+            }
+            Err(e) => late::not_saved(&path, &e),
+        }
+    }
+
+    /// Write the clips that record now. They go on in another file when more sound comes.
+    fn finish_all(&mut self) {
+        for id in self.rec.keys().copied().collect::<Vec<_>>() {
+            self.finish(id);
         }
     }
 
@@ -125,10 +145,11 @@ impl Core {
         crate::filedlg::recordings_or(crate::filedlg::SSB, self.clip_dir.clone())
     }
 
+    /// Forget the conversations; what records is written first.
     pub(super) fn clear(&mut self) {
+        self.finish_all();
         self.book.clear();
         self.scanner.reset();
-        self.rec.clear();
     }
 }
 
@@ -391,7 +412,15 @@ pub(super) fn run_demo(core: &Shared, busy: &AtomicBool, dnow: &Mutex<f64>, seco
         let t = t0 + ((i * 8192 + b.len()) as f64) / d.rate;
         lock(core).process(b, d.rate, d.centre_hz, t);
     }
-    lock(core).book.tick(t0 + seconds);
+    {
+        let mut c = lock(core);
+        c.book.tick(t0 + seconds);
+        // no more sound comes, and the clock of the demo stands: no conversation would end its clip
+        c.finish_all();
+        for r in c.book.list(&Filter { show_muted: true, ..Filter::default() }, SortBy::Start) {
+            c.book.set_recording(r.id, false);
+        }
+    }
     *dnow.lock().unwrap_or_else(|e| e.into_inner()) = t0 + seconds;
     busy.store(false, Ordering::SeqCst);
 }
@@ -414,6 +443,13 @@ impl Panel for SsbPanel {
         }
     }
     fn tick(&mut self, cx: &mut PanelCtx<'_>) {
+        // a stopped receiver ends no conversation, so its clips end here (after the blocks that wait)
+        if !cx.snapshot.running && !self.demo {
+            let mut c = lock(&self.core);
+            if c.fed.is_none_or(|t| t.elapsed() >= Duration::from_secs(1)) {
+                c.finish_all();
+            }
+        }
         // the window closed, or the last recording ended: the search stops
         if self.in_use() != self.used {
             self.apply();
@@ -436,6 +472,14 @@ impl Panel for SsbPanel {
             self.apply();
         }
         self.draw(ui, cx);
+    }
+    fn stop_all(&mut self) {
+        let mut c = lock(&self.core);
+        let ids: Vec<u32> = c.rec.keys().copied().collect();
+        for id in ids {
+            c.book.set_recording(id, false);
+        }
+        c.finish_all();
     }
     fn recording(&self) -> bool {
         !lock(&self.core).rec.is_empty()

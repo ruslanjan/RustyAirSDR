@@ -22,10 +22,12 @@ fn the_book_file_round_trips_and_keeps_its_id() {
     let path = dir.join("swarm.txt");
     let mut b = Book::load(&path);
     assert!(is_id(&b.own_id), "a new id is made");
+    assert!(rusty_air_sdr_store::saves::wait(std::time::Duration::from_secs(60)));
     assert_eq!(Book::load(&path).own_id, b.own_id, "and it stays");
     b.ins.push(("paired 192.168.1.7".into(), "0123456789abcdef01234567".into()));
     b.outs.push(Paired { node_id: "00112233445566aa".into(), name: "Shack\tPi".into(), token: "fedcba9876543210fedcba98".into() });
     b.save(&path);
+    assert!(rusty_air_sdr_store::saves::wait(std::time::Duration::from_secs(60)));
     let back = Book::load(&path);
     assert_eq!(back.ins, b.ins);
     assert_eq!(back.outs[0].name, "Shack Pi");

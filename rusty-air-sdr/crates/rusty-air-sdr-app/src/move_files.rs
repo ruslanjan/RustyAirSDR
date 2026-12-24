@@ -270,6 +270,16 @@ fn same_content(a: &Path, b: &Path) -> bool {
     same().unwrap_or(false)
 }
 
+/// Moves one file to the free name `to`. When the move was stopped before, it goes on.
+/// With an error the old file stays.
+pub fn move_file(from: &Path, to: &Path) -> Result<()> {
+    if let Some(dir) = to.parent() {
+        std::fs::create_dir_all(dir)?;
+        remove_parts(dir);
+    }
+    finish_move(&[from.to_path_buf()], &[to.to_path_buf()])
+}
+
 /// `p`, or `p` with `_2`, `_3` ... before its extension when the name is taken.
 pub fn free_name(p: &Path) -> PathBuf {
     (1..10_000).map(|n| numbered(p, n)).find(|p| std::fs::symlink_metadata(p).is_err()).unwrap_or_else(|| p.to_path_buf())

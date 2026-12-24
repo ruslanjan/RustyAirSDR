@@ -272,6 +272,9 @@ An empty area has up to three short sentences. The first two are always there.
 - An error says what failed, why, and what to do next, in that order. It stays until it is solved or closed.
 - It is shown beside the control that caused it. An error of the source or the engine is in the status bar, and on
   the phone under the top bar.
+- A failed save of the app's own files (settings, memories, presets) has no control beside it. It is in a line at the top
+  of the window, on the phone too, with "Try again" and "Close" (`save_note.rs`). Save such files with
+  `rusty_air_sdr_store::saves::later`, which reports there.
 - Do not show the text of a library error alone. Put it after the sentence for the user.
 - A success is a note for a few seconds (`notice::show`), never a window to close.
 
@@ -325,7 +328,8 @@ Colour has a meaning, and it is never the only sign of it: a word or a shape say
 | Not important | weak text | weak text | Units, hints, stopped |
 
 The light values are different because the dark ones cannot be read on white: green 110, 200, 120 has a contrast
-of about 1.9 to 1 there, and text needs 4.5 to 1. Take these colours from one place in the code, by meaning. Do not
+of about 1.9 to 1 there, and text needs 4.5 to 1. Take these colours from one place in the code
+(`rusty-air-sdr-app/src/colors.rs`), by meaning. Do not
 write `Color32::from_rgb` for a state in a panel. Colours of data (waterfall, traces, map tracks, mode colours) are
 a separate set and may differ.
 

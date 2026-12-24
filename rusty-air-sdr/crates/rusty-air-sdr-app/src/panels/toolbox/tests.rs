@@ -120,6 +120,7 @@ fn insights_field_pages_and_kept_state() {
     // The HFDL map, the NAVTEX set and the user's meters come back in the next run.
     with_cx(&[], &st, 8927e3, |cx| p.step(cx, t + 700.0));
     with_cx(&[], &st, 8927e3, |cx| p.step(cx, t + 1400.0));
+    assert!(rusty_air_sdr_store::saves::wait(std::time::Duration::from_secs(60)));
     let mut q = InsightsPanel::new(dir.clone());
     q.load(&p.save().unwrap());
     with_cx(&[], &st, 8927e3, |cx| q.step(cx, t + 1500.0));

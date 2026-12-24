@@ -270,13 +270,19 @@ impl Writer {
         self.publish();
     }
 
+    fn delete_session(&mut self, id: u64) {
+        if let Err(e) = self.book.delete(id) {
+            self.error(format!("deleting a session: {e}"));
+        }
+    }
+
     pub(super) fn retention(&mut self) {
         let now = util::now_ms();
         let r = self.cfg.retention;
         self.hist.apply_retention(&r, now);
         if r.max_days > 0 {
             for id in self.book.expired(now - r.max_days as i64 * DAY_MS) {
-                self.book.delete(id);
+                self.delete_session(id);
             }
         }
         self.next_retention = Instant::now() + self.cfg.retention_every;
@@ -328,13 +334,15 @@ impl Writer {
                 }
                 Ok(Msg::Edit { id, note, starred }) => {
                     self.flush();
-                    self.book.edit(id, note, starred);
+                    if let Err(e) = self.book.edit(id, note, starred) {
+                        self.error(format!("writing the sessions: {e}"));
+                    }
                     self.publish();
                 }
                 Ok(Msg::Delete { ids, with_decodes }) => {
                     self.flush();
                     for id in &ids {
-                        self.book.delete(*id);
+                        self.delete_session(*id);
                     }
                     if with_decodes && let Err(e) = self.hist.remove_sessions(&ids) {
                         self.error(format!("deleting decodes: {e}"));

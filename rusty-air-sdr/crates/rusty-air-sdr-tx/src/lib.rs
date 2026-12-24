@@ -30,7 +30,7 @@ pub mod voice;
 
 pub use payload::{ModePayload, Payload, Placed};
 pub use safety::{LicenceClass, Refusal, SafetyConfig, Target, TxPlan};
-pub use session::{SessionConfig, Stats, StopHandle, TxSession, start_checked, stop_all};
+pub use session::{Begun, SessionConfig, Stats, StopHandle, TxSession, start_checked, stop_all};
 pub use sink::{DummyLoad, FileFormat, IqFileSink, NetMode, NetSink};
 
 use rusty_air_sdr_core::{Hz, ModeInfo};

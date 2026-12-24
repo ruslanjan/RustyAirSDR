@@ -73,6 +73,12 @@ impl DeviceLists {
         }
     }
 
+    /// A look that ends when the test says so.
+    #[cfg(test)]
+    pub fn look_with(&mut self, rx: Receiver<Lists>) {
+        self.pending = Some(rx);
+    }
+
     /// Refresh from the button: the result shows beside the button.
     pub fn refresh_asked(&mut self) {
         self.asked = true;
@@ -224,8 +230,12 @@ pub fn source_section(ui: &mut Ui, s: &mut Settings, text: &mut SourceUi, pendin
             text.lists.refresh_asked();
         }
     });
-    if let Some(n) = text.lists.note() {
-        ui.weak(n);
+    match text.lists.note() {
+        Some(n) => {
+            ui.weak(n);
+        }
+        // the controls below keep their ids when the look ends, else a press at that moment is lost
+        None => ui.skip_ahead_auto_ids(1),
     }
     ui.horizontal_wrapped(|ui| source_fields(ui, s, &mut out, text));
     saved_servers(ui, s, &mut out);

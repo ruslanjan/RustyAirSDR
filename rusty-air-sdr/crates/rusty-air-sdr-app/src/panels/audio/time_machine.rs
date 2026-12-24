@@ -137,6 +137,9 @@ impl Panel for TimeMachinePanel {
     fn recording(&self) -> bool {
         self.tm.stats().saving
     }
+    fn stop_all(&mut self) {
+        self.tm.finish();
+    }
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
         ui.label("Keeps the last seconds of the radio's IQ in memory, so you can save what already went past.");
         let mut ch = ui.checkbox(&mut self.s.on, "On").changed();
@@ -176,7 +179,7 @@ impl Panel for TimeMachinePanel {
                 st.stored_rate
             ));
         }
-        folder_row(ui, "Folder:", &mut self.s.dir);
+        folder_row(ui, "Folder:", &mut self.s.dir, &default_dir("Recordings"));
         ui.horizontal(|ui| {
             ui.add(
                 egui::DragValue::new(&mut self.s.pre)

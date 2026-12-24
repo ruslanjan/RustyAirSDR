@@ -59,6 +59,9 @@ pub fn panels() -> Vec<Box<dyn Panel>> {
 /// A WAV file read on its own thread: the path and the audio at the voice rate.
 type WavResult = Result<(PathBuf, Vec<f32>), String>;
 
+/// The message after a stop.
+const STOPPED: &str = "stopped";
+
 /// A session started on the worker thread, with its log line.
 type Started = Result<(TxSession, LogEntry), String>;
 
@@ -198,6 +201,7 @@ impl TxPanel {
         let (tx, rx): (Sender<Started>, _) = channel();
         self.starting = Some(rx);
         self.message = "starting".into();
+        let begun = rusty_air_sdr_tx::Begun::now();
         let spawned = std::thread::Builder::new().name("rusty-air-sdr-tx-start".into()).spawn(move || {
             let r = (|| {
                 let made = build::make(&spec)?;
@@ -211,6 +215,9 @@ impl TxPanel {
                 };
                 // a refusal is found before any sink (a radio) is opened
                 safety::check(&safety_cfg, &plan, &[], 0.0).map_err(|e| e.to_string())?;
+                if begun.stopped() {
+                    return Err(STOPPED.to_owned());
+                }
                 let sink = build::open_sink(&s, center, &made.label)?;
                 let cfg = SessionConfig {
                     target: s.target,
@@ -219,6 +226,7 @@ impl TxPanel {
                     time_limit_s: duration,
                     trim_db: s.level_db.clamp(-60.0, 0.0),
                     audit: Some(audit),
+                    begun: Some(begun),
                     ..SessionConfig::default()
                 };
                 let entry = LogEntry {
@@ -248,7 +256,7 @@ impl TxPanel {
         if let Some(s) = &mut self.session {
             s.stop();
         }
-        self.message = "stopped".into();
+        self.message = STOPPED.into();
     }
 
     /// Open the microphone of push to talk (once).
@@ -303,6 +311,15 @@ impl Panel for TxPanel {
     }
     fn group(&self) -> PanelGroup {
         PanelGroup::Radio
+    }
+    fn stop_all(&mut self) {
+        if self.sending() {
+            self.stop();
+        }
+    }
+    fn transmitting(&self) -> Option<String> {
+        let set = self.s.center_mhz + self.s.offset_khz / 1e3;
+        self.sending().then(|| self.current.as_ref().map_or_else(|| format!("{set:.3} MHz"), |e| format!("{}  {:.3} MHz", e.label, e.mhz)))
     }
     fn tick(&mut self, cx: &mut PanelCtx<'_>) {
         if self.s.safety.callsign.is_empty() && !cx.station.callsign.is_empty() {

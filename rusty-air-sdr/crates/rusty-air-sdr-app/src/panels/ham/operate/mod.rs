@@ -209,7 +209,9 @@ impl OperatePanel {
             if let Some(s) = &mut r.session {
                 s.stop();
             }
-            r.starting = None;
+            if r.starting.take().is_some() {
+                rusty_air_sdr_tx::stop_all(); // it may open the radio now
+            }
         }
         self.status = "Halted".into();
     }
@@ -381,8 +383,8 @@ impl OperatePanel {
             now,
         };
         let out = self.s.out.clone();
-        let audit = Some(self.audit.clone());
-        let job = Job::start(move || burst::start(&out, &b, audit));
+        let (audit, begun) = (Some(self.audit.clone()), rusty_air_sdr_tx::Begun::now());
+        let job = Job::start(move || burst::start(&out, &b, audit, begun));
         self.running = Some(Running { session: None, starting: job.0, slot: ss, msg, beacon, chosen });
     }
 
@@ -473,6 +475,14 @@ impl Panel for OperatePanel {
         if self.busy() {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
         }
+    }
+    fn stop_all(&mut self) {
+        if self.busy() || self.armed {
+            self.halt();
+        }
+    }
+    fn transmitting(&self) -> Option<String> {
+        (self.armed && self.busy()).then(|| format!("{}  {:.3} MHz", self.s.mode.name(), self.eng.cfg.dial_hz / 1e6))
     }
     fn save(&self) -> Option<String> {
         serde_json::to_string(&self.s).ok()

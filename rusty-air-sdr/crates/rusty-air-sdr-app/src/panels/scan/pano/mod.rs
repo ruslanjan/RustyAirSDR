@@ -395,6 +395,11 @@ impl Panel for PanoPanel {
         self.handle = engine.add_tap(Box::new(tap)).map(|_| h);
         self.snap = FastScanSnapshot::default();
     }
+    fn stop_all(&mut self) {
+        if self.running() {
+            self.stop();
+        }
+    }
     fn tick(&mut self, cx: &mut PanelCtx<'_>) {
         if let Some(h) = &self.handle {
             self.snap = h.snapshot();

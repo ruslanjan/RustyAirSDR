@@ -40,6 +40,8 @@ pub(super) struct ChannelsPanel {
     saved: Saved,
     t0: Instant,
     recorders: HashMap<u32, ChannelRecorder>,
+    /// The receiver runs: a Rec switch alone records nothing.
+    running: bool,
     /// What the engine was told last (id, mode, freq, play, rec).
     sent: Vec<(u32, String, i64, bool, bool)>,
     msg: String,
@@ -48,7 +50,7 @@ pub(super) struct ChannelsPanel {
 impl ChannelsPanel {
     pub(super) fn new(sh: Sh) -> Self {
         let saved = Saved { set: ChannelSet::new(0.0), from_hunt: true, ..Saved::default() };
-        ChannelsPanel { sh, saved, t0: Instant::now(), recorders: HashMap::new(), sent: Vec::new(), msg: String::new() }
+        ChannelsPanel { sh, saved, t0: Instant::now(), recorders: HashMap::new(), running: false, sent: Vec::new(), msg: String::new() }
     }
 
     fn now(&self) -> f64 {
@@ -57,14 +59,26 @@ impl ChannelsPanel {
 
     /// Start and stop the recorders to agree with the Rec switches.
     fn sync_recorders(&mut self) {
+        // a writer that failed records nothing more: its switch goes off, and Rec starts a new file
+        for (id, _) in self.recorders.iter().filter(|(_, r)| !r.error().is_empty()) {
+            if let Some(c) = self.saved.set.find_mut(*id) {
+                c.recording = false;
+            }
+        }
         let want: Vec<(u32, f64, String)> =
             self.saved.set.channels().iter().filter(|c| c.recording).map(|c| (c.id, c.freq_hz, c.mode.clone())).collect();
         let gone: Vec<u32> = self.recorders.keys().copied().filter(|id| !want.iter().any(|w| w.0 == *id)).collect();
+        let mut said = Vec::new();
         for id in gone {
             if let Some(r) = self.recorders.remove(&id) {
-                self.msg = format!("Saved {}", r.path.display());
-                r.finish();
+                let path = r.path.clone();
+                let e = r.finish();
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                said.push(if e.is_empty() { format!("Saved {}", path.display()) } else { format!("{name} is not saved completely: {e}") });
             }
+        }
+        if !said.is_empty() {
+            self.msg = said.join("\n");
         }
         for (id, f, mode) in want {
             if self.recorders.contains_key(&id) {
@@ -171,6 +185,7 @@ impl Panel for ChannelsPanel {
     fn tick(&mut self, cx: &mut PanelCtx<'_>) {
         let now = self.now();
         let s = cx.snapshot;
+        self.running = s.running;
         let set = &mut self.saved.set;
         set.set_span(s.center, s.sample_rate * USABLE);
         for l in &s.listen {
@@ -214,12 +229,6 @@ impl Panel for ChannelsPanel {
         if !self.msg.is_empty() {
             ui.colored_label(Color32::from_rgb(230, 170, 60), &self.msg);
         }
-        for (id, r) in &self.recorders {
-            let e = r.error();
-            if !e.is_empty() {
-                ui.colored_label(ui.visuals().error_fg_color, format!("Channel {id}: {e}"));
-            }
-        }
         ui.separator();
         if self.saved.set.channels().is_empty() {
             ui.label(RichText::new("No channels. Catches of the hunt and channels added with + Channel appear here.").weak());
@@ -242,8 +251,17 @@ impl Panel for ChannelsPanel {
             self.saved.set.remove(id);
         }
     }
+    fn stop_all(&mut self) {
+        let ids: Vec<u32> = self.saved.set.channels().iter().map(|c| c.id).collect();
+        for id in ids {
+            if let Some(c) = self.saved.set.find_mut(id) {
+                c.recording = false;
+            }
+        }
+        self.sync_recorders();
+    }
     fn recording(&self) -> bool {
-        !self.recorders.is_empty()
+        self.running && !self.recorders.is_empty()
     }
     fn save(&self) -> Option<String> {
         serde_json::to_string(&self.saved).ok()

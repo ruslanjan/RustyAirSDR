@@ -40,13 +40,7 @@ pub fn get(url: &str) -> Result<Vec<u8>, String> {
 }
 
 fn save(path: &Path, data: &str) -> Result<(), String> {
-    let tmp = path.with_extension("part");
-    std::fs::write(&tmp, data)
-        .and_then(|()| std::fs::rename(&tmp, path))
-        .map_err(|e| {
-            let _ = std::fs::remove_file(&tmp);
-            format!("could not save the lists: {e}")
-        })
+    rusty_air_sdr_core::files::write_atomic(path, data.as_bytes()).map_err(|e| format!("could not save the lists: {e}"))
 }
 
 /// Get the two lists with `get` and keep them in `dir` as

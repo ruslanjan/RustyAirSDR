@@ -40,6 +40,20 @@ fn a_copy_says_copied() {
 }
 
 #[test]
+fn a_press_counts_when_the_look_for_radios_ends_in_the_same_frame() {
+    let mut h = harness();
+    let (tx, rx) = std::sync::mpsc::channel();
+    h.state_mut().0.source_ui.lists.look_with(rx);
+    h.run_steps(3);
+    assert!(has_text(&h, "looking…"));
+    h.get_by_label("Copy diagnostics").click_accesskit();
+    tx.send((Vec::new(), Vec::new())).expect("the app waits for the answer");
+    h.run_steps(3);
+    assert!(!has_text(&h, "looking…"));
+    assert!(has_text(&h, "Copied to the clipboard"));
+}
+
+#[test]
 fn look_again_says_what_it_found() {
     let mut h = harness();
     h.state_mut().0.open_panel("sdr_radios");

@@ -62,6 +62,13 @@ impl WavWriter<BufWriter<File>> {
         let f = File::create(path)?;
         WavWriter::new(BufWriter::with_capacity(1 << 16, f), rate, channels)
     }
+
+    /// [`WavWriter::sync`], and waits until the storage has the data (see [`crate::storage`]).
+    pub fn sync_file(&mut self) -> Result<()> {
+        self.sync()?;
+        self.out.get_ref().sync_data()?;
+        Ok(())
+    }
 }
 
 impl<W: Write + Seek> WavWriter<W> {

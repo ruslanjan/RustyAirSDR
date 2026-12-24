@@ -53,7 +53,7 @@ impl Panel for CodecKeyPanel {
         ui.heading("Voice codecs");
         ui.label(CODEC_NOTICE);
         let mut dir = self.s.codec_dir.clone();
-        folder_row(ui, "Codec program folder (empty: default):", &mut dir);
+        folder_row(ui, "Codec program folder (empty: default):", &mut dir, &user_dir().join("codecs").to_string_lossy());
         self.s.codec_dir = dir;
         if ui.button("Look for codec programs").clicked() {
             self.scan();

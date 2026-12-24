@@ -7,6 +7,7 @@
 use crate::format::IqFormat;
 use rusty_air_sdr_core::{Error, Result};
 use serde_json::Value;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 /// What a `.sigmf-meta` file says.
@@ -132,6 +133,61 @@ pub fn pair_of(p: &Path) -> (PathBuf, Option<PathBuf>) {
     }
 }
 
+/// The sample format of a `.sigmf-data` file that has no `.sigmf-meta` beside
+/// it, or an empty one (`None`: `p` is another file, or it has one). Older versions wrote the
+/// meta file at the end of a recording, so it is missing when the app was
+/// ended before. The format is told from the first samples.
+pub fn without_meta(p: &Path) -> Option<IqFormat> {
+    if ext_lower(p).as_deref() != Some("sigmf-data") || !p.is_file() || has_meta(p) {
+        return None;
+    }
+    let mut head = Vec::new();
+    let read = std::fs::File::open(p).and_then(|f| f.take(1 << 16).read_to_end(&mut head));
+    Some(read.map_or(IqFormat::Cs8, |_| guess_format(&head)))
+}
+
+/// `data` has a `.sigmf-meta` beside it that is not empty.
+pub fn has_meta(data: &Path) -> bool {
+    has_text(&data.with_extension("sigmf-meta")) || has_text(&data.with_extension("SIGMF-META"))
+}
+
+/// A full storage can leave an empty file, or one with zeros only.
+fn has_text(p: &Path) -> bool {
+    std::fs::read(p).map_or_else(|e| e.kind() != std::io::ErrorKind::NotFound, |b| b.iter().any(|c| *c != 0))
+}
+
+/// Which of the four formats of the recorder `head` is in. cf32 has only
+/// small finite numbers. For the others: a signal is rarely at the end of the
+/// range, so the bytes 112..144 (the ends of a signed byte) are rare in cs8,
+/// frequent in cu8 (the middle there), and in cs16 as frequent as any other
+/// value in the low bytes but rare in the high ones. Else cs8.
+fn guess_format(head: &[u8]) -> IqFormat {
+    let (words, _) = head.as_chunks::<4>();
+    let small = |x: f32| x == 0.0 || (1e-9..=16.0).contains(&x.abs());
+    if !words.is_empty() && words.iter().all(|w| small(f32::from_le_bytes(*w))) && head.iter().any(|b| *b != 0) {
+        return IqFormat::Cf32 { big_endian: false };
+    }
+    let part = |first: usize, step: usize, is: fn(u8) -> bool| {
+        let n = head.iter().skip(first).step_by(step).filter(|b| is(**b)).count();
+        n as f64 / (head.len() / step).max(1) as f64
+    };
+    let signed_end = |b: u8| (112..144).contains(&b);
+    let unsigned_end = |b: u8| !(16..240).contains(&b);
+    // the samples of an 8-bit radio have empty low bytes in cs16
+    let empty = |first| part(first, 2, |b| b == 0);
+    if empty(0) > 0.99 && empty(1) < 0.9 {
+        return IqFormat::Ci16 { big_endian: false };
+    }
+    let (low, high) = (part(0, 2, signed_end), part(1, 2, signed_end));
+    if low > 0.06 && high < 0.5 * low {
+        return IqFormat::Ci16 { big_endian: false };
+    }
+    if part(0, 1, signed_end) > part(0, 1, unsigned_end) {
+        return IqFormat::Cu8;
+    }
+    IqFormat::Cs8
+}
+
 /// Finds the data file of a meta file: `core:dataset` beside it, else the
 /// `.sigmf-data` of the same name.
 pub fn find_data(meta_path: &Path, meta: &SigmfMeta) -> Result<PathBuf> {
@@ -206,6 +262,37 @@ mod tests {
         assert_eq!(m.format, IqFormat::Cs8);
         assert_eq!(m.rate, Some(2.4e6));
         assert_eq!(m.center, Some(162e6));
+    }
+
+    #[test]
+    fn a_data_file_without_meta_tells_its_format() {
+        use rusty_air_sdr_core::Complex32;
+        let all = [IqFormat::Cu8, IqFormat::Cs8, IqFormat::Ci16 { big_endian: false }, IqFormat::Cf32 { big_endian: false }];
+        // a weak and a strong signal with some noise
+        for level in [0.05f32, 0.3, 0.8] {
+            let mut r = 1u32;
+            let mut noise = || {
+                r = r.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (r >> 8) as f32 / (1 << 24) as f32 - 0.5
+            };
+            let x: Vec<Complex32> = (0..8192)
+                .map(|i| Complex32::from_polar(level, i as f32 * 0.37) + Complex32::new(noise(), noise()) * (0.3 * level))
+                .collect();
+            for f in all {
+                let mut b = Vec::new();
+                f.encode(&x, &mut b);
+                assert_eq!(guess_format(&b), f, "level {level}");
+            }
+            // the samples of a radio with 8 bits
+            let coarse: Vec<Complex32> = x.iter().map(|z| Complex32::new((z.re * 128.0).round() / 128.0, (z.im * 128.0).round() / 128.0)).collect();
+            for f in all {
+                let mut b = Vec::new();
+                f.encode(&coarse, &mut b);
+                assert_eq!(guess_format(&b), f, "8 bits, level {level}");
+            }
+        }
+        assert_eq!(guess_format(&[]), IqFormat::Cs8);
+        assert_eq!(guess_format(&[0; 4096]), IqFormat::Cs8);
     }
 
     #[test]

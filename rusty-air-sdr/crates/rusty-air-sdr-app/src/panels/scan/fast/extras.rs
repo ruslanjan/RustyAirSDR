@@ -242,9 +242,19 @@ impl Extras {
     fn finish(&mut self, hit: u64) {
         if let Some((p, w)) = self.recs.remove(&hit) {
             match w.finish() {
-                Ok(_) => self.saved.push(p),
+                Ok(_) => {
+                    self.saved.push(p.clone());
+                    crate::panels::late::check_later(p);
+                }
                 Err(e) => self.note = e.to_string(),
             }
+        }
+    }
+
+    /// Close every recording (a chunk that still comes is left out).
+    pub fn finish_all(&mut self) {
+        for hit in self.recs.keys().copied().collect::<Vec<_>>() {
+            self.finish(hit);
         }
     }
 

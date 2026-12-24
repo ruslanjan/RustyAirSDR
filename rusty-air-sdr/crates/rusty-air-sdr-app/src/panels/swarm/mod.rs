@@ -23,6 +23,7 @@ use rusty_air_sdr_remote::swarm::{
     Announce, CTL_PORT, Cap, MergeResult, MessageMerger, Msg, ScanOutcome, SwarmClient, SwarmCtlServer, SwarmHost, SwarmNet, TrackBoard, coordinate_scan, pull_results, pull_tracks, swarm_pair,
     sync_memories,
 };
+use rusty_air_sdr_store::saves;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -86,8 +87,13 @@ impl Book {
 
     /// Read the file; a missing or bad node id is made new and saved.
     fn load(path: &Path) -> Book {
-        let mut b = Book::parse(&std::fs::read_to_string(path).unwrap_or_default());
+        let bytes = saves::load(path, "swarm pairings").unwrap_or_default();
+        let mut b = Book::parse(&String::from_utf8_lossy(&bytes));
         if !is_id(&b.own_id) {
+            if !bytes.is_empty() {
+                log::warn!("the file of the swarm pairings is damaged");
+                rusty_air_sdr_store::util::set_aside(path);
+            }
             let mut r = [0u8; 8];
             rusty_air_sdr_remote::swarm::system_random()(&mut r);
             b.own_id = r.iter().map(|x| format!("{x:02x}")).collect();
@@ -97,16 +103,16 @@ impl Book {
     }
 
     fn save(&self, path: &Path) {
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        if rusty_air_sdr_store::util::write_atomic(path, self.text().as_bytes()).is_ok() {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+        #[cfg(unix)]
+        {
+            // the tokens are private: a new file starts with these permissions, and a save keeps them
+            use std::os::unix::fs::OpenOptionsExt;
+            if let Some(dir) = path.parent() {
+                let _ = std::fs::create_dir_all(dir);
             }
+            let _ = std::fs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(path);
         }
+        saves::later(path.to_owned(), "swarm pairings", self.text().into_bytes());
     }
 }
 

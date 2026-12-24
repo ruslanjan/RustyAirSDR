@@ -4,8 +4,6 @@
 //! Small helpers that the modules share: UTC dates without a time crate,
 //! atomic file writes, and the CSV cell reader and writer.
 
-use std::io::Write;
-use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Milliseconds in one day.
@@ -112,29 +110,7 @@ pub fn stamp(ms: i64) -> String {
     )
 }
 
-/// Write a file so that a crash never leaves half of it: the data goes to
-/// `<name>.tmp`, then the temporary file replaces the old one.
-pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
-    if let Some(dir) = path.parent()
-        && !dir.as_os_str().is_empty()
-    {
-        std::fs::create_dir_all(dir)?;
-    }
-    let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".tmp");
-    let tmp = std::path::PathBuf::from(tmp);
-    let res = (|| {
-        let mut f = std::fs::File::create(&tmp)?;
-        f.write_all(data)?;
-        f.sync_all()?;
-        drop(f);
-        std::fs::rename(&tmp, path)
-    })();
-    if res.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    res
-}
+pub use rusty_air_sdr_core::files::{append_line, set_aside, write_atomic};
 
 /// One CSV cell (RFC 4180): quoted only when it holds a delimiter, a quote,
 /// a line break, or a space at either end.
@@ -279,7 +255,7 @@ impl TempDir {
         std::fs::create_dir_all(&p).unwrap();
         TempDir(p)
     }
-    pub fn path(&self) -> &Path {
+    pub fn path(&self) -> &std::path::Path {
         &self.0
     }
 }

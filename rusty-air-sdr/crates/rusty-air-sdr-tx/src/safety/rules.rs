@@ -370,14 +370,7 @@ impl AuditLog {
     pub fn add(&self, e: AuditEntry) {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(p) = &g.1 {
-            use std::io::Write;
-            if let Ok(mut f) = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(p)
-            {
-                let _ = writeln!(f, "{}", audit_line(&e));
-            }
+            let _ = rusty_air_sdr_core::files::append_line(p, audit_line(&e).as_bytes());
         }
         g.0.push_back(e);
         while g.0.len() > 1000 {

@@ -60,7 +60,7 @@ pub fn reading(ctx: &egui::Context) -> bool {
     shared(ctx).lock().unwrap_or_else(|e| e.into_inner()).reading
 }
 
-fn read(ctx: &egui::Context, say: bool, list: fn() -> Vec<OutputDevice>) {
+pub(crate) fn read(ctx: &egui::Context, say: bool, list: fn() -> Vec<OutputDevice>) {
     let sh = shared(ctx);
     {
         let mut g = sh.lock().unwrap_or_else(|e| e.into_inner());
@@ -174,7 +174,13 @@ pub fn find_button(ui: &mut Ui, size: Option<egui::Vec2>) {
         Some(s) => ui.add_enabled_ui(!busy, |ui| {
             ui.add_sized(s, egui::Button::new(egui::RichText::new(text).size(16.0)))
         }).inner,
-        None => ui.add_enabled(!busy, egui::Button::new(text)),
+        None => {
+            // as wide with either text: the left panel is as wide as this row, and the spectrum moved with it
+            let font = egui::TextStyle::Button.resolve(ui.style());
+            let w = ui.painter().layout_no_wrap("Find devices".to_owned(), font, egui::Color32::PLACEHOLDER).size().x;
+            let min = egui::vec2(w + 2.0 * ui.spacing().button_padding.x, 0.0);
+            ui.add_enabled(!busy, egui::Button::new(text).min_size(min))
+        }
     };
     if r.on_hover_text("Read the list of sound outputs again (a cable or card added since)")
         .clicked()

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
+use super::writer::Job;
 use super::*;
+use crate::wav::nth_path;
 
 /// The text of a `.sigmf-meta` file.
 pub fn sigmf_meta(i: &SigmfInfo) -> String {
@@ -35,9 +37,19 @@ pub fn sigmf_meta(i: &SigmfInfo) -> String {
     if !i.datetime.is_empty() {
         cap.insert("core:datetime".into(), i.datetime.clone().into());
     }
+    let mut caps = vec![Value::Object(cap)];
+    for r in &i.resumed {
+        let mut c = Map::new();
+        c.insert("core:sample_start".into(), r.sample_start.into());
+        if r.center > 0.0 {
+            c.insert("core:frequency".into(), r.center.into());
+        }
+        c.insert("core:datetime".into(), r.datetime.clone().into());
+        caps.push(Value::Object(c));
+    }
     let mut root = Map::new();
     root.insert("global".into(), Value::Object(g));
-    root.insert("captures".into(), json!([cap]));
+    root.insert("captures".into(), Value::Array(caps));
     let mut ann = Vec::new();
     if i.samples > 0 {
         ann.push(json!({"core:sample_start": 0, "core:sample_count": i.samples}));
@@ -49,7 +61,8 @@ pub fn sigmf_meta(i: &SigmfInfo) -> String {
 /// Writes `<stem>.sigmf-meta` beside `data`. When `data` is not itself a
 /// `.sigmf-data` file, the meta names it in `core:dataset`. No second data
 /// file is made (B7: a `.sigmf-data` link beside a `.cs8` file showed as
-/// two files of the same size).
+/// two files of the same size). An older meta file is replaced as a whole: it
+/// stays when the new one cannot be written.
 pub fn write_sigmf_beside(data: &Path, mut info: SigmfInfo) -> std::io::Result<PathBuf> {
     let meta = data.with_extension("sigmf-meta");
     if !is_sigmf_data(data) {
@@ -58,8 +71,15 @@ pub fn write_sigmf_beside(data: &Path, mut info: SigmfInfo) -> std::io::Result<P
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
     }
-    std::fs::write(&meta, sigmf_meta(&info))?;
-    Ok(meta)
+    let part = data.with_extension("sigmf-meta.part");
+    let r = std::fs::write(&part, sigmf_meta(&info))
+        // a full storage must not replace the good file
+        .and_then(|()| crate::storage::check(&part))
+        .and_then(|()| std::fs::rename(&part, &meta));
+    if r.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    r.map(|()| meta)
 }
 
 fn is_sigmf_data(p: &Path) -> bool {
@@ -256,6 +276,7 @@ impl IqRecorder {
             shared: Arc::default(),
             stop: Arc::default(),
             thread: None,
+            clock: crate::pause::now,
         }
     }
 
@@ -282,11 +303,14 @@ impl IqRecorder {
         };
         // with SigMF on, only the SigMF pair is written (B7)
         let path = &data_path(path, o.sigmf);
+        // two starts in one second have the same name: both recordings stay
+        let taken = |p: &PathBuf| p.exists() || (o.sigmf && p.with_extension("sigmf-meta").exists());
+        let path = &(1..).map(|n| nth_path(path, n)).find(|p| !taken(p)).unwrap_or_else(|| path.clone());
         if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
             std::fs::create_dir_all(dir).map_err(|e| format!("cannot create the folder: {e}"))?;
         }
         let writer = IqWriter::create(path, f)
-            .map_err(|e| format!("cannot create {}: {e}", path.display()))?;
+            .map_err(|e| crate::storage::cannot_create(path, &e))?;
         while self.rx.try_recv().is_ok() {}
         let sh = &self.shared;
         sh.queued.store(0, Ordering::Relaxed);
@@ -300,16 +324,19 @@ impl IqRecorder {
         };
         self.stop.store(false, Ordering::Relaxed);
         sh.active.store(true, Ordering::Release);
-        let (rx, shared, stop, path) = (
-            self.rx.clone(),
-            sh.clone(),
-            self.stop.clone(),
-            path.to_path_buf(),
-        );
-        let when = Utc::now().iso();
+        let job = Job {
+            w: writer,
+            rx: self.rx.clone(),
+            shared: sh.clone(),
+            stop: self.stop.clone(),
+            path: path.to_path_buf(),
+            o,
+            when: Utc::now().iso(),
+            clock: self.clock,
+        };
         let th = std::thread::Builder::new()
             .name("rusty-air-sdr-iqrec".into())
-            .spawn(move || writer_loop(writer, rx, shared, stop, path, o, when))
+            .spawn(move || job.run())
             .map_err(|e| format!("cannot start the writer thread: {e}"))?;
         self.thread = Some(th);
         Ok(())
@@ -345,102 +372,4 @@ impl Drop for IqRecorder {
     fn drop(&mut self) {
         self.stop();
     }
-}
-
-fn writer_loop(
-    mut w: IqWriter,
-    rx: Receiver<Blk>,
-    shared: Arc<Shared>,
-    stop: Arc<AtomicBool>,
-    path: PathBuf,
-    o: IqRecOptions,
-    when: String,
-) {
-    let bps = o.format.bytes_per_sample() as u64;
-    let (mut rate, mut center) = (0.0f64, 0.0f64);
-    let mut error = String::new();
-    let mut cap = false;
-    let set = |f: &dyn Fn(&mut IqRecStats)| {
-        f(&mut shared.stats.lock().unwrap_or_else(|e| e.into_inner()))
-    };
-    loop {
-        let stopping = stop.load(Ordering::Relaxed);
-        let b = match rx.recv_timeout(Duration::from_millis(20)) {
-            Ok(b) => b,
-            Err(_) if stopping => break,
-            Err(_) => continue,
-        };
-        shared
-            .queued
-            .fetch_sub(std::mem::size_of_val(&b.samples[..]), Ordering::Relaxed);
-        if !error.is_empty() || cap {
-            continue; // the recording has ended: empty the queue
-        }
-        if rate == 0.0 {
-            rate = b.rate;
-            center = b.center;
-        } else if (b.rate - rate).abs() > 1e-6 * rate {
-            error = "the sample rate changed: the recording ends here".into();
-            shared.active.store(false, Ordering::Release);
-            continue;
-        }
-        let room = o.max_bytes.saturating_sub(w.samples_written() * bps) / bps;
-        let n = (b.samples.len() as u64).min(room) as usize;
-        if let Err(e) = w.write(&b.samples[..n]) {
-            error = format!("cannot write (disk full?): {e}");
-            shared.active.store(false, Ordering::Release);
-        }
-        if n < b.samples.len() {
-            cap = true;
-            shared.active.store(false, Ordering::Release);
-        }
-        let (written, q) = (
-            w.samples_written(),
-            shared.queued.load(Ordering::Relaxed) as u64,
-        );
-        set(&|s| {
-            s.seconds = if rate > 0.0 {
-                written as f64 / rate
-            } else {
-                0.0
-            };
-            s.bytes = written * bps + q / 8 * bps;
-            s.rate = rate;
-            s.center = center;
-            s.cap_reached = cap;
-        });
-        if stopping && rx.is_empty() {
-            break;
-        }
-    }
-    let samples = w.samples_written();
-    if let Err(e) = w.finish()
-        && error.is_empty()
-    {
-        error = format!("cannot write: {e}");
-    }
-    if o.sigmf {
-        let info = SigmfInfo {
-            format: Some(o.format),
-            rate,
-            center,
-            datetime: when,
-            samples,
-            description: o.description.clone(),
-            hw: o.hw.clone(),
-            position: o.position,
-            ..Default::default()
-        };
-        if let Err(e) = write_sigmf_beside(&path, info)
-            && error.is_empty()
-        {
-            error = format!("cannot write the SigMF file: {e}");
-        }
-    }
-    shared.active.store(false, Ordering::Release);
-    set(&|s| {
-        s.bytes = samples * bps;
-        s.error = error.clone();
-        s.active = false;
-    });
 }

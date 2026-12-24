@@ -140,7 +140,7 @@ impl SatnogsPanel {
             return;
         }
         let _ = std::fs::create_dir_all(&self.dir);
-        match std::fs::write(self.dir.join(name), text) {
+        match rusty_air_sdr_store::util::write_atomic(&self.dir.join(name), text.as_bytes()) {
             Ok(()) => {
                 self.load_cache();
                 self.note = format!("Imported. {} transmitters, {} satellites with elements.", self.all.len(), self.sats.len());

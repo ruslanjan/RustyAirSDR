@@ -22,6 +22,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 mod recorder;
+mod writer;
 
 pub use recorder::{
     data_path, expand_pattern, extension, iq_file_name, sigmf_meta, write_sigmf_beside,
@@ -60,6 +61,16 @@ pub struct SigmfInfo {
     pub hw: String,
     /// core:geolocation (only when the user allows it).
     pub position: Option<(f64, f64)>,
+    /// One more capture for each pause.
+    pub resumed: Vec<Resumed>,
+}
+
+/// Where a recording goes on after a pause (see [`crate::pause`]).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Resumed {
+    pub sample_start: u64,
+    pub datetime: String,
+    pub center: Hz,
 }
 
 /// The settings of one IQ recording.
@@ -92,6 +103,8 @@ pub struct IqRecStats {
     pub cap_reached: bool,
     pub rate: f64,
     pub center: Hz,
+    /// Seconds in which the app was paused, so that nothing was recorded.
+    pub paused: f64,
     /// Why the recording ended by itself.
     pub error: String,
 }
@@ -124,6 +137,7 @@ pub struct IqRecorder {
     shared: Arc<Shared>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
+    clock: crate::pause::Clock,
 }
 
 #[cfg(test)]

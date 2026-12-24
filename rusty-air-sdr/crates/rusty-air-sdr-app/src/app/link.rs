@@ -4,7 +4,7 @@
 //! The app's side of the engine: start it, send it each setting once per
 //! change, and read its latest state. The app never waits on the engine.
 
-use super::{CENTER_PERIOD, DECODES_PER_FRAME, DEVICE_PERIOD, GRACE, RustyAirSdrApp, SPECTRUM_FPS, Sent, TEXT_PER_FRAME, central};
+use super::{CENTER_PERIOD, DECODES_PER_FRAME, DEVICE_PERIOD, GRACE, RustyAirSdrApp, SPECTRUM_FPS, Sent, TEXT_PER_FRAME, central, begun::Begun};
 use crate::engine_slot::EngineSlot;
 use rusty_air_sdr_core::SourceKind;
 use rusty_air_sdr_engine::{Command, EngineConfig, Snapshot};
@@ -33,6 +33,7 @@ impl RustyAirSdrApp {
             unpaced: false,
         };
         self.engine = EngineSlot::spawn(cfg, start_now);
+        self.begun = (start_now && self.engine.is_ok()).then(Begun::now);
         self.tune_seq = 0;
         self.sent = Sent {
             source: Some(source),
@@ -173,11 +174,12 @@ impl RustyAirSdrApp {
         self.apply_source();
         if self.source_error.is_none() {
             self.sync();
-            self.send(Command::Start);
+            self.begun = self.send(Command::Start).then(Begun::now);
         }
     }
 
     pub(super) fn stop(&mut self) {
+        self.begun = None;
         self.send(Command::Stop);
     }
 
@@ -294,6 +296,9 @@ impl RustyAirSdrApp {
             }
             self.follow_amp(&snap);
             self.snap = snap;
+            if self.begun.as_mut().is_some_and(|b| b.answered(&self.snap)) {
+                self.begun = None;
+            }
             if self.sent.server.as_mut().is_some_and(|p| p.heard(&self.snap))
                 && self.sent.server.take().is_some_and(|p| p.is_in(&self.s.source))
             {
@@ -322,6 +327,7 @@ impl RustyAirSdrApp {
         } else if had_engine {
             // the engine failed just now: show it as stopped
             self.snap = Arc::new(Snapshot::default());
+            self.begun = None;
         }
     }
 

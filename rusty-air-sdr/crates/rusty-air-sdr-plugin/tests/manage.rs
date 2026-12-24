@@ -40,9 +40,22 @@ fn the_state_file_keeps_safe_mode_and_the_disabled_plugins() {
     // A file that is not correct gives safe mode: the disabled list is not known.
     std::fs::write(State::path(&t.0), "safe_mode = [").unwrap();
     assert_eq!(State::load(&t.0), State { safe_mode: true, disabled: vec![] });
+    // The damaged file is kept when a change replaces it.
+    State::default().save(&t.0).unwrap();
+    assert_eq!(std::fs::read_to_string(t.0.join("state.toml.corrupt")).unwrap(), "safe_mode = [");
     // Ids that are not correct are ignored.
     std::fs::write(State::path(&t.0), "disabled = [\"ok_1\", \"../x\", \"\"]").unwrap();
     assert_eq!(State::load(&t.0).disabled, ["ok_1"]);
+}
+
+#[test]
+fn a_state_file_that_cannot_be_read_is_not_replaced() {
+    let t = TempDir::new("state-unread");
+    // a folder cannot be read as a file
+    std::fs::create_dir_all(State::path(&t.0)).unwrap();
+    assert!(State::load(&t.0).safe_mode);
+    assert!(State::default().save(&t.0).is_err());
+    assert!(State::path(&t.0).is_dir());
 }
 
 #[test]

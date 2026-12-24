@@ -97,6 +97,8 @@ pub(crate) struct PluginsPanel {
     /// The user plugin folder; None when the machine has none.
     user: Option<PathBuf>,
     pub(super) state: State,
+    /// The state file was there at the start but could not be read.
+    unread: bool,
     pub(super) list: Vec<Row>,
     /// Read the folders again before the next frame.
     stale: bool,
@@ -112,7 +114,8 @@ impl PluginsPanel {
 
     pub(super) fn with_dir(user: Option<PathBuf>) -> Self {
         let state = user.as_deref().map(State::load).unwrap_or_default();
-        PluginsPanel { user, state, list: Vec::new(), stale: true, note: String::new(), confirm: None }
+        let unread = user.as_deref().is_some_and(|d| State::read(d).is_err());
+        PluginsPanel { user, state, unread, list: Vec::new(), stale: true, note: String::new(), confirm: None }
     }
 
     pub(super) fn refresh(&mut self, set: Option<&PluginSet>) {
@@ -120,20 +123,37 @@ impl PluginsPanel {
         self.stale = false;
     }
 
+    /// Before a change: a state file that could not be read at the start may
+    /// be free now, and then its list of disabled plugins is the right one.
+    fn read_again(&mut self) {
+        if self.unread
+            && let Some(Ok(s)) = self.user.as_deref().map(State::read)
+        {
+            self.state = s;
+            self.unread = false;
+        }
+    }
+
     fn save_state(&mut self) {
         let Some(dir) = &self.user else { return };
         self.note = match self.state.save(dir) {
-            Ok(()) => "Saved. The change has an effect at the next start of the program.".into(),
+            Ok(()) => {
+                // a damaged file is replaced now
+                self.unread = false;
+                "Saved. The change has an effect at the next start of the program.".into()
+            }
             Err(e) => format!("Could not save the plugin state: {e}"),
         };
     }
 
     pub(super) fn set_safe_mode(&mut self, on: bool) {
+        self.read_again();
         self.state.safe_mode = on;
         self.save_state();
     }
 
     pub(super) fn set_enabled(&mut self, id: &str, on: bool) {
+        self.read_again();
         self.state.set_enabled(id, on);
         self.save_state();
     }
@@ -232,6 +252,7 @@ impl Panel for PluginsPanel {
             }
             if ui.button("Refresh").clicked() {
                 self.state = State::load(&user);
+                self.unread = State::read(&user).is_err();
                 self.stale = true;
                 crate::notice::show(ui.ctx(), "Read the plugin folder again");
             }
@@ -240,6 +261,9 @@ impl Panel for PluginsPanel {
                 self.set_safe_mode(safe);
             }
         });
+        if self.unread {
+            ui.label("The file state.toml could not be read, so it is not known which plugins are off. Safe mode is on until then: press Refresh to read it again.");
+        }
         if !self.note.is_empty() {
             ui.label(&self.note);
         }

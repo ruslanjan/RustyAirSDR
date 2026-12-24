@@ -10,6 +10,7 @@
 
 pub mod device;
 pub mod out_ring;
+mod pause;
 pub mod wav;
 
 pub use device::{AudioOutput, OutputCtl, OutputDevice, output_devices};
@@ -17,6 +18,7 @@ pub use device::{AudioOutput, OutputCtl, OutputDevice, output_devices};
 pub use rusty_air_sdr_dsp::cleanup;
 pub use wav::{WavAudio, WavWriter, read_wav, wav_info};
 pub mod recorder;
+pub mod storage;
 pub mod timefmt;
 
 pub use cleanup::{

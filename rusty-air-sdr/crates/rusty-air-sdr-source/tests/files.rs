@@ -333,6 +333,11 @@ fn sigmf_files() {
     )
     .unwrap();
     assert!(IqFileSource::open(d.join("lonely.sigmf-meta"), &FileOptions::default()).is_err());
+    // an empty meta file (full storage): the name has the rate
+    let named = d.join("x_100.000MHz_2.4Msps_.sigmf-data");
+    std::fs::copy(&data, &named).unwrap();
+    std::fs::write(named.with_extension("sigmf-meta"), "").unwrap();
+    assert_eq!(IqFileSource::open(&named, &FileOptions::default()).unwrap().sample_rate(), 2.4e6);
     std::fs::write(d.join("orphan.sigmf-data"), [0u8; 4]).unwrap();
     assert!(IqFileSource::open(d.join("orphan.sigmf-data"), &FileOptions::default()).is_err());
     std::fs::remove_dir_all(d).ok();

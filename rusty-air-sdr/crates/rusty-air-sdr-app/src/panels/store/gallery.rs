@@ -4,14 +4,14 @@
 //! `store_gallery`: the Images window, as the C++ picture gallery
 //! (app/panels/gallery_ui.cpp). Each picture that a receiver finishes
 //! (weather satellite, fax, SSTV, HamDRM ...) goes to `<data folder>/images/`
-//! with an index, and the oldest pictures go when the folder is larger than
+//! with an index (on Android the pictures go to `Download/RustyAirSDR/Images`), and the oldest pictures go when the folder is larger than
 //! the limit. The window shows the list with thumbnails and one picture
 //! with simple corrections.
 //!
 //! All file work is on one thread (`gallery_io`). The check for finished
 //! pictures runs two times per second and compares pointers only.
 
-use super::gallery_io::{Done, Job, Pixels, Worker};
+use super::gallery_io::{Dirs, Done, Job, Pixels, Worker};
 use super::*;
 use egui::{TextureHandle, TextureOptions, vec2};
 use rusty_air_sdr_core::ImageOut;
@@ -51,6 +51,10 @@ struct View {
 
 pub(super) struct GalleryPanel {
     sh: Sh,
+    /// Tests: the shared folder.
+    pub(super) shared: Option<PathBuf>,
+    /// The pictures of an older version were sent to the shared folder.
+    moved: bool,
     pub(super) index: Option<Index>,
     tracker: Tracker,
     last_check: Option<Instant>,
@@ -62,6 +66,8 @@ pub(super) struct GalleryPanel {
     pub(super) selected: Option<String>,
     view: Option<View>,
     view_asked: Option<String>,
+    /// The picture of the viewer whose file could not be read.
+    pub(super) unreadable: Option<String>,
     zoom: f32,
     fit: bool,
     pub(super) undo: Option<(Item, usize, Instant)>,
@@ -72,6 +78,8 @@ impl GalleryPanel {
     pub(super) fn new(sh: Sh) -> Self {
         GalleryPanel {
             sh,
+            shared: None,
+            moved: false,
             index: None,
             tracker: Tracker::default(),
             last_check: None,
@@ -83,6 +91,7 @@ impl GalleryPanel {
             selected: None,
             view: None,
             view_asked: None,
+            unreadable: None,
             zoom: 1.0,
             fit: true,
             undo: None,
@@ -90,13 +99,20 @@ impl GalleryPanel {
         }
     }
 
-    fn dir(&self) -> PathBuf {
-        self.sh.borrow_mut().root().join("images")
+    pub(super) fn dir(&self) -> Dirs {
+        let shared = self.shared.clone().or_else(crate::filedlg::shared_dir);
+        Dirs { own: self.sh.borrow_mut().root().join("images"), shared: shared.map(|d| d.join("Images")) }
     }
 
     pub(super) fn index(&mut self) -> &mut Index {
         if self.index.is_none() {
-            self.index = Some(Index::load(&self.dir()));
+            self.index = Some(Index::load(&self.dir().own));
+        }
+        // once there is a shared folder: at the first look, or later when the user allows the access
+        if !self.moved && self.dir().shared.is_some() {
+            self.moved = true;
+            let (dir, items) = (self.dir(), self.index.as_ref().map_or(Vec::new(), |i| i.items.clone()));
+            self.worker.send(Job::Share { dir, items });
         }
         self.index.get_or_insert_with(Index::default)
     }
@@ -108,6 +124,7 @@ impl GalleryPanel {
 
     /// Keep a finished picture of a receiver.
     pub(super) fn keep(&mut self, img: &Arc<ImageOut>, how: Keep, source: &str, now_ms: i64) {
+        crate::filedlg::ask_shared_dir();
         let dir = self.dir();
         let ix = self.index();
         let old = match &how {
@@ -156,8 +173,15 @@ impl GalleryPanel {
                 self.save_index();
             }
             Done::KeepFailed(id, why) => {
-                self.index().remove(&id);
+                // a picture that did not grow: its earlier file is still there
+                if self.index().find(&id).is_some_and(|i| i.bytes == 0) {
+                    self.index().remove(&id);
+                }
                 self.status = why;
+            }
+            Done::ViewFailed(id, why) => {
+                log::warn!("{why}");
+                self.unreadable = Some(id);
             }
             Done::Thumb(id, px) => self.new_thumbs.push((id, px)),
             Done::View(id, px) => {
@@ -227,7 +251,7 @@ impl GalleryPanel {
             };
             ui.label(format!("{n} pictures, {:.1} MB", total as f64 / 1_048_576.0));
             if ui.small_button("Open folder").clicked()
-                && let Err(e) = crate::widgets::codecs::open_folder(&self.dir())
+                && let Err(e) = crate::widgets::codecs::open_folder(self.dir().pictures())
             {
                 self.status = e;
             }
@@ -341,7 +365,7 @@ impl GalleryPanel {
             if ui.small_button("Save original…").on_hover_text("The picture file as received, in full size").clicked()
                 && let Some(to) = crate::filedlg::FileDialog::new().set_title("Save the picture").set_file_name(&name).add_filter("PNG", &["png"]).save_file()
             {
-                let from = self.dir().join(it.file());
+                let from = self.dir().picture(it);
                 self.worker.send(Job::Copy { from, to });
             }
             if ui.small_button("Delete").on_hover_text("Delete this picture (Undo for a few seconds)").clicked() {
@@ -357,6 +381,7 @@ impl GalleryPanel {
         };
         if self.view.as_ref().is_none_or(|v| v.id != it.id) && self.view_asked.as_deref() != Some(it.id.as_str()) && it.bytes > 0 {
             self.view_asked = Some(it.id.clone());
+            self.unreadable = None;
             let dir = self.dir();
             self.worker.send(Job::View { dir, item: it.clone(), max_side });
         }
@@ -366,7 +391,11 @@ impl GalleryPanel {
         });
         self.tools_ui(ui, &it);
         let Some(tex) = self.view.as_ref().filter(|v| v.id == it.id).and_then(|v| v.tex.clone()) else {
-            ui.weak("Reading the picture …");
+            if self.unreadable.as_ref() == Some(&it.id) {
+                ui.label("The picture file is not there, or the app may not read it. Delete removes the picture from this list.");
+            } else {
+                ui.weak("Reading the picture …");
+            }
             return;
         };
         let size = tex.resolution_vec2();

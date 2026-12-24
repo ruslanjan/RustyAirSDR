@@ -10,16 +10,16 @@
 //! clean-up chain first (`AudioRecOptions::cleanup`).
 
 use crate::cleanup::{CleanupChain, CleanupSettings};
+use crate::storage;
 use crate::wav::nth_path;
 use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
-use rusty_air_sdr_core::AudioBlock;
 use rusty_air_sdr_engine::{Tap, TapCtx, TapEvent, TapMask};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Audio blocks the queue holds (about 10 s of 20 ms blocks).
 const QUEUE_BLOCKS: usize = 512;
@@ -65,6 +65,8 @@ pub struct AudioRecStats {
     pub gate_open: bool,
     /// Frames lost because the writer could not keep up.
     pub dropped: u64,
+    /// Seconds in which the app was paused, so that nothing was recorded.
+    pub paused: f64,
     /// Why it ended by itself.
     pub error: String,
 }
@@ -104,26 +106,6 @@ impl Tap for AudioRecTap {
         let frames = (st.len() / 2) as u64;
         if let Err(TrySendError::Full(_)) = self.tx.try_send(Block { rate: a.rate, st }) {
             self.shared.dropped.fetch_add(frames, Ordering::Relaxed);
-        }
-    }
-}
-
-/// An audio block as interleaved stereo; NaN becomes 0.
-pub fn to_stereo(a: &AudioBlock) -> Vec<f32> {
-    let clean = |x: f32| if x.is_finite() { x } else { 0.0 };
-    match a.channels {
-        1 => a
-            .samples
-            .iter()
-            .flat_map(|&x| [clean(x), clean(x)])
-            .collect(),
-        2 => a.samples.iter().map(|&x| clean(x)).collect(),
-        n => {
-            let n = usize::from(n.max(1));
-            a.samples
-                .chunks_exact(n)
-                .flat_map(|f| [clean(f[0]), clean(f[1])])
-                .collect()
         }
     }
 }
@@ -189,12 +171,19 @@ impl AudioRecorder {
         let th = std::thread::Builder::new()
             .name("rusty-air-sdr-rec".into())
             .spawn(move || {
+                let mut synced = Instant::now();
                 loop {
                     let stopping = stop.load(Ordering::Relaxed);
-                    match rx.recv_timeout(Duration::from_millis(20)) {
+                    let (got, paused) = crate::pause::recv(&rx, Duration::from_millis(20), crate::pause::now);
+                    w.paused += paused;
+                    match got {
                         Ok(b) => w.push(b.rate, &b.st),
                         Err(_) if stopping => break,
                         Err(_) => {}
+                    }
+                    if synced.elapsed() >= storage::PERIOD {
+                        w.check_file();
+                        synced = Instant::now();
                     }
                     w.publish(&shared);
                     if w.failed() {
@@ -253,6 +242,7 @@ pub struct RecWriter {
     rate: u32,
     file_n: u32,
     file: Option<Sink>,
+    watch: Option<storage::Watch>,
     path: PathBuf,
     stereo_latched: bool,
     pend: Vec<f32>,
@@ -267,6 +257,7 @@ pub struct RecWriter {
     error: String,
     cleanup: Option<CleanupChain>,
     scratch: Vec<f32>,
+    paused: f64,
 }
 
 impl RecWriter {
@@ -279,6 +270,7 @@ impl RecWriter {
             rate: 0,
             file_n: 0,
             file: None,
+            watch: None,
             stereo_latched: false,
             pend: Vec::new(),
             acc: Vec::new(),
@@ -291,6 +283,7 @@ impl RecWriter {
             error: String::new(),
             cleanup: None,
             scratch: Vec::new(),
+            paused: 0.0,
         }
     }
 
@@ -403,17 +396,25 @@ impl RecWriter {
                 .chunks_exact(2)
                 .any(|f| (f[0] - f[1]).abs() > 1e-3);
         let ch = if stereo { 2 } else { 1 };
-        self.file_n += 1;
-        let p = nth_path(&self.o.format.path(&self.base), self.file_n);
+        let base = self.o.format.path(&self.base);
+        // a file of an earlier recording stays
+        let p = loop {
+            self.file_n += 1;
+            let p = nth_path(&base, self.file_n);
+            if !p.exists() {
+                break p;
+            }
+        };
         match Sink::create(&p, self.rate, ch, self.o.format) {
             Ok(w) => {
                 self.file = Some(w);
+                self.watch = Some(storage::Watch::new(&p));
                 self.stereo_latched |= stereo;
                 self.channels = ch;
                 self.files += 1;
                 self.path = p;
             }
-            Err(e) => self.error = format!("cannot write {}: {e}", p.display()),
+            Err(e) => self.error = storage::cannot_create(&p, &e),
         }
     }
 
@@ -449,6 +450,9 @@ impl RecWriter {
             self.open();
         }
         self.flush_pend();
+        if storage::LATE_ERRORS {
+            self.sync_file();
+        }
         if let Some(f) = self.file.take() {
             let before = f.bytes();
             match f.finish() {
@@ -477,6 +481,7 @@ impl RecWriter {
             channels: self.channels,
             gate_open: self.gate_open,
             dropped: 0,
+            paused: self.paused,
             error: self.error.clone(),
         }
     }
@@ -488,12 +493,15 @@ impl RecWriter {
     }
 }
 
+mod check;
 mod mp3;
 mod options;
 mod sink;
+mod stereo;
 pub use options::audio_file_name;
 pub use mp3::{MP3_KBPS, Mp3Writer, mp3_available};
 pub use sink::AudioFormat;
+pub use stereo::to_stereo;
 use sink::Sink;
 #[cfg(test)]
 mod tests;

@@ -54,12 +54,18 @@ pub(super) fn matches(text: &str, query: &str) -> bool {
 }
 
 /// The rows for `query`, best first: a name that starts with the query is
-/// before a name that only contains it.
+/// before a name that only contains it. A mode is found by its other words too ("WBFM"), as in the mode list: these
+/// come last.
 pub(super) fn filter(items: &[Item], query: &str) -> Vec<Item> {
     let q = query.trim().to_lowercase();
-    let mut v: Vec<&Item> = items.iter().filter(|i| matches(&format!("{} {}", i.kind, i.name), &q)).collect();
-    v.sort_by_key(|i| !i.name.to_lowercase().starts_with(&q));
-    v.into_iter().take(MAX_ROWS).cloned().collect()
+    let rank = |i: &Item| match &i.action {
+        _ if matches(&format!("{} {}", i.kind, i.name), &q) => Some(u8::from(!i.name.to_lowercase().starts_with(&q))),
+        Action::Mode(m) if rusty_air_sdr_modes::registry::info(*m).is_some_and(|d| d.matches(&q)) => Some(2),
+        _ => None,
+    };
+    let mut v: Vec<(u8, &Item)> = items.iter().filter_map(|i| Some((rank(i)?, i))).collect();
+    v.sort_by_key(|(r, _)| *r);
+    v.into_iter().take(MAX_ROWS).map(|(_, i)| i.clone()).collect()
 }
 
 impl RustyAirSdrApp {
@@ -176,5 +182,10 @@ mod tests {
         assert_eq!(names("mode"), ["DMR", "FM broadcast"]);
         assert!(names("zzz").is_empty());
         assert_eq!(names("").len(), 4);
+        // the other names of a mode, after what has the word in its name
+        let mode = |id, name: &str| Item { kind: "Mode", name: name.to_owned(), action: Action::Mode(ModeId(id)) };
+        let items = [mode("fm", "FM broadcast"), mode("nfm", "NFM"), item("Window", "WBFM notes")];
+        let names = |q| filter(&items, q).into_iter().map(|i| i.name).collect::<Vec<_>>();
+        assert_eq!(names("WBFM"), ["WBFM notes", "FM broadcast"]);
     }
 }

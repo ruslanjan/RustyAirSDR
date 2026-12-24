@@ -428,6 +428,12 @@ impl StoreFeed {
         let changed = self.mode.as_deref().is_some_and(|m| m != mode);
         self.mode = Some(mode.to_owned());
         self.hz = hz.is_finite().then_some(hz);
+        // the first start comes before the first tuning: its session gets the mode and the frequency now
+        if let Some(s) = self.cur.as_mut().filter(|s| s.mode.is_empty()) {
+            (s.mode, s.hz) = (mode.to_owned(), self.hz.unwrap_or(0.0));
+            self.shared.send(&self.tx, Msg::Sess(s.clone()));
+            return;
+        }
         if self.running && (changed || self.cur.is_none()) {
             self.end();
             self.begin();

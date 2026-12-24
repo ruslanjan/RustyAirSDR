@@ -28,6 +28,8 @@ pub struct ParamsPanel {
     seen: HashMap<String, String>,
     /// The value in the widget, per key.
     local: HashMap<String, String>,
+    /// Width that the two columns of this mode took, points: in a panel with less, they would lie under the spectrum.
+    two_columns: f32,
 }
 
 impl ParamsPanel {
@@ -40,6 +42,7 @@ impl ParamsPanel {
             self.mode = Some(mode);
             self.seen.clear();
             self.local.clear();
+            self.two_columns = 0.0;
         }
         let mut changed = Vec::new();
         if params.is_empty() {
@@ -51,7 +54,8 @@ impl ParamsPanel {
         }
         egui::ScrollArea::vertical().id_salt("params-scroll").auto_shrink([false, false]).show(ui, |ui| {
             // a phone screen is too narrow for two columns: the name, then the control below it
-            let narrow = super::sheet::area(ui.ctx()).is_some();
+            let room = ui.available_width();
+            let narrow = super::sheet::area(ui.ctx()).is_some() || room < self.two_columns;
             let shown = limit.unwrap_or(params.len()).min(params.len());
             let mut rows = |ui: &mut Ui| {
                 for p in &params[..shown] {
@@ -79,7 +83,11 @@ impl ParamsPanel {
             if narrow {
                 rows(ui);
             } else {
-                egui::Grid::new(("params", mode.0)).num_columns(2).striped(true).show(ui, rows);
+                let took = egui::Grid::new(("params", mode.0)).num_columns(2).striped(true).show(ui, rows).response.rect.width();
+                if took > room + 0.5 {
+                    self.two_columns = took;
+                    ui.ctx().request_repaint();
+                }
             }
             if let Some(l) = limit
                 && params.len() > l

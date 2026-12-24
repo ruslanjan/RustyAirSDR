@@ -128,3 +128,23 @@ fn a_side_panel_that_gave_way_gets_its_width_back() {
     h.run();
     assert!((left(&h) - before).abs() < 2.0, "{before} {}", left(&h));
 }
+
+#[test]
+fn wide_settings_of_a_mode_stay_in_a_narrow_right_panel() {
+    use rusty_air_sdr_core::{Param, ParamKind};
+    for (w, stacked) in [(1024.0, true), (1800.0, false)] {
+        let mut app = new_app();
+        app.s.mode = ModeId("nfm");
+        app.tab = crate::app::Tab::Params;
+        let choice = ParamKind::Choice(["6.25 kHz", "12.5 kHz", "25 kHz"].map(String::from).to_vec());
+        let params = vec![Param::new("bw", "Channel width (of the receiver)", "25 kHz", choice)];
+        app.snap = std::sync::Arc::new(rusty_air_sdr_engine::Snapshot { running: true, mode: Some(ModeId("nfm")), params, ..Default::default() });
+        let mut h = harness(app, vec2(w, 700.0));
+        h.run();
+        h.run();
+        let (name, last) = (h.get_by_label("Channel width (of the receiver)").rect(), h.get_by_label("25 kHz").rect());
+        assert!(last.right() <= w && name.left() > w - 420.0, "{w}: {name:?} {last:?}");
+        assert_eq!(last.top() > name.bottom(), stacked, "{w}: {name:?} {last:?}");
+        assert!(h.get_by_label("Reset this mode").rect().left() > w - if stacked { 304.0 } else { 420.0 }, "not under the spectrum");
+    }
+}

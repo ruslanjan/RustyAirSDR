@@ -130,3 +130,16 @@ fn a_note_with_a_tag_is_saved_as_it_was_typed() {
         let _ = std::fs::remove_dir_all(dir);
     }
 }
+
+#[test]
+fn the_lessons_of_a_first_start_fit_a_phone() {
+    for size in [vec2(320.0, 568.0), vec2(360.0, 780.0), PHONE] {
+        let mut h = harness(new_app(), size);
+        h.state_mut().0.extras.lessons.open = true;
+        h.run();
+        h.run();
+        assert!(h.query_by_label("Get me listening").is_some());
+        let bad = too_wide(&h, size);
+        assert!(bad.is_empty(), "{size:?}: {bad:#?}");
+    }
+}

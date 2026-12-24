@@ -6,6 +6,27 @@ use crate::util::TempDir;
 use rusty_air_sdr_core::ModeId;
 
 #[test]
+fn a_session_that_starts_before_the_first_tuning_gets_its_mode() {
+    let d = TempDir::new("store-first");
+    let store = HistoryStore::open(StoreConfig::new(d.path())).unwrap();
+    let mut tap = store.feed();
+    tap.started();
+    tap.tuned("dmr", 446e6);
+    tap.decode(&Decode::new(ModeId("dmr"), "call"));
+    assert!(store.flush(Duration::from_secs(5)));
+    let s = store.sessions();
+    assert_eq!((s.len(), s[0].mode.as_str(), s[0].hz), (1, "dmr", 446e6));
+    assert!(s[0].active());
+    tap.stopped();
+    assert!(store.flush(Duration::from_secs(5)));
+    let s = store.sessions();
+    assert_eq!(
+        (s.len(), s[0].mode.as_str(), s[0].hz, s[0].decodes),
+        (1, "dmr", 446e6, 1)
+    );
+}
+
+#[test]
 fn tap_sessions_and_decodes() {
     let d = TempDir::new("store");
     let store = HistoryStore::open(StoreConfig::new(d.path())).unwrap();

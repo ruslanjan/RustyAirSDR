@@ -6,11 +6,12 @@
 //! storage is full: only a sync of the file gives the error. So on Android
 //! the recorders sync their files about once per second.
 
+use std::cell::Cell;
 use std::fs::File;
 use std::io::Result;
 use std::path::{Path, PathBuf};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The error of a write can come at a sync only.
 pub const LATE_ERRORS: bool = cfg!(target_os = "android");
@@ -34,20 +35,47 @@ pub struct Watch {
     path: PathBuf,
     /// The file, also under another name.
     file: Option<File>,
+    /// The first look that did not see the file.
+    missed: Cell<Option<Instant>>,
 }
+
+/// A file is gone when it is not seen for this long: Android 10 and older take the shared storage away for a
+/// moment when the user allows the app to use it, and the writes to an open file go on.
+const GONE: Duration = Duration::from_secs(2);
 
 impl Watch {
     pub fn new(path: &Path) -> Watch {
-        Watch { path: path.to_path_buf(), file: File::open(path).ok() }
+        Watch { path: path.to_path_buf(), file: File::open(path).ok(), missed: Cell::new(None) }
     }
 
     /// On a PC a file with a new name is still written. On Android it can be
     /// in the bin of the file manager, so the recording must not go on there.
+    /// An error only after [`GONE`]: call it again and again.
     pub fn check(&self) -> Result<()> {
-        if !matches!(self.path.try_exists(), Ok(false)) || (!cfg!(target_os = "android") && self.has_name()) {
+        if self.sees() {
+            self.missed.set(None);
+            return Ok(());
+        }
+        let first = self.missed.get().unwrap_or_else(Instant::now);
+        self.missed.set(Some(first));
+        if first.elapsed() < GONE {
             return Ok(());
         }
         Err(std::io::Error::other("its file or folder was moved or deleted"))
+    }
+
+    /// The check at the end of a recording: waits for a file that is not seen now, at most for [`GONE`].
+    pub fn check_end(&self) -> Result<()> {
+        while !self.sees() {
+            self.check()?;
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        Ok(())
+    }
+
+    /// The file is there at this moment.
+    pub fn sees(&self) -> bool {
+        !matches!(self.path.try_exists(), Ok(false)) || (!cfg!(target_os = "android") && self.has_name())
     }
 
     #[cfg(unix)]
@@ -134,7 +162,18 @@ mod tests {
         std::fs::rename(&p, &q).unwrap();
         w.check().unwrap();
         std::fs::remove_file(&q).unwrap();
-        assert!(w.check().is_err());
+        // it can come back in a moment
+        w.check().unwrap();
+        assert!(!w.sees());
+        std::fs::write(&p, b"abc").unwrap();
+        w.check_end().unwrap();
+        w.check().unwrap();
+        assert!(w.missed.get().is_none(), "seen again: the time starts over");
+        std::fs::remove_file(&p).unwrap();
+        w.check().unwrap();
+        let t = std::time::Instant::now();
+        assert!(w.check_end().is_err() && w.check().is_err());
+        assert!(t.elapsed() >= super::GONE - std::time::Duration::from_millis(100));
     }
 
     #[test]

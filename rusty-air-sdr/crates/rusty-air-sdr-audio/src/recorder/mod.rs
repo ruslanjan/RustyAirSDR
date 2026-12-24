@@ -454,6 +454,9 @@ impl RecWriter {
             self.sync_file();
         }
         if let Some(f) = self.file.take() {
+            if let Some(Err(e)) = self.watch.as_ref().map(storage::Watch::check_end) {
+                self.error = format!("the recording ended: {e}");
+            }
             let before = f.bytes();
             match f.finish() {
                 Ok(n) => self.closed_bytes += n,

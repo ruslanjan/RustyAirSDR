@@ -134,7 +134,7 @@ impl Job {
                     }
                 }
                 if let Err(e) = r {
-                    let why = if watch.check().is_ok() { "cannot write (disk full?)" } else { "the recording ended" };
+                    let why = if watch.sees() { "cannot write (disk full?)" } else { "the recording ended" };
                     self.fail(&mut error, format!("{why}: {e}"));
                 }
             }
@@ -157,8 +157,14 @@ impl Job {
             *error = format!("cannot write: {e}");
         }
         // no meta file without its samples
+        let there = watch.check_end();
+        if let Err(e) = &there
+            && error.is_empty()
+        {
+            *error = format!("the recording ended: {e}");
+        }
         if self.o.sigmf
-            && watch.check().is_ok()
+            && there.is_ok()
             && let Err(e) = write_sigmf_beside(&self.path, info.clone())
             && error.is_empty()
         {

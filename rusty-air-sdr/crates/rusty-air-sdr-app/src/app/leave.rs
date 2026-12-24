@@ -20,6 +20,7 @@ impl RustyAirSdrApp {
         Work {
             receiving: self.running() || alone || self.sent.begun.is_some(),
             starting: !alone && (self.sent.begun.is_some() || self.snap.starting),
+            waiting: !alone && self.snap.running && self.snap.failed,
             recording: self.recording(),
             transmitting: transmitting.is_some(),
             radio: transmitting.is_some() || !matches!(self.sent.source, None | Some(SourceKind::TestSignal(_) | SourceKind::File { .. })),
@@ -122,5 +123,23 @@ mod tests {
         rx.first().start();
         assert!(rx.work().receiving);
         until(&mut rx, "it gave up", |r| !r.work().any());
+    }
+
+    /// The engine tries again until Stop, so this is work, but nothing is received.
+    #[test]
+    fn a_radio_that_does_not_answer_is_waited_for() {
+        let mut rx = receivers();
+        until(&mut rx, "it receives", |r| r.first().snap.running);
+        rx.stop_all();
+        until(&mut rx, "it stopped", |r| !r.work().any());
+        // a port where nobody listens
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let source = &mut rx.first().s.source;
+        (source.kind, source.rtl_host, source.rtl_port) = (crate::settings::SourceType::RtlTcp, "127.0.0.1".into(), port);
+        rx.first().start();
+        assert_eq!(rx.work().title(), "Starting");
+        until(&mut rx, "it waits", |r| r.work().title() == "Waiting for the radio");
+        rx.stop_all();
+        until(&mut rx, "it stopped again", |r| !r.work().any());
     }
 }

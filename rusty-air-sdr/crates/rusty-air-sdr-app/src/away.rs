@@ -25,6 +25,8 @@ pub struct Work {
     pub receiving: bool,
     /// Each receiver of `receiving` still opens its radio, and can fail.
     pub starting: bool,
+    /// Each receiver of `receiving` lost its radio or did not get it, and tries again.
+    pub waiting: bool,
     pub recording: bool,
     /// A transmission that the user started runs, or waits for its next slot.
     pub transmitting: bool,
@@ -43,6 +45,9 @@ impl Work {
     pub fn title(&self) -> &'static str {
         if self.transmitting {
             return "Transmitting";
+        }
+        if self.receiving && self.waiting {
+            return "Waiting for the radio";
         }
         match (self.receiving, self.recording) {
             (true, true) => "Receiving and recording",
@@ -200,7 +205,10 @@ mod tests {
         f.work = Work { receiving: true, starting: true, ..Work::default() };
         f.step(&mut a, at(5));
         assert_eq!(f.take(), ["Starting"], "the radio can fail to open");
-        f.work.starting = false;
+        (f.work.starting, f.work.waiting) = (false, true);
+        f.step(&mut a, at(7));
+        assert_eq!(f.take(), ["Waiting for the radio"], "nothing answered, the engine tries again");
+        f.work.waiting = false;
         f.step(&mut a, at(10));
         f.step(&mut a, at(20));
         f.work.what = "NFM  145.500 MHz".into();

@@ -285,7 +285,10 @@ impl RustyAirSdrApp {
             let w = ui.available_width() - TOUCH_H - ui.spacing().item_spacing.x;
             ui.vertical(|ui| {
                 ui.set_width(w);
-                ui.add(egui::Label::new(text).wrap());
+                // on a phone on its side a long note would cover the page
+                let screen = ui.ctx().content_rect().size();
+                let h = if screen.x > screen.y { TOUCH_H } else { screen.y * 0.25 };
+                egui::ScrollArea::vertical().id_salt("phone-note").max_height(h).min_scrolled_height(h).show(ui, |ui| ui.add(egui::Label::new(text).wrap()));
             });
             close = ui.add_sized(vec2(TOUCH_H, TOUCH_H), egui::Button::new("OK")).clicked();
         });

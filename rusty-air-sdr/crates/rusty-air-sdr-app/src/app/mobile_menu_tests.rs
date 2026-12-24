@@ -83,3 +83,21 @@ fn a_long_submenu_scrolls_too() {
     h.run();
     assert_eq!(h.state().0.s.mode, end.id);
 }
+
+/// A long note scrolls: on a phone on its side it covered the page.
+#[test]
+fn a_long_note_leaves_the_page_on_the_screen() {
+    let mut h = harness(new_app(), LANDSCAPE);
+    h.run();
+    let text = (0..12).map(|i| format!("recording {i} is not saved")).collect::<Vec<_>>().join("\n");
+    h.state_mut().0.mobile.notice = Some((text, h.ctx.input(|i| i.time)));
+    h.step();
+    h.step();
+    let ok = h.get_by_label("OK").rect();
+    assert!(ok.top() > LANDSCAPE.y * 0.65 && ok.bottom() < LANDSCAPE.y, "{ok:?}");
+    h.get_by_label("OK").click();
+    h.step();
+    h.step();
+    // not by the button: another test can leave a notice of its own
+    assert!(h.query_by_label_contains("recording 0 is not saved").is_none());
+}

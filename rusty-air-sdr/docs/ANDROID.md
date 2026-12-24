@@ -64,7 +64,8 @@ on USB can open:
 
 - `Recordings`: the IQ and audio recordings, `Recordings/Calls/<date>` (Record each call), `Recordings/Scan` and
   `Recordings/SSB conversations`; `Clips`: the audio clips; `Images`: the pictures of **Data > Images**; `Voice`: the calls of the voice monitor.
-- "Save" (exports, pictures, lists) writes into `Download/RustyAirSDR` and shows the path.
+- "Save" (exports, pictures, lists) writes into `Download/RustyAirSDR` and shows the path. An earlier file of the same name stays: the
+  new one gets `_2`, `_3` and so on.
 - **Radio > Open folder** opens the recordings in the file manager. If the phone has none for a folder, the app opens the
   downloads, or copies the path.
 

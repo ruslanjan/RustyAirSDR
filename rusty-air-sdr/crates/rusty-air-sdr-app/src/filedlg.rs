@@ -314,6 +314,16 @@ mod fallback {
         dir: Option<PathBuf>,
     }
 
+    /// A free name for a file that is saved now. No window asks here before a file is replaced, so an earlier one stays; and
+    /// two saves right after each other get two names, also while the first is not written yet.
+    fn new_name(p: &Path) -> PathBuf {
+        static GIVEN: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+        let mut given = GIVEN.lock().unwrap_or_else(|e| e.into_inner());
+        let p = crate::move_files::free_name(p, |p| given.iter().any(|g| g == p));
+        given.push(p.clone());
+        p
+    }
+
     impl FileDialog {
         pub fn new() -> Self {
             Self::default()
@@ -374,12 +384,9 @@ mod fallback {
             };
             // only the last part of the name: the file stays in the folder
             let name = self.file_name.as_deref().and_then(|n| Path::new(n).file_name()).map_or_else(|| "rustyairsdr-file".into(), |n| n.to_owned());
-            let mut p = d.join(name);
-            // a file of another app, or of this app before it was installed again: Android keeps it closed
-            if p.exists() && std::fs::OpenOptions::new().append(true).open(&p).is_err() {
-                p = crate::move_files::free_name(&p);
-            }
-            set_notice(format!("Saved to {}", p.display()));
+            let p = new_name(&d.join(name));
+            // the caller writes the file after this, and says beside its button how that went
+            set_notice(format!("The file goes to {}", p.display()));
             Some(p)
         }
     }
@@ -397,6 +404,12 @@ mod tests {
         let p = FolderDialog::new().in_dir(&dir).set_title("x").add_filter("CSV", &["csv"]).set_file_name("../a/log.csv").save_file().unwrap();
         assert_eq!(p, dir.join("log.csv"));
         assert!(take_notice().unwrap().contains("log.csv"));
+        // the name of a file that is there, or that is being written, is not given again
+        let save = || FolderDialog::new().in_dir(&dir).set_file_name("log.csv").save_file().unwrap();
+        assert_eq!(save(), dir.join("log_2.csv"));
+        std::fs::write(dir.join("log_3.csv"), "the user's").unwrap();
+        assert_eq!(save(), dir.join("log_4.csv"));
+        take_notice();
         assert_eq!(FolderDialog::new().in_dir(&dir).pick_folder().as_deref(), Some(dir.as_path()));
         assert!(FolderDialog::new().in_dir(&dir).pick_file().is_none());
         assert!(take_notice().unwrap().contains("Source"));

@@ -265,7 +265,7 @@ impl RustyAirSdrApp {
         }
     }
 
-    /// The notice of a file dialog of Android ("Saved to ..."), for some seconds.
+    /// The notice of a file dialog of Android ("The file goes to ..."), for some seconds.
     fn notice_line(&mut self, ui: &mut Ui) {
         let now = ui.input(|i| i.time);
         // before the notice: the frame that this asks for shows the notice of the end

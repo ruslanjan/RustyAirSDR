@@ -218,9 +218,32 @@ pub fn take_notice() -> Option<String> {
 }
 
 pub(crate) fn set_notice(text: String) {
+    if let Ok(mut o) = OVER.lock() {
+        o.retain(|t| *t != text);
+    }
     if let Ok(mut n) = NOTICE.lock() {
         *n = Some(text);
     }
+}
+
+/// The last notices that are not true any more: the phone shows a notice for a while.
+static OVER: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Take the notice `text` away, also when it is on the screen of the phone.
+pub(crate) fn end_notice(text: String) {
+    if let Ok(mut n) = NOTICE.lock() {
+        n.take_if(|n| *n == text);
+    }
+    if let Ok(mut o) = OVER.lock() {
+        o.push(text);
+        let old = o.len().saturating_sub(8);
+        o.drain(..old);
+    }
+}
+
+/// [`end_notice`] took this one away.
+pub(crate) fn notice_is_over(text: &str) -> bool {
+    OVER.lock().is_ok_and(|o| o.iter().any(|t| t == text))
 }
 
 /// The files of `dir` whose extension is in `extensions` (lower case, no
@@ -417,5 +440,11 @@ mod tests {
         names.sort();
         assert_eq!(names, ["SDRSharp_IQ.wav", "rusty_air_sdr_nfm_145.500MHz_2.4Msps_1.cs8", "tm.sigmf-meta"]);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_notice_that_is_over_is_known() {
+        super::end_notice("recording 1 ended".into());
+        assert!(super::notice_is_over("recording 1 ended") && !super::notice_is_over("recording 2 ended"));
     }
 }

@@ -6,6 +6,7 @@
 //! silence, Split and Keep recording; Library.
 
 use super::*;
+use std::time::{Duration, Instant};
 
 const TIP_FORMAT: &str = "WAV: 16-bit, large. MP3: small (needs the LAME library, libmp3lame: see Troubleshooting). FM stereo stays stereo.";
 const TIP_CALLS: &str = "Digital voice modes (DMR, P25, NXDN, dPMR, TETRA ...): each call that is heard is saved as its own file (WAV, or MP3 when that is the audio format) with a JSON file of its details, in the folder Calls/<date> of the recordings folder. Calls at the same time (the two DMR time slots) each get their own file. The file name has the time (UTC), the mode, the frequency, the talkgroup and the source. Encrypted calls are not decoded, so not recorded. Without this, the Calls tab saves single calls: Record or Save on a row.";
@@ -17,6 +18,38 @@ const TIP_KEEP: &str = "Audio recording continues when you change the mode or th
 pub(crate) fn pause_text(seconds: f64) -> String {
     let who = if cfg!(target_os = "android") { "Android paused the app" } else { "The app or the computer was paused" };
     format!("{who} for {seconds:.0} s: nothing was recorded in that time.")
+}
+
+/// The error `e` of the IQ (0) or the audio (1) recording, with its name.
+fn error_line(which: usize, e: &str) -> Option<String> {
+    let what = ["The IQ recording", "The audio recording"][which];
+    (!e.is_empty()).then(|| format!("{what}: {e}"))
+}
+
+/// The errors of the IQ and the audio recording that the user was told.
+#[derive(Default)]
+pub(super) struct ErrorsTold {
+    /// Each with the time at which it came.
+    last: [(String, Option<Instant>); 2],
+}
+
+impl ErrorsTold {
+    /// The two end some moments apart when the storage is full, and a notice replaces the one before it: so a new
+    /// error is told together with the other one of the last seconds.
+    const TOGETHER: Duration = Duration::from_secs(5);
+
+    fn next(&mut self, errors: [String; 2], at: Instant) -> Option<String> {
+        let mut new = false;
+        for (last, e) in self.last.iter_mut().zip(errors) {
+            if last.0 != e {
+                new |= !e.is_empty();
+                *last = (e, Some(at));
+            }
+        }
+        let lines = self.last.iter().enumerate().filter(|(_, (_, t))| t.is_some_and(|t| at.saturating_duration_since(t) < Self::TOGETHER));
+        let lines: Vec<String> = lines.filter_map(|(i, (e, _))| error_line(i, e)).collect();
+        new.then(|| lines.join("\n"))
+    }
 }
 
 impl RecorderPanel {
@@ -39,12 +72,9 @@ impl RecorderPanel {
     /// A recording that ended by itself is told once: the Record section can be out of sight.
     pub(super) fn tell_error(&mut self) {
         let now = [self.iq.stats().error, self.audio.stats().error];
-        for (i, what) in ["The IQ recording", "The audio recording"].into_iter().enumerate() {
-            if !now[i].is_empty() && now[i] != self.error_told[i] {
-                crate::filedlg::set_notice(format!("{what}: {}", now[i]));
-            }
+        if let Some(text) = self.errors_told.next(now, Instant::now()) {
+            crate::filedlg::set_notice(text);
         }
-        self.error_told = now;
     }
 
     /// Without "Keep recording", the audio recording ends when the mode or
@@ -212,10 +242,9 @@ impl RecorderPanel {
             ui.add(egui::Label::new(egui::RichText::new(&self.ended).weak()).wrap());
         }
         self.pause_line(ui);
-        for e in [&q.error, &a.error, &self.error] {
-            if !e.is_empty() {
-                ui.colored_label(egui::Color32::LIGHT_RED, e);
-            }
+        let own = Some(self.error.clone()).filter(|e| !e.is_empty());
+        for e in [error_line(0, &q.error), error_line(1, &a.error), own].into_iter().flatten() {
+            ui.colored_label(egui::Color32::LIGHT_RED, e);
         }
         // a touch screen shows no hover text, so the phone app tells the folder here
         if crate::filedlg::files_dir().is_some() {
@@ -283,5 +312,21 @@ mod tests {
             assert!(p.ended.starts_with(word), "{}", p.ended);
         }
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn two_recordings_that_fail_moments_apart_are_both_told() {
+        let mut t = ErrorsTold::default();
+        let t0 = Instant::now();
+        let e = |iq: &str, audio: &str| [iq.to_owned(), audio.to_owned()];
+        assert_eq!(t.next(e("", ""), t0), None);
+        assert_eq!(t.next(e("full", ""), t0).unwrap(), "The IQ recording: full");
+        assert_eq!(t.next(e("full", ""), t0), None, "told once");
+        let both = t.next(e("full", "full"), t0 + Duration::from_millis(700)).unwrap();
+        assert_eq!(both, "The IQ recording: full\nThe audio recording: full");
+        // a new audio recording fails a minute later: the old IQ error is not repeated
+        let later = t0 + Duration::from_secs(60);
+        assert_eq!(t.next(e("full", ""), later), None);
+        assert_eq!(t.next(e("full", "gone"), later).unwrap(), "The audio recording: gone");
     }
 }

@@ -76,7 +76,10 @@ impl Sink {
 
     pub fn write_f32(&mut self, samples: &[f32]) -> Result<()> {
         match self {
-            Sink::Wav(w) => w.write_f32(samples).map_err(|e| e.to_string()),
+            Sink::Wav(w) => w.write_f32(samples).map_err(|e| {
+                w.failed();
+                e.to_string()
+            }),
             Sink::Mp3(w) => w.write_f32(samples).map_err(text),
         }
     }

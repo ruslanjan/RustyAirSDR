@@ -270,6 +270,7 @@ impl RustyAirSdrApp {
         if let Some(n) = crate::picker::copied() {
             ui.weak(copying_text(n));
         }
+        self.mobile.notice.take_if(|n| crate::filedlg::notice_is_over(&n.0));
         if let Some(text) = crate::filedlg::take_notice() {
             self.mobile.notice = Some((text, now));
         }

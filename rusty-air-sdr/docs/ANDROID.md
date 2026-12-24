@@ -102,7 +102,8 @@ nothing runs, the app needs no notification and Android can pause it.
 
 - A transmission that the user started goes on too: a message to its end, a beacon or a contact on Ham > Operate from
   slot to slot until Stop. Push to talk ends when the app leaves the screen.
-- Android 13 and later ask once if the app may show notifications. Without that permission the app runs on too, but
+- Android 13 and later ask if the app may show notifications, at the first start, and again when you left without an
+  answer. Without that permission the app runs on too, but
   only Android's own list of active apps shows it.
 - If Android pauses the app all the same (some phones do, to save the battery), nothing is recorded in that time. The
   app then says for how many seconds, at the bottom of the screen and in the Record section, and the SigMF file gets a new

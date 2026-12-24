@@ -8,7 +8,6 @@ import android.app.DownloadManager;
 import android.app.NativeActivity;
 import android.content.ClipData;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.net.Uri;
@@ -39,8 +38,17 @@ public class MainActivity extends NativeActivity {
     private static final int REQUEST_PICK = 0x5241;
     private static final int REQUEST_STORAGE = 0x5242;
     private static final int REQUEST_NOTIFICATIONS = 0x5243;
+    /** The preference: the user answered the question for the notification permission. */
+    private static final String ANSWERED = "answered_notifications";
+    /** The question comes at most this many times in one run. */
+    private static final int MOST_QUESTIONS = 3;
     /** Most bytes of a picked file (a long IQ recording). */
     private static final long MAX_BYTES = 8L * 1024 * 1024 * 1024;
+
+    /** How often the question for the notification permission came in this run. */
+    private int questions;
+    /** The question is on the screen. */
+    private boolean asking;
 
     private final Object lock = new Object();
     /** A picker is open or its file is being copied. */
@@ -105,22 +113,28 @@ public class MainActivity extends NativeActivity {
 
     /**
      * Android 13 and later show the notification with its Stop button only with a permission. The app asks for it
-     * once, at the first start of the receiver. Without it the app runs on too, but shows no notification.
+     * at the first start of the receiver, and again when the user left without an answer. Without it the app runs on
+     * too, but shows no notification.
      */
     private void askNotifications() {
         if (Build.VERSION.SDK_INT < 33 || !hasWindowFocus()) return;
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return;
-        SharedPreferences p = getPreferences(MODE_PRIVATE);
-        if (p.getBoolean("asked_notifications", false)) return;
-        p.edit().putBoolean("asked_notifications", true).apply();
+        if (getPreferences(MODE_PRIVATE).getBoolean(ANSWERED, false) || asking || questions >= MOST_QUESTIONS) return;
+        asking = true;
+        questions++;
         requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, REQUEST_NOTIFICATIONS);
     }
 
     @Override
     public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(request, permissions, results);
+        if (request != REQUEST_NOTIFICATIONS) return;
+        asking = false;
+        // no results: the question went away without an answer (the user opened another app)
+        if (results.length == 0) return;
+        getPreferences(MODE_PRIVATE).edit().putBoolean(ANSWERED, true).apply();
         // the notification was hidden until now
-        if (request == REQUEST_NOTIFICATIONS) ReceiverService.showAgain();
+        ReceiverService.showAgain();
     }
 
     /**

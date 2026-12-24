@@ -49,6 +49,8 @@ pub struct WavWriter<W: Write + Seek = BufWriter<File>> {
     channels: u16,
     frames: u64,
     since_sync: u64,
+    /// The frames that the storage surely has (`sync_file`).
+    kept: u64,
     buf: Vec<u8>,
 }
 
@@ -64,10 +66,49 @@ impl WavWriter<BufWriter<File>> {
     }
 
     /// [`WavWriter::sync`], and waits until the storage has the data (see [`crate::storage`]).
+    /// After an error the file ends where the storage surely has it, and its header says so.
     pub fn sync_file(&mut self) -> Result<()> {
-        self.sync()?;
-        self.out.get_ref().sync_data()?;
-        Ok(())
+        let r = self.sync().and_then(|()| Ok(self.out.get_ref().sync_data()?));
+        match r {
+            Ok(()) => self.kept = self.frames,
+            Err(_) => self.cut(),
+        }
+        r
+    }
+
+    /// After an error of a write: the same as [`WavWriter::sync_file`] does after its error,
+    /// where the errors come late. Elsewhere the header is true already.
+    pub fn failed(&mut self) {
+        if crate::storage::LATE_ERRORS {
+            self.cut();
+        }
+    }
+
+    /// The last sync, and with it the errors of the storage that come late.
+    pub fn finish_file(mut self) -> Result<()> {
+        if crate::storage::LATE_ERRORS { self.sync_file() } else { self.sync() }
+    }
+
+    /// Ends the file after `kept`. The length that the system gives cannot be used: Android's
+    /// shared storage counts what it took into its cache and lost. This needs no free space.
+    fn cut(&mut self) {
+        let data = self.kept * 2 * u64::from(self.channels);
+        let end = 44 + data;
+        // past the buffer: it can hold sound that has no room
+        let mut f = self.out.get_ref();
+        let r = f
+            .set_len(end)
+            .and_then(|()| f.seek(SeekFrom::Start(0)))
+            .and_then(|_| {
+                let size = data.min(u64::from(u32::MAX - 40)) as u32;
+                f.write_all(&pcm16_header(self.rate, self.channels, size))
+            })
+            .and_then(|()| f.sync_data());
+        // always: what the buffer still writes when it is dropped must not go over the sound
+        let r = f.seek(SeekFrom::Start(end)).and(r);
+        if let Err(e) = r {
+            log::warn!("the end of a WAV file could not be corrected: {e}");
+        }
     }
 }
 
@@ -86,6 +127,7 @@ impl<W: Write + Seek> WavWriter<W> {
             channels,
             frames: 0,
             since_sync: 0,
+            kept: 0,
             buf: Vec::new(),
         })
     }
@@ -387,6 +429,29 @@ mod tests {
         w.write_i16(&[1; 1500]).unwrap(); // more than a second: synced
         let bytes = w.out.get_ref().clone();
         assert_eq!(u32::from_le_bytes(bytes[40..44].try_into().unwrap()), 3000);
+    }
+
+    #[test]
+    fn a_failed_sync_leaves_a_true_header() {
+        let dir = std::env::temp_dir().join(format!("rusty-air-sdr-wav-cut-{}", std::process::id()));
+        let p = dir.join("a.wav");
+        let mut w = WavWriter::create(&p, 1000, 1).unwrap();
+        w.write_i16(&[7; 1500]).unwrap();
+        w.sync_file().unwrap();
+        // this second goes into the cache with a new header, then the sync fails
+        w.write_i16(&[8; 1200]).unwrap();
+        // and this stays in the buffer until the drop
+        w.out.write_all(&[9; 100]).unwrap();
+        w.cut();
+        let bytes = std::fs::read(&p).unwrap();
+        assert_eq!(bytes.len(), 44 + 3000);
+        assert_eq!(u32::from_le_bytes(bytes[40..44].try_into().unwrap()), 3000);
+        assert!(bytes[44..].chunks(2).all(|b| b == [7, 0]));
+        drop(w);
+        let bytes = std::fs::read(&p).unwrap();
+        assert!(bytes[44..3044].chunks(2).all(|b| b == [7, 0]));
+        assert_eq!(wav_info(&p).unwrap().data_len, 3000);
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]

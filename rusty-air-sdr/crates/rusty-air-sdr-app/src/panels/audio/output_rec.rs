@@ -84,7 +84,7 @@ pub(super) struct RecorderPanel {
     /// The seconds of [`Self::paused`] that the user was told.
     pub(super) pause_told: [f64; 2],
     /// The errors of the IQ and the audio recording that the user was told.
-    pub(super) error_told: [String; 2],
+    pub(super) errors_told: super::record_slot::ErrorsTold,
 }
 
 impl RecorderPanel {
@@ -113,7 +113,9 @@ impl RecorderPanel {
         }
         self.error = self.audio.start(&p, o).inspect_err(|e| log::warn!("audio recording: {e}")).err().or(moved).unwrap_or_default();
         self.started = (mode.to_owned(), freq);
-        self.ended.clear();
+        if self.audio.active() && !self.ended.is_empty() {
+            crate::filedlg::end_notice(std::mem::take(&mut self.ended));
+        }
         if let Some(c) = &self.captions {
             c.record_start();
         }

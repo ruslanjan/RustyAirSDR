@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors -->
+<resources>
+    <!-- The changes that the activity takes without a new start (android:configChanges), as the sum of ActivityInfo.CONFIG_*:
+         0x0000ffff  mcc, mnc, locale, touchscreen, keyboard, keyboardHidden, navigation, orientation, screenLayout, uiMode,
+                     screenSize, smallestScreenSize, density, layoutDirection, colorMode, grammaticalGender
+         0x10000000  fontWeightAdjustment
+         0x40000000  fontScale
+         0x80000000  assetsPaths: a new wallpaper or theme colour (Android 12 and later) -->
+    <integer name="config_changes">0xd000ffff</integer>
+</resources>

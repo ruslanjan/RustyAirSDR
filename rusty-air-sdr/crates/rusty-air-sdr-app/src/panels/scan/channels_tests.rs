@@ -35,7 +35,7 @@ fn add_channels_open_by_level_and_mix_by_solo() {
     assert_eq!(last[0].mode.0, "nfm");
     assert!((last[0].freq - 446.1e6).abs() < 1.0);
     assert!(!last[0].play, "closed: not in the mix");
-    assert!(h.query_by_label_contains("446.10000").is_some());
+    assert!(h.query_by_label("446.10000").is_some());
     // the hunt parks on 446.0 MHz: a second channel, open
     sh.get().hunt_open = Some((446.0e6, "nfm".into()));
     h.run();
@@ -250,4 +250,24 @@ fn a_recorder_that_failed_switches_rec_off() {
     p.sync_recorders();
     assert!(p.recording() && p.specs()[0].audio_out.is_some());
     let _ = std::fs::remove_file(dir);
+}
+
+#[test]
+fn what_plus_channel_did_goes_when_it_is_not_true_any_more() {
+    let mut h = harness(Rig::new(Box::new(ChannelsPanel::new(Sh::default()))));
+    h.run();
+    for said in ["446.10000 MHz added", "446.10000 MHz is in the list already"] {
+        h.get_by_label("+ Channel").click();
+        h.run();
+        assert!(h.query_by_label(said).is_some(), "{said}");
+    }
+    h.get_by_label("Remove").click();
+    h.run();
+    assert!(h.query_by_label_contains("in the list already").is_none());
+    h.get_by_label("+ Channel").click();
+    h.run();
+    assert!(h.query_by_label("446.10000 MHz added").is_some());
+    h.state_mut().snap.center += 25e3;
+    h.run();
+    assert!(h.query_by_label_contains("MHz added").is_none(), "another station is tuned");
 }

@@ -200,6 +200,7 @@ impl Worker {
             retune: None,
             station: Station::default(),
             tune_seq: 0,
+            follow_seq: 0,
             last_tuning: None,
             was_reading: false,
             search: finder::Search::new(),
@@ -441,6 +442,7 @@ impl Worker {
     fn apply_retune(&mut self, r: RetuneRequest) {
         self.dirty = true;
         self.tune_seq += 1;
+        self.follow_seq += 1;
         let half = self.rate * 0.45;
         match r {
             RetuneRequest::Offset(o) => self.move_offset(o),

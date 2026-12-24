@@ -249,6 +249,7 @@ pub(crate) struct Worker {
     retune: Option<RetuneRequest>,
     station: Station,
     tune_seq: u64,
+    follow_seq: u64,
     last_tuning: Option<Tuning>,
     was_reading: bool,
     /// The FFT size is automatic (`Command::SetFftSize(0)`), else the size

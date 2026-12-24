@@ -346,6 +346,7 @@ impl Worker {
             tables: self.tables_out.clone(),
             station: self.station.clone(),
             tune_seq: self.tune_seq,
+            follow_seq: self.follow_seq,
             taps: self.tap_names.clone(),
             controls: self.source.as_ref().map(|s| s.controls()),
             adc_peak_db: self

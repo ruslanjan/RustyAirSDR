@@ -260,6 +260,21 @@ fn channels_of_the_scan_page_fit_the_phone() {
     }
 }
 
+/// A recording that ends without a sound: its message comes under the cards.
+fn end_a_recording(h: &mut Harness<'_, State>) {
+    std::sync::Arc::make_mut(&mut h.state_mut().0.snap).running = true;
+    h.run();
+    h.get_all_by_label("Rec").next().unwrap().click_accesskit();
+    h.run();
+    std::sync::Arc::make_mut(&mut h.state_mut().0.snap).running = false;
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while h.query_by_label_contains("No file was saved").is_none() {
+        assert!(std::time::Instant::now() < end);
+        h.step();
+    }
+    h.run();
+}
+
 /// A message makes the page longer than the screen, so a scroll bar comes: no button moves, whatever the height of the phone.
 #[test]
 fn the_scroll_bar_of_a_scan_page_moves_no_button() {
@@ -270,9 +285,7 @@ fn the_scroll_bar_of_a_scan_page_moves_no_button() {
             ["Rec", "Remove", "Raise the squelch", "Mute all"].iter().flat_map(|l| h.get_all_by_label(l).map(|n| n.rect()).collect::<Vec<_>>()).collect()
         };
         let before = rects(&h);
-        h.get_by_label("+ Channel").click(); // the receiver is stopped: "not in the captured band"
-        h.run();
-        assert!(h.query_by_label_contains("not in the captured band").is_some());
+        end_a_recording(&mut h);
         assert_eq!(rects(&h), before, "{height}");
     }
 }
@@ -327,16 +340,28 @@ fn a_message_that_goes_away_at_the_end_of_the_page_moves_no_button() {
             h.run_steps(60);
         };
         let last = |h: &Harness<'_, State>| h.get_all_by_label("Rec").last().unwrap().rect();
-        h.get_by_label("+ Channel").click_accesskit(); // the receiver is stopped: "not in the captured band"
-        h.run();
+        end_a_recording(&mut h);
         scroll(&mut h, -3000.0);
         let before = last(&h);
         h.get_by_label("Hide messages").click_accesskit();
         h.run();
-        assert!(h.query_by_label_contains("not in the captured band").is_none());
+        assert!(h.query_by_label_contains("No file was saved").is_none());
         assert_eq!(last(&h), before, "{size}");
         scroll(&mut h, 3000.0);
         scroll(&mut h, -3000.0);
         assert!(last(&h).top() > before.top() + 40.0, "{size}: no empty space is left");
     }
+}
+
+/// What "+ Channel" did is said beside it: the cards fill the screen.
+#[test]
+fn what_plus_channel_did_is_on_the_screen() {
+    let mut h = harness(app_with_two_channels(), egui::vec2(320.0, 800.0));
+    h.run();
+    let at = h.get_all_by_label("Rec").next().unwrap().rect();
+    h.get_by_label("+ Channel").click(); // the receiver has not run yet
+    h.run();
+    let r = h.get_by_label_contains("MHz not added: press Start first").rect();
+    assert!(r.right() <= 320.0 && r.bottom() < at.top(), "{r:?}");
+    assert_eq!(h.get_all_by_label("Rec").next().unwrap().rect(), at);
 }

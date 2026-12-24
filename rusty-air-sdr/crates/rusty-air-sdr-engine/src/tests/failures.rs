@@ -224,6 +224,7 @@ fn a_tap_can_retune_and_the_ui_sees_it() {
     e.add_tap(tap).unwrap();
     let s = wait_for(&e, 5.0, |s| s.offset == -5000.0);
     assert!(s.tune_seq >= 1);
+    assert_eq!(s.follow_seq, 0, "a tap can go to another station");
 }
 
 #[test]
@@ -285,6 +286,7 @@ fn receiver_retune_requests_and_station() {
     assert!(e.send(Command::Start));
     // the first ask moves the offset, the second the centre (the offset stays)
     let s = wait_for(&e, 5.0, |s| s.tune_seq >= 3);
+    assert_eq!(s.follow_seq, s.tune_seq);
     assert_eq!(s.center, 101e6 - 30_000.0);
     assert!((s.offset - 30_000.0).abs() < 1e-3, "{}", s.offset);
     assert!(s.error.is_none(), "{:?}", s.error);

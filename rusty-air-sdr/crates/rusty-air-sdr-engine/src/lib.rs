@@ -253,9 +253,8 @@ pub struct Snapshot {
     /// [`SPAN_STATUS_AGE`]).
     pub span: Option<SpanStatus>,
     pub error: Option<String>,
-    /// Blocks or decodes dropped because a consumer was slow, since the
-    /// last start, source or mode. A file waits for the sound card (no
-    /// sound is dropped).
+    /// Blocks or decodes dropped because a consumer was slow, since the last start, source or mode.
+    /// A file waits for the sound card (no sound is dropped).
     pub dropped: u64,
     /// True when a file source reached its end (no loop).
     pub finished: bool,
@@ -268,10 +267,11 @@ pub struct Snapshot {
     pub tables: Arc<Vec<Arc<TableOut>>>,
     /// The station that the receivers got.
     pub station: Station,
-    /// Increments each time the engine tuned by itself (a receiver's
-    /// `RxOutput::retune`, or a tap's command): the UI then takes `center`
-    /// and `offset` from the snapshot.
+    /// Increments each time the engine tuned by itself (a receiver's `RxOutput::retune`, or a tap's
+    /// command): the UI then takes `center` and `offset` from the snapshot.
     pub tune_seq: u64,
+    /// The part of `tune_seq` of a receiver that follows its signal (fine tuning of FM broadcast).
+    pub follow_seq: u64,
     /// The names of the taps now in use.
     pub taps: Arc<Vec<String>>,
     /// What the open source can change (None: no source is open).

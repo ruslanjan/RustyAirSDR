@@ -48,8 +48,11 @@ impl RecorderPanel {
     }
 
     /// Without "Keep recording", the audio recording ends when the mode or
-    /// the frequency changes or the receiver stops (as in the C++ app).
-    pub(super) fn keep_or_stop(&mut self, cx: &PanelCtx<'_>) {
+    /// the frequency changes or the receiver stops (as in the C++ app). When
+    /// the receiver follows its signal, as the fine tuning (AFC) of FM
+    /// broadcast does, it is the same station: the recording goes on.
+    /// True when a change ended it: `ended` has the text for the user.
+    pub(super) fn keep_or_stop(&mut self, cx: &PanelCtx<'_>) -> bool {
         self.take_record_iq(cx);
         self.end_iq_with_receiver(cx.snapshot.running);
         use_shared(&mut self.s.dir);
@@ -59,13 +62,33 @@ impl RecorderPanel {
         {
             *d = folder;
         }
-        if !self.audio.active() || self.s.keep {
-            return;
-        }
         let freq = cx.center + cx.offset;
-        if !cx.snapshot.running || cx.mode.0 != self.started.0 || (freq - self.started.1).abs() > 1.0 {
-            self.stop_audio();
+        let snap = cx.snapshot;
+        let followed = std::mem::replace(&mut self.follow_seq, snap.follow_seq) != snap.follow_seq;
+        // not when the user tuned in the same moment
+        if followed && (freq - snap.center - snap.offset).abs() <= 1.0 {
+            self.started.1 = freq;
         }
+        if !self.audio.active() || self.s.keep {
+            return false;
+        }
+        let changed = if cx.mode.0 != self.started.0 {
+            "mode"
+        } else if (freq - self.started.1).abs() > 1.0 {
+            "frequency"
+        } else if cx.snapshot.running {
+            return false;
+        } else {
+            "" // the user pressed Stop
+        };
+        self.stop_audio();
+        let done = self.audio.stats(); // after the stop, which writes what was left
+        if !changed.is_empty() {
+            let file = Path::new(&done.path).file_name().unwrap_or_default().to_string_lossy();
+            let what = if done.files == 0 { "It has no sound, so no file.".into() } else { format!("Saved {file}.") };
+            self.ended = format!("The {changed} changed, so the audio recording ended. {what} To record on after a change, tick Keep recording.");
+        }
+        !changed.is_empty()
     }
 
     /// "… paused …" until the next recording starts.
@@ -185,6 +208,8 @@ impl RecorderPanel {
         }
         if a.active {
             ui.weak(format!("audio {:.1} s, {} files", a.seconds, a.files));
+        } else if !self.ended.is_empty() {
+            ui.add(egui::Label::new(egui::RichText::new(&self.ended).weak()).wrap());
         }
         self.pause_line(ui);
         for e in [&q.error, &a.error, &self.error] {
@@ -209,5 +234,54 @@ impl RecorderPanel {
                 cx.open_panel("audio_recorder");
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rusty_air_sdr_core::ModeId;
+
+    /// One tick of the recorder with the receiver on `freq` in `mode`, after `follow_seq` moves by the receiver.
+    fn tick(p: &mut RecorderPanel, mode: &'static str, freq: f64, follow_seq: u64) {
+        let snap = rusty_air_sdr_engine::Snapshot { running: true, sample_rate: 2.4e6, center: 89.604e6, follow_seq, ..Default::default() };
+        let mut req = crate::panels::Requests::default();
+        p.keep_or_stop(&PanelCtx {
+            snapshot: &snap,
+            new_decodes: &[],
+            new_text: &[],
+            mode: ModeId(mode),
+            center: freq,
+            offset: 0.0,
+            station: &rusty_air_sdr_core::Station::default(),
+            identify: None,
+            identify_all: None,
+            whole_span: false,
+            follow_calls: false,
+            muted: false,
+            source: None,
+            new_memories: &[],
+            requests: &mut req,
+        });
+    }
+
+    /// The fine tuning of FM broadcast moved the frequency some seconds after the start, and the recording ended.
+    #[test]
+    fn fine_tuning_does_not_end_the_recording_but_a_change_does_and_says_so() {
+        let dir = std::env::temp_dir().join(format!("rec-afc-test-{}", std::process::id()));
+        let mut p = RecorderPanel::default();
+        p.s.dir = dir.to_string_lossy().into_owned();
+        for (mode, freq, word) in [("wfm", 90.0e6, "The frequency changed"), ("nfm", 89.604e6, "The mode changed")] {
+            tick(&mut p, "wfm", 89.6e6, 7);
+            p.start_audio("wfm", 89.6e6, &CleanupSettings::default());
+            assert!(p.audio.active() && p.ended.is_empty(), "{}", p.error);
+            tick(&mut p, "wfm", 89.604e6, 8);
+            tick(&mut p, "wfm", 89.604e6, 8);
+            assert!(p.audio.active(), "the receiver moved by itself");
+            tick(&mut p, mode, freq, 9); // also when the receiver moved in the same moment
+            assert!(!p.audio.active());
+            assert!(p.ended.starts_with(word), "{}", p.ended);
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

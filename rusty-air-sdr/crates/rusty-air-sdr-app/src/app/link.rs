@@ -4,20 +4,24 @@
 //! The app's side of the engine: start it, send it each setting once per
 //! change, and read its latest state. The app never waits on the engine.
 
-use super::{CENTER_PERIOD, DECODES_PER_FRAME, DEVICE_PERIOD, GRACE, RustyAirSdrApp, SPECTRUM_FPS, Sent, TEXT_PER_FRAME, central, begun::Begun};
+use super::{CENTER_PERIOD, DECODES_PER_FRAME, DEVICE_PERIOD, GRACE, RustyAirSdrApp, SPECTRUM_FPS, Sent, TEXT_PER_FRAME, central, sent::Begun};
 use crate::engine_slot::EngineSlot;
+use crate::settings::SourceType;
 use rusty_air_sdr_core::SourceKind;
 use rusty_air_sdr_engine::{Command, EngineConfig, Snapshot};
 use std::sync::Arc;
 use std::time::Instant;
 
 impl RustyAirSdrApp {
-    pub(super) fn spawn_engine(&mut self, start_now: bool) {
+    pub(super) fn spawn_engine(&mut self, mut start_now: bool) {
         self.engine.shutdown();
+        self.stop_asked = false;
         let source = match self.s.source.to_kind() {
             Ok(k) => k,
             Err(e) => {
                 self.source_error = Some(e);
+                // the engine needs some source, but it must not play one that the user did not choose
+                start_now = false;
                 SourceKind::TestSignal(self.s.mode)
             }
         };
@@ -33,7 +37,6 @@ impl RustyAirSdrApp {
             unpaced: false,
         };
         self.engine = EngineSlot::spawn(cfg, start_now);
-        self.begun = (start_now && self.engine.is_ok()).then(Begun::now);
         self.tune_seq = 0;
         self.sent = Sent {
             source: Some(source),
@@ -41,6 +44,7 @@ impl RustyAirSdrApp {
             offset: Some(self.s.offset),
             fft: Some(self.s.fft_size),
             server: super::sent::PendingServer::of(&self.s.source),
+            begun: (start_now && self.engine.is_ok()).then(Begun::now),
             audio_device: Some(self.s.audio_device.clone()),
             ..Sent::default()
         };
@@ -89,6 +93,12 @@ impl RustyAirSdrApp {
     }
 
     pub(super) fn send(&mut self, cmd: Command) -> bool {
+        // here, because a panel and the remote control start and stop too
+        match cmd {
+            Command::Start => self.stop_asked = false,
+            Command::Stop => self.stop_asked = true,
+            _ => {}
+        }
         self.poke();
         let gain = match cmd {
             Command::SetGain(g) => Some(g),
@@ -174,17 +184,36 @@ impl RustyAirSdrApp {
         self.apply_source();
         if self.source_error.is_none() {
             self.sync();
-            self.begun = self.send(Command::Start).then(Begun::now);
+            self.sent.begun = self.send(Command::Start).then(Begun::now);
         }
     }
 
+    /// Start, also while a source that failed waits to be opened again: it opens now.
+    pub(super) fn start_again(&mut self) {
+        if self.snap.running {
+            self.stop();
+        }
+        self.start();
+    }
+
     pub(super) fn stop(&mut self) {
-        self.begun = None;
+        self.sent.begun = None;
         self.send(Command::Stop);
+    }
+
+    /// The test signal "of the mode" is that of the mode, also when the source form is not on the screen (another tab
+    /// of the phone, a closed left panel).
+    fn follow_test_signal(&mut self) {
+        let src = &self.s.source;
+        if src.kind == SourceType::TestSignal && src.test_follows_mode && src.test_mode != self.s.mode {
+            self.s.source.test_mode = self.s.mode;
+            self.apply_source();
+        }
     }
 
     /// Send every setting that changed since it was last sent.
     pub(super) fn sync(&mut self) {
+        self.follow_test_signal();
         if !self.engine.is_ok() {
             return;
         }
@@ -295,39 +324,58 @@ impl RustyAirSdrApp {
                 self.sent.offset = Some(snap.offset);
             }
             self.follow_amp(&snap);
+            // the text and the decodes of this frame can still be of the mode before
+            let was = self.snap.mode;
             self.snap = snap;
-            if self.begun.as_mut().is_some_and(|b| b.answered(&self.snap)) {
-                self.begun = None;
+            if self.sent.begun.as_mut().is_some_and(|b| b.answered(&self.snap)) {
+                self.sent.begun = None;
             }
+            let mode = self.snap.mode.unwrap_or(self.s.mode);
+            let switched = was.is_some_and(|m| m != mode);
             if self.sent.server.as_mut().is_some_and(|p| p.heard(&self.snap))
                 && self.sent.server.take().is_some_and(|p| p.is_in(&self.s.source))
             {
                 self.s.source.remember_server(crate::widgets::source::is_network);
             }
             self.keep_channel_in_band();
-            let d = self.engine.take_decodes(DECODES_PER_FRAME);
-            let t = self.engine.take_text(TEXT_PER_FRAME);
+            // at a change of mode the whole backlog: the rest would come as if from the new mode
+            let (max_d, max_t) = if switched { (usize::MAX, usize::MAX) } else { (DECODES_PER_FRAME, TEXT_PER_FRAME) };
+            let d = self.engine.take_decodes(max_d);
+            let t = self.engine.take_text(max_t);
             self.frame_decodes.clear();
             self.frame_text.clear();
             if !self.panels.is_empty() {
                 self.frame_decodes.extend_from_slice(&d);
                 self.frame_text.extend_from_slice(&t);
             }
+            // at a change of mode, what came in the old one (also from its second receiver) stays with it
+            let (before, d): (Vec<_>, Vec<_>) = d.into_iter().partition(|d| switched && d.mode != mode);
+            self.calls.push(&before);
             // a stop, another mode or another frequency: the calls of before are over
             self.calls.scope(self.snap.running, self.snap.mode, self.snap.center + self.snap.offset);
             self.calls.push(&d);
             self.calls.tick(std::time::SystemTime::now());
             self.calls.publish(std::time::SystemTime::now());
+            self.aircraft.feed(&before);
             self.aircraft.feed(&d);
             self.band_scan_tick(&d);
             self.decode_count += d.len() as u64;
             self.decodes.log.set_cap(self.s.prefs.decode_rows());
-            self.decodes.log.extend(d);
-            self.text.push(t);
+            for x in before {
+                self.decodes.log.push_in(x, was.unwrap_or(mode));
+            }
+            for x in d {
+                self.decodes.log.push_in(x, mode);
+            }
+            if switched {
+                self.text.clear();
+            } else {
+                self.text.push(t);
+            }
         } else if had_engine {
             // the engine failed just now: show it as stopped
             self.snap = Arc::new(Snapshot::default());
-            self.begun = None;
+            self.sent.begun = None;
         }
     }
 

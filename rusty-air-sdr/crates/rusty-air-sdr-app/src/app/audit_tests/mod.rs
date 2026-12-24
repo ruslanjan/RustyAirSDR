@@ -68,7 +68,7 @@ fn new_app() -> RustyAirSdrApp {
     }
     let mut app = RustyAirSdrApp::new(&cc, Options { no_engine: !engine, autostart: engine, device: hw::device(), ..Options::default() });
     // AUDIT_FILE=<IQ recording> (AUDIT_MODE=<mode id>): data for the rows of Calls, Decodes, Text...
-    // AUDIT_MODE=<mode id>: that mode instead of FM (its settings on the Receiver tab)
+    // AUDIT_MODE=<mode id>: that mode instead of FM (its settings on the Reception tab)
     if let Ok(m) = std::env::var("AUDIT_MODE") {
         app.s.mode = ModeId(Box::leak(m.into_boxed_str()));
     }
@@ -346,7 +346,7 @@ fn surfaces() -> Vec<Surface> {
     for (n, t) in [
         ("Settings", Tab::Params),
         ("Calls", Tab::Calls),
-        ("Receiver", Tab::Receiver),
+        ("Reception", Tab::Reception),
         ("Decodes", Tab::Decodes),
         ("Text", Tab::Text),
         ("Images", Tab::Images),

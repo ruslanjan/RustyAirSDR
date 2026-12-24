@@ -267,7 +267,14 @@ fn what_plus_channel_did_goes_when_it_is_not_true_any_more() {
     h.get_by_label("+ Channel").click();
     h.run();
     assert!(h.query_by_label("446.10000 MHz added").is_some());
+    // the fine tuning of FM broadcast moves the frequency at once
     h.state_mut().snap.center += 25e3;
     h.run();
-    assert!(h.query_by_label_contains("MHz added").is_none(), "another station is tuned");
+    assert!(h.query_by_label("446.10000 MHz added").is_some(), "there is time to read it");
+    let mut p = ChannelsPanel::new(Sh::default());
+    assert_eq!(p.added_line(0.0, 0.0), None);
+    p.added = (98e6, "added", 5.0);
+    assert!(p.added_line(98.025e6, 12.0).is_some());
+    assert!(p.added_line(98.025e6, 13.5).is_none(), "another station is tuned");
+    assert!(p.added_line(98.0005e6, 60.0).is_some());
 }

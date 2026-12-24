@@ -120,6 +120,15 @@ impl Default for Saved {
     }
 }
 
+impl Saved {
+    /// The radio's own part of a capture (%) when the part set by hand is
+    /// wider: the steps then reach the roll-off of the radio's filter.
+    pub(super) fn keep_over_own(&self, source: Option<&SourceKind>, mode: rusty_air_sdr_core::ModeId) -> Option<f64> {
+        let own = radio_for_source(source.unwrap_or(&SourceKind::TestSignal(mode))).usable_frac * 100.0;
+        (self.keep_pct > own + 0.5).then_some(own)
+    }
+}
+
 /// Bins across the range when the resolution is automatic.
 const AUTO_BINS: f64 = 4000.0;
 /// The time of a pass that the automatic dwell aims at: long enough for

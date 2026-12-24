@@ -11,6 +11,7 @@
 use super::{RustyAirSdrApp, Options};
 use crate::settings::Workspace;
 use crate::tour::{self, TOURS};
+use crate::widgets::long_menu::long_menu;
 use egui::{Color32, Id, Key, LayerId, Order, Rect, RichText, Stroke, Ui, pos2, vec2};
 
 /// Frames that a tour waits for a part of the window to report itself.
@@ -75,7 +76,7 @@ impl RustyAirSdrApp {
 
     /// The entries of Help > Guided tours.
     pub(super) fn tour_items(&mut self, ui: &mut Ui) {
-        ui.menu_button("Guided tours", |ui| {
+        long_menu(ui, "Guided tours", |ui| {
             let mut pick = None;
             if ui.button("The whole window").on_hover_text("The tour of the first start").clicked() {
                 pick = Some(None);

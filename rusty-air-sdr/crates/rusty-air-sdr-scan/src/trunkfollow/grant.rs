@@ -97,7 +97,9 @@ fn is_grant(d: &Decode, proto: Proto) -> bool {
     t.to_ascii_lowercase().contains("grant")
         || (proto == Proto::Mpt1327
             && t == "GTC"
-            && !field(d, &["data"]).is_some_and(|v| matches!(v, "yes" | "true" | "1")))
+            && !["data", "doubtful"]
+                .iter()
+                .any(|k| field(d, &[k]).is_some_and(|v| matches!(v, "yes" | "true" | "1"))))
 }
 
 /// A voice grant from a decode of a control channel mode: the first of
@@ -136,6 +138,7 @@ pub fn grants_from_decode(d: &Decode, plan: &ChannelPlan) -> Vec<GrantEvent> {
             "destination",
             "dst",
             "gssi",
+            "called_id",
             "called",
             "gid",
         ]
@@ -210,8 +213,11 @@ pub fn grants_from_decode(d: &Decode, plan: &ChannelPlan) -> Vec<GrantEvent> {
                 }
             } else if let Ok(n) = ch.parse::<i64>() {
                 g.channel = n;
-                if g.freq_hz <= 0.0 {
-                    g.freq_hz = plan.channel_hz(n);
+                let planned = plan.channel_hz(n);
+                // Motorola Type II: the receiver knows the 800/900 MHz band plans only, so a channel of the user's
+                // plan wins (a VHF or UHF system)
+                if g.freq_hz <= 0.0 || (proto == Proto::MotorolaTypeII && planned > 0.0) {
+                    g.freq_hz = planned;
                 }
             }
         }

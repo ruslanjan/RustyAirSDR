@@ -184,6 +184,8 @@ pub trait VoiceReceiver: Send {
     fn name(&self) -> String;
     /// False: unplugged, stopped or closed.
     fn present(&self) -> bool;
+    /// The radio went away (see `present`) during its calls: forget them.
+    fn lost(&mut self) {}
     /// True when it can decode a control channel.
     fn can_control(&self) -> bool {
         true

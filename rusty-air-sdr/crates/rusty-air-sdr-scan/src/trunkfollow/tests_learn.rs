@@ -205,3 +205,29 @@ fn the_networks_announcement_wins_and_is_read_from_its_decode() {
     f.step(&snap(true), &[voice(1, 1, 1, None)], 1.2);
     assert_eq!(f.learner.freq(700), None);
 }
+
+#[test]
+fn an_estimate_is_corrected_and_one_wrong_match_takes_no_carrier() {
+    let mut f = follower();
+    let mut t = 1.0;
+    let mut call = |f: &mut Follower, ch: i64, hz: f64| {
+        t += 5.0;
+        f.step(&snap(false), &[grant(ch, 1, ch, 7)], t);
+        f.step(&snap(false), &[voice(1, ch, 7, Some(hz))], t + 0.5);
+    };
+    call(&mut f, 5, 425.400e6);
+    call(&mut f, 6, 425.425e6);
+    assert_eq!(f.learner.freq(9), Some((425.500e6, Learnt::Estimated)));
+    // channel 9 is heard off that line
+    call(&mut f, 9, 425.800e6);
+    assert_eq!(f.learner.freq(9), Some((425.800e6, Learnt::Heard)));
+    // one late match of another channel on the carrier of channel 5
+    call(&mut f, 5, 425.400e6);
+    call(&mut f, 11, 425.400e6);
+    assert_eq!(f.learner.freq(5), Some((425.400e6, Learnt::Heard)));
+    assert_ne!(f.learner.freq(11), Some((425.400e6, Learnt::Heard)));
+    // the carrier really is channel 11's: it is heard there again and again
+    call(&mut f, 11, 425.400e6);
+    call(&mut f, 11, 425.400e6);
+    assert_eq!(f.learner.freq(11), Some((425.400e6, Learnt::Heard)));
+}

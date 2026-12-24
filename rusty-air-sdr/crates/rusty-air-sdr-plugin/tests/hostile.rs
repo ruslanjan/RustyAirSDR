@@ -9,7 +9,7 @@ mod common;
 use common::{TempDir, codec_manifest, mode_manifest, wat_plugin};
 use rusty_air_sdr_core::codec::{SpeechCodecs, SpeechDecoder};
 use rusty_air_sdr_core::{Complex32, Receiver, RxOutput};
-use rusty_air_sdr_plugin::{Plugin, WasmReceiver};
+use rusty_air_sdr_plugin::{Kind, Plugin, WasmReceiver};
 use std::sync::Arc;
 
 fn receiver(body: &str) -> (TempDir, WasmReceiver) {
@@ -50,6 +50,17 @@ fn a_loop_without_an_end_is_stopped() {
     assert_eq!(rx.error(), "");
     feed(&mut rx, 16);
     assert!(!rx.error().is_empty());
+}
+
+/// The words for a plugin that stopped come from the program only.
+fn a_running_plugin_cannot_say_that_it_stopped() {
+    let (_t, mut rx) = receiver(
+        r#"(data (i32.const 16) "plugin stopped: no")
+           (func (export "rusty_air_sdr_mode_process") (param i32 i32)
+             (call $status (i32.const 16) (i32.const 18) (i32.const 1) (f32.const 9)))"#,
+    );
+    feed(&mut rx, 16);
+    assert_eq!((rx.error(), rx.status().text.as_str()), ("", "the plugin says: plugin stopped: no"));
 }
 
 fn a_trap_stops_only_the_plugin() {
@@ -249,14 +260,15 @@ fn the_first_folder_wins_and_the_rest_is_reported() {
     assert_eq!(ids, ["one", "two"]);
     assert!(set.plugins[0].dir.starts_with(&a.0));
     let why: Vec<&str> = set.rejected.iter().map(|r| r.why.as_str()).collect();
-    assert_eq!(why.len(), 3, "{why:?}");
+    assert_eq!(why.len(), 4, "{why:?}");
+    assert_eq!((set.rejected[3].kind, why[3]), (Kind::NoPlugin, "there is no plugin.toml file in this folder"));
     assert!(
         why[0].contains("id:")
             && why[1].contains("found before")
-            && why[2].contains("another plugin has the mode id"),
+            && why[2].contains("has the mode id \""),
         "{why:?}"
     );
-    let text = rusty_air_sdr_plugin::report(&set);
+    let text = rusty_air_sdr_plugin::report(&set, &[]);
     assert!(
         text.contains("not used:") && text.contains("modes: two"),
         "{text}"
@@ -265,6 +277,7 @@ fn the_first_folder_wins_and_the_rest_is_reported() {
 
 on_each_runtime!(
     a_loop_without_an_end_is_stopped
+    a_running_plugin_cannot_say_that_it_stopped
     a_trap_stops_only_the_plugin
     a_bad_pointer_to_the_host_stops_the_plugin
     memory_and_output_have_limits

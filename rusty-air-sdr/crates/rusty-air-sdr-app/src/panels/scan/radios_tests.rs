@@ -18,15 +18,13 @@ fn two_receivers_get_roles_and_a_catch_moves_to_the_listener() {
     inventory::report_use(a, Some(&hack), "HackRF One", true);
     inventory::report_use(b, Some(&rtl), "RTL-SDR Blog V4", true);
 
-    let mut rig = Rig::new(Box::new(RadiosPanel::new(Sh::default())));
+    // only these two: the radios plugged into this computer must not come in
+    let mut panel = RadiosPanel::new(Sh::default());
+    panel.looked = true;
+    let mut rig = Rig::new(Box::new(panel));
     rig.source = Some(rtl.clone());
     let mut h = harness(rig);
-    // the radio search runs on a thread; with SoapySDR installed it can
-    // take a second (list waits up to 1.2 s), so step until it is done
-    for _ in 0..70 {
-        h.step();
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    h.run();
     // the receivers report again, as they do while they run
     inventory::report_use(a, Some(&hack), "HackRF One", true);
     inventory::report_use(b, Some(&rtl), "RTL-SDR Blog V4", true);
@@ -37,6 +35,9 @@ fn two_receivers_get_roles_and_a_catch_moves_to_the_listener() {
     assert!(h.query_by_label("Find radios").is_some());
     assert!(h.query_by_label_contains("receiving by this receiver").is_some());
     assert!(h.query_by_label_contains("Radio families").is_some());
+    // each card is a column of its own, so both are on the page and beside each other
+    let (first, second) = (h.get_by_label("HackRF One").rect(), h.get_by_label("RTL-SDR Blog V4").rect());
+    assert!((first.top() - second.top()).abs() < 1.0 && (first.left() - second.left()).abs() < 360.0, "{first:?} {second:?}");
     let hk = inventory::key_of(&hack).unwrap();
     assert_eq!(board().role_of(&hk), Some(RadioRole::Scan));
     assert_eq!(board().role_of("rtl|77"), Some(RadioRole::Listen));

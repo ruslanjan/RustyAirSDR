@@ -33,6 +33,7 @@ mod features;
 mod gsm;
 mod hf_rules;
 mod identify;
+mod plateau;
 mod psd;
 mod score;
 mod signal;
@@ -47,9 +48,10 @@ use features::{
     smooth, snap,
 };
 pub use features::{find_regions, identify, region_at};
-use gsm::{GSM_RATE, gsm_test};
+use gsm::{GSM_RATE, gsm_plateau, gsm_test};
 use hf_rules::{hf_rules, hf_speech, mfsk_row};
 use identify::identify_impl;
+use plateau::{merge_wide, whole_span};
 pub use psd::capture_seconds;
 use psd::{find_line, kmeans, lin, median, power_spec, psd, quantile, rate_line};
 use score::{calibrate, score};
@@ -233,6 +235,8 @@ struct Psd {
     floor_db: f64,
     /// The floor inside the radio's passband (finding signals in a span).
     band_floor_db: f64,
+    /// The radio's passband, Hz, when the span falls off at both ends.
+    passband: Option<(f64, f64)>,
 }
 
 // ---------------------------------------------------------------- the steps
@@ -256,6 +260,8 @@ const B3: f64 = 7.64;
 const UNKNOWN_BELOW: f64 = 0.30;
 const LIKELY_FROM: f64 = 0.60;
 
+#[cfg(test)]
+mod find_tests;
 #[cfg(test)]
 mod hf_tests;
 #[cfg(test)]

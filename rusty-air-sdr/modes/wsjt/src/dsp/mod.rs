@@ -359,6 +359,8 @@ pub fn sync_scan(
     let mut best_lag = vec![0usize; nb];
     let mut best_few = vec![0f32; nb];
     let nsym = sync_tone.len();
+    let mut best_drift = vec![0f64; nb];
+    let shift_at = |dr: f64, i: usize| (dr * (i as f64 / (nsym.max(2) - 1) as f64 - 0.5)).round() as i64;
     let syncs: Vec<(usize, i64)> = sync_tone
         .iter()
         .enumerate()
@@ -366,9 +368,7 @@ pub fn sync_scan(
         .map(|(i, &t)| (i, i64::from(t)))
         .collect();
     for dr in [0.0, 1.5, -1.5, 3.0, -3.0] {
-        let shift: Vec<i64> = (0..nsym)
-            .map(|i| (dr * (i as f64 / (nsym.max(2) - 1) as f64 - 0.5)).round() as i64)
-            .collect();
+        let shift: Vec<i64> = (0..nsym).map(|i| shift_at(dr, i)).collect();
         for lag in lag_lo..=lag_hi {
             if syncs.iter().any(|&(i, _)| lag + fps * i >= sg.frames) {
                 continue;
@@ -395,6 +395,7 @@ pub fn sync_scan(
                     best[b] = sc;
                     best_lag[b] = lag;
                     best_few[b] = (few / ns as f64 - 1.0) as f32;
+                    best_drift[b] = dr;
                 }
             }
         }
@@ -409,17 +410,18 @@ pub fn sync_scan(
         }
         let (mut on, mut off, mut n_off) = (0f64, 0f64, 0usize);
         for &(i, t) in &syncs {
-            let bb = (b as i64 + t * mult) as usize;
+            let bb = (b as i64 + t * mult + shift_at(best_drift[b], i)) as usize;
             on += f64::from(sg.p[(best_lag[b] + fps * i) * nbins + bb]);
         }
         let mut tones: Vec<i64> = syncs.iter().map(|&(_, t)| t).collect();
         tones.sort_unstable();
         tones.dedup();
         for &t in &tones {
-            let bb = (b as i64 + t * mult) as usize;
             for j in 0..nsym {
                 let f = best_lag[b] + fps * j;
-                if i64::from(sync_tone[j]) != t && f < sg.frames {
+                let bb = b as i64 + t * mult + shift_at(best_drift[b], j);
+                if i64::from(sync_tone[j]) != t && f < sg.frames && (0..nbins as i64).contains(&bb) {
+                    let bb = bb as usize;
                     off += f64::from(sg.p[f * nbins + bb]);
                     n_off += 1;
                 }

@@ -9,7 +9,7 @@ use super::*;
 impl TxPanel {
     pub(super) fn what_ui(&mut self, ui: &mut Ui, cx: &PanelCtx<'_>) {
         ui.strong("What to send");
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.radio_value(&mut self.s.what, What::Mode, "Mode");
             ui.radio_value(&mut self.s.what, What::Voice, "Voice");
             ui.radio_value(&mut self.s.what, What::Dtmf, "DTMF");
@@ -35,7 +35,7 @@ impl TxPanel {
     /// The modes that can send, with a search box. A mode with a message form is marked.
     fn mode_list(&mut self, ui: &mut Ui, cx: &PanelCtx<'_>) {
         let cur = self.mode_id(cx);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let name_lbl = ui.label("Mode");
             ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("search").desired_width(140.0)).labelled_by(name_lbl.id);
             if ui.selectable_label(self.s.mode.is_none(), "Follow the receiver").on_hover_text("The mode selected for receiving").clicked()
@@ -63,7 +63,7 @@ impl TxPanel {
     }
 
     fn modulation_ui(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("Modulation");
             egui::ComboBox::from_id_salt("tx_mod").selected_text(self.s.modulation.name()).show_ui(ui, |ui| {
                 for m in Modulation::ALL {
@@ -75,7 +75,7 @@ impl TxPanel {
 
     fn voice_ui(&mut self, ui: &mut Ui) {
         self.modulation_ui(ui);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("Audio from");
             for a in AudioIn::ALL {
                 ui.radio_value(&mut self.s.audio, a, a.name());
@@ -84,7 +84,7 @@ impl TxPanel {
         match self.s.audio {
             AudioIn::Microphone => self.mic_ui(ui),
             AudioIn::Wav => {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if ui.button("WAV file...").clicked()
                         && let Some(p) = crate::filedlg::FileDialog::new().add_filter("WAV", &["wav"]).pick_file()
                     {
@@ -96,7 +96,7 @@ impl TxPanel {
                 self.wav_status(ui);
             }
             AudioIn::Tone => {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     let name_lbl = ui.label("Tone");
                     ui.add(egui::DragValue::new(&mut self.s.tone_hz).range(100.0..=3000.0).suffix(" Hz")).labelled_by(name_lbl.id);
                 });

@@ -49,7 +49,8 @@ pub fn write_json_lines<'a>(
 }
 
 impl DecodePanel {
-    pub fn export(&mut self) {
+    /// Save the shown rows; `raw`: with the raw bytes of each decode as hex (`raw_hex`).
+    pub fn export(&mut self, raw: bool) {
         let Some(path) = crate::filedlg::FileDialog::new()
             .set_title("Export decodes")
             .set_file_name("rusty-air-sdr-decodes.jsonl")
@@ -65,7 +66,7 @@ impl DecodePanel {
             let n = write_json_lines(
                 &mut w,
                 ids.iter().filter_map(|&id| log.find(id)).map(|r| &r.decode),
-                self.export_raw,
+                raw,
             )?;
             w.flush()?;
             Ok(n)

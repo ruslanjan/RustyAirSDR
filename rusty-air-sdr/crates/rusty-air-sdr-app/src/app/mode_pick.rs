@@ -17,6 +17,7 @@ impl RustyAirSdrApp {
     /// The user picked `self.s.mode`. `shift`: Shift was held.
     pub(super) fn mode_picked(&mut self, shift: bool) {
         self.mode_changed();
+        self.tab = super::right::right_tabs::main_tab(self.s.mode);
         // a file and the test signal have their own frequency
         // (`mode_changed` moved the test signal that follows the mode)
         if !pick_tunes(self.s.mode_tunes, shift) || !self.can_retune() {

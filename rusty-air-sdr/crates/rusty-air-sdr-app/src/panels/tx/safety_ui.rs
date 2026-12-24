@@ -9,7 +9,7 @@ use super::*;
 impl TxPanel {
     pub(super) fn safety_ui(&mut self, ui: &mut Ui) {
         let sc = &mut self.s.safety;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("Licence class");
             let mut i = LicenceClass::NAMES.iter().position(|n| *n == sc.licence.name()).unwrap_or(0);
             egui::ComboBox::from_id_salt("tx_licence").selected_text(LicenceClass::NAMES[i]).show_index(
@@ -36,7 +36,7 @@ impl TxPanel {
         if let LicenceClass::Custom(bands) = &mut sc.licence {
             let mut remove = None;
             for (i, b) in bands.iter_mut().enumerate() {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.add(egui::TextEdit::singleline(&mut b.name).desired_width(50.0));
                     let mut lo = b.lo_hz / 1e6;
                     let mut hi = b.hi_hz / 1e6;
@@ -60,7 +60,7 @@ impl TxPanel {
             let t: Vec<String> = sc.licence.bands().iter().map(|b| format!("{} {:.0} W", b.name, b.max_power_w)).collect();
             ui.small(format!("Example table: {}. Check your national rules.", t.join(", ")));
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let name_lbl = ui.label("Time limit");
             ui.add(egui::DragValue::new(&mut sc.time_limit_s).range(1.0..=safety::MAX_TIME_LIMIT_S).suffix(" s")).labelled_by(name_lbl.id);
             let name_lbl = ui.label("ID every");

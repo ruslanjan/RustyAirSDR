@@ -337,6 +337,7 @@ impl Receiver for LrfhssReceiver {
     }
 
     fn reset(&mut self) {
+        self.lock_hold.reset();
         self.rows.clear();
         self.pending.clear();
         self.ok = 0;

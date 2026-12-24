@@ -6,7 +6,7 @@
 //! only when the user presses the button, never by itself.
 //!
 //! The release number comes from the tag that the release workflow builds
-//! (`RUSTYAIRSDR_RELEASE_TAG`, for example `v0.2.26`). A build without it (a
+//! (`RUSTYAIRSDR_RELEASE_TAG`, for example `v0.3.0`). A build without it (a
 //! local `cargo build`) is a development build: it shows the newest release
 //! and a link, and does not claim to be older or newer.
 
@@ -39,8 +39,18 @@ pub fn parse_version(tag: &str) -> Option<Vec<u64>> {
     v.filter(|v| !v.is_empty())
 }
 
-/// `a` is newer than `b` (missing parts count as 0: 0.3 == 0.3.0).
+/// A number of the old series, which had parts of two digits (up to v0.2.48). Since v0.2.5 of 2026-12-19 each part is
+/// one digit, so v0.2.5 came after v0.2.48.
+fn old_series(v: &[u64]) -> bool {
+    v.iter().any(|p| *p > 9)
+}
+
+/// `a` is newer than `b` (missing parts count as 0: 0.3 == 0.3.0; a number
+/// of the old series is older than any other).
 fn newer(a: &[u64], b: &[u64]) -> bool {
+    if old_series(a) != old_series(b) {
+        return old_series(b);
+    }
     let n = a.len().max(b.len());
     let at = |v: &[u64], i: usize| v.get(i).copied().unwrap_or(0);
     (0..n)
@@ -293,7 +303,7 @@ mod tests {
     const LIST: &str = r#"[
         {"tag_name":"v0.2.27","prerelease":true,"draft":false,"html_url":"https://x/v0.2.27","assets":[]},
         {"tag_name":"v0.2.26","prerelease":false,"draft":false,"html_url":"https://x/v0.2.26","assets":[{"name":"a"}]},
-        {"tag_name":"v0.2.3","prerelease":false,"draft":false,"html_url":"https://x/v0.2.3","assets":[{"name":"a"}]},
+        {"tag_name":"v0.2.13","prerelease":false,"draft":false,"html_url":"https://x/v0.2.13","assets":[{"name":"a"}]},
         {"tag_name":"v9.9.9","prerelease":false,"draft":true,"html_url":"https://x/v9","assets":[{"name":"a"}]},
         {"tag_name":"nightly","prerelease":false,"draft":false,"html_url":"https://x/n","assets":[{"name":"a"}]}
     ]"#;
@@ -303,9 +313,28 @@ mod tests {
         assert_eq!(parse_version("v0.2.26"), Some(vec![0, 2, 26]));
         assert_eq!(parse_version("V1.0-rc1"), Some(vec![1, 0]));
         assert_eq!(parse_version("nightly"), None);
-        assert!(newer(&[0, 2, 26], &[0, 2, 3]));
+        assert!(newer(&[0, 2, 26], &[0, 2, 13]));
         assert!(!newer(&[0, 3], &[0, 3, 0]));
         assert!(newer(&[1], &[0, 99, 99]));
+        assert!(newer(&[0, 2, 48], &[0, 2, 47]));
+    }
+
+    /// v0.2.48 was offered to the users of v0.2.5 and v0.2.6 (issue 248).
+    #[test]
+    fn one_digit_numbers_are_newer_than_the_old_series() {
+        let list = r#"[
+            {"tag_name":"v0.2.6","assets":[{"name":"a"}]},
+            {"tag_name":"v0.2.5","assets":[{"name":"a"}]},
+            {"tag_name":"v0.2.48","assets":[{"name":"a"}]},
+            {"tag_name":"v0.2.4","assets":[{"name":"a"}]}
+        ]"#;
+        let n = newest_release(list).unwrap();
+        assert_eq!(n.as_ref().map(|r| r.tag.as_str()), Some("v0.2.6"));
+        assert_eq!(verdict(Some("v0.2.6"), n.clone()), Status::UpToDate("v0.2.6".into()));
+        for old in ["v0.2.5", "v0.2.48", "v0.2.4"] {
+            assert!(matches!(verdict(Some(old), n.clone()), Status::Available(_)), "{old}");
+        }
+        assert!(newer(&[0, 3, 0], &[0, 2, 9]) && newer(&[0, 3, 0], &[0, 2, 48]));
     }
 
     #[test]

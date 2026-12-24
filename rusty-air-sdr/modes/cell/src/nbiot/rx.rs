@@ -266,6 +266,7 @@ impl Receiver for NbiotReceiver {
     }
 
     fn reset(&mut self) {
+        self.lock_hold.reset();
         self.buf.clear();
         self.skip = 0;
     }
@@ -280,6 +281,7 @@ impl Receiver for NbiotReceiver {
         if (t - self.dial_hz).abs() > 1.0 {
             self.buf.clear();
             self.skip = 0;
+            self.lock_hold.reset();
         }
         self.dial_hz = t;
     }

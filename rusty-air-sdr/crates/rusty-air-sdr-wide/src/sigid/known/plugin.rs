@@ -40,6 +40,11 @@ fn numbers(v: Vec<f64>) -> &'static [f64] {
 /// of the row are kept for the life of the program.
 pub fn known(d: &SignatureDef) -> Known {
     let module = class(&d.modulation);
+    let mut bw = d.bandwidth.clone();
+    if matches!(module, Mod::Am | Mod::Fm | Mod::Carrier) {
+        // `score` takes the first width as the upper limit of these classes: that is the largest one
+        bw.sort_by(|a, b| b.total_cmp(a));
+    }
     Known {
         name: text(&d.name),
         mode_id: text(&d.mode),
@@ -48,7 +53,7 @@ pub fn known(d: &SignatureDef) -> Known {
         mods: d.also.iter().fold(mb(module), |m, c| m | mb(class(c))),
         module,
         rates: numbers(d.rates.clone()),
-        bw: numbers(d.bandwidth.clone()),
+        bw: numbers(bw),
         dev_outer: d.deviation,
         duty: d.duty.min(2),
         burst_ms: d.burst_ms,
@@ -56,7 +61,8 @@ pub fn known(d: &SignatureDef) -> Known {
         sync: Sync::None,
         bands: numbers(d.bands.iter().flat_map(|b| [b.0, b.1]).collect()),
         note: text(&d.note),
-        tones: 0,
+        // a carrier that can be bursty is one tone keyed on and off (`hf_rules`)
+        tones: u32::from(module == Mod::Carrier && d.duty != 1),
         tone_hz: 0.0,
         source: 0,
     }
@@ -101,5 +107,26 @@ mod tests {
         assert_eq!(k.rates, [1200.0, 2400.0]);
         assert_eq!(k.bands, [433.0, 435.0, 868.0, 870.0]);
         assert_eq!((k.duty, k.source, k.dev_outer), (2, 0, 2400.0));
+    }
+    /// Bursts of a carrier read as "one tone keyed on and off". That was counted against the row of a plugin, because
+    /// the rule knew the built-in rows of keyed carriers by their names.
+    #[test]
+    fn a_keyed_carrier_fits_the_row_of_a_plugin() {
+        let row = |modulation: &str, duty| {
+            known(&SignatureDef {
+                name: "My bursts".into(),
+                modulation: modulation.into(),
+                bandwidth: vec![50.0, 400.0],
+                duty,
+                ..SignatureDef::default()
+            })
+        };
+        let f = super::super::super::Features { keyed: true, ..Default::default() };
+        let got = |k: &Known| super::super::super::hf_rules(&f, k)[0].0;
+        assert_eq!((got(&row("carrier", 2)), got(&row("carrier", 0))), (25.0, 25.0));
+        assert_eq!((got(&row("carrier", 1)), got(&row("fsk2", 2))), (-10.0, -10.0));
+        // the upper limit is the largest width; the widths of a data signal keep their order
+        assert_eq!(row("carrier", 2).bw, [400.0, 50.0]);
+        assert_eq!(row("fsk2", 2).bw, [50.0, 400.0]);
     }
 }

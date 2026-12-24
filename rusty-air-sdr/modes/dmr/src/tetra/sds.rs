@@ -22,7 +22,7 @@ const REPEAT_S: f64 = 20.0;
 pub struct SdsSeen(HashMap<u64, f64>);
 
 impl SdsSeen {
-    fn fresh(&mut self, bits: &[u8], addr: i32, now: f64) -> bool {
+    pub(super) fn fresh(&mut self, bits: &[u8], addr: i32, now: f64) -> bool {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
         bits.hash(&mut h);
@@ -31,10 +31,16 @@ impl SdsSeen {
         if self.0.len() > 512 {
             self.0.retain(|_, t| now - *t < REPEAT_S && now >= *t);
         }
-        match self.0.insert(k, now) {
-            Some(t) => !(now >= t && now - t < REPEAT_S),
-            None => true,
+        // (the time stays that of the one shown: a radio that repeats its report every 10 s is shown every 20 s)
+        if self
+            .0
+            .get(&k)
+            .is_some_and(|t| now >= *t && now - *t < REPEAT_S)
+        {
+            return false;
         }
+        self.0.insert(k, now);
+        true
     }
 }
 
@@ -118,7 +124,7 @@ pub fn parse(b: &[u8]) -> Option<(Option<u32>, Sds)> {
 }
 
 /// The SDS-TL header of an SDS-TRANSFER (29.4.2.4): message type 0, delivery report request, service selection,
-/// storage, message reference; with storage, the validity period and the forward address (an SSI or none).
+/// storage, message reference; with storage, the validity period and the forward address.
 fn sds_tl_transfer(r: &mut Rd) -> bool {
     if r.get(4) != 0 {
         return false; // a report or an acknowledgement: no text
@@ -130,18 +136,24 @@ fn sds_tl_transfer(r: &mut Rd) -> bool {
     if storage == 1 {
         r.get(5);
         match r.get(3) {
-            0 => {}
-            1 => {
+            0 => {
                 r.get(8); // short number address
             }
+            1 => {
+                r.get(24); // SSI
+            }
             2 => {
+                r.get(24); // TSI: SSI and network
                 r.get(24);
             }
             3 => {
-                r.get(24);
-                r.get(24);
+                // an external number: its count of digits, then the digits, filled up to an even count
+                let n = r.get(8);
+                for _ in 0..n.div_ceil(2) {
+                    r.get(8);
+                }
             }
-            7 => {}
+            7 => {} // none
             _ => return false,
         }
     }
@@ -359,6 +371,8 @@ pub fn decode(calling: Option<u32>, to: i32, s: &Sds) -> Decode {
             d.field("data", hex)
         }
     };
+    // a message names two ends and is no call
+    d = d.field("kind", "data");
     // `source` is the reporting radio: the map's track of each radio is keyed by it
     let src = calling.or(match s {
         Sds::Location(l) => l.terminal_issi,

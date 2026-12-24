@@ -26,6 +26,7 @@ impl Worker {
                 self.close_source();
                 self.finished = false;
                 self.error = None;
+                self.source_failed = false;
                 self.backoff = BACKOFF_FIRST;
                 self.search.arm();
             }
@@ -35,6 +36,10 @@ impl Worker {
                 self.search.arm();
                 self.sync_cleanup();
                 self.error = None;
+                self.source_failed = false;
+                if self.source.is_none() {
+                    self.retry_at = None; // the error is gone from the screen: open again now
+                }
                 self.pipeline = None;
                 self.status = RxStatus::default();
                 self.status_stale = false;
@@ -111,6 +116,7 @@ impl Worker {
                 if !self.running {
                     self.reset_counts();
                     self.running = true;
+                    self.opened = false;
                     self.finished = false;
                     self.retry_at = None;
                     self.backoff = BACKOFF_FIRST;
@@ -300,18 +306,23 @@ impl Worker {
                         self.error = None;
                     }
                     self.source = Some(s);
+                    self.source_failed = false;
+                    self.opened = true;
                 } else {
                     self.error = Some(format!("source: bad sample rate {rate}"));
+                    self.source_failed = true;
                     self.running = false;
                 }
             }
             Err(Error::Unsupported(e)) => {
                 // a generator that does not exist yet: retrying cannot help
                 self.error = Some(format!("source: {e}"));
+                self.source_failed = true;
                 self.running = false;
             }
             Err(e) => {
                 self.error = Some(format!("source: {e}"));
+                self.source_failed = true;
                 if self.retryable() {
                     self.schedule_retry();
                 } else {

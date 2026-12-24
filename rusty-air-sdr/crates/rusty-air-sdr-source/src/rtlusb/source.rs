@@ -59,7 +59,7 @@ impl RtlUsbSource {
             notes: Vec::new(),
         };
         apply_radio(&mut dev, &mut radio, tuner, f64::from(freq))?;
-        retry_once(&mut dev, "tune", |d| d.set_center_freq(freq))?;
+        tune(&mut dev, &mut radio, freq)?;
         apply_gain(&mut dev, cfg.gain)?;
         dev.reset_buffer();
         log::info!(
@@ -125,8 +125,9 @@ impl RtlUsbSource {
         }
         let r = rate.round() as u32;
         let real = self.with_dev(|d| {
+            // no reset_buffer here: it stalls the endpoint under the transfers
+            // that are queued, and the dongle gives no more samples
             retry_once(d, "set sample rate", |d| d.set_sample_rate(r))?;
-            d.reset_buffer();
             Ok(d.get_sample_rate())
         })?;
         let s = {
@@ -197,6 +198,21 @@ fn apply_radio(d: &mut Dev, r: &mut RtlRadio, tuner: Tuner, f: f64) -> Result<()
     Ok(())
 }
 
+/// Tunes. A tuner whose PLL does not lock is tried once more; when it still
+/// does not, the user is told (the driver reports success).
+fn tune(d: &mut Dev, r: &mut RtlRadio, hz: u32) -> Result<()> {
+    retry_once(d, "tune", |d| d.set_center_freq(hz))?;
+    if r.ds == 0 && !d.tuner_locked() {
+        retry_once(d, "tune", |d| d.set_center_freq(hz))?;
+        if !d.tuner_locked() {
+            let mhz = f64::from(hz) / 1e6;
+            log::warn!("RTL-SDR: the tuner does not lock at {mhz:.3} MHz");
+            r.notes.push(format!("The tuner does not lock at {mhz:.3} MHz: what is shown is not this frequency."));
+        }
+    }
+    Ok(())
+}
+
 /// A ppm value for the RTL2832 (whole ppm, -1000..=1000).
 fn ppm_i32(ppm: f64) -> i32 {
     if ppm.is_finite() {
@@ -221,7 +237,7 @@ impl Source for RtlUsbSource {
         let mut radio = lock(&self.shared.radio);
         let used = self.with_dev(|d| {
             apply_radio(d, &mut radio, tuner, f64::from(hz))?;
-            retry_once(d, "tune", |d| d.set_center_freq(hz))?;
+            tune(d, &mut radio, hz)?;
             Ok(d.get_center_freq())
         })?;
         lock(&self.shared.settings).freq = used;
@@ -389,7 +405,7 @@ pub fn list_rtl_devices() -> Vec<(u32, String)> {
 
 fn open_error(name: &str, what: &str, e: &OpenError) -> Error {
     let hint = if cfg!(windows) && e.kind != Some(nusb::ErrorKind::Busy) {
-        "no access or wrong driver: install the WinUSB driver with Zadig (Options > List All Devices, pick \"Bulk-In, Interface (Interface 0)\" of the dongle)".to_owned()
+        "another program may have the dongle open: close it; if none has, install the WinUSB driver with Zadig (Options > List All Devices, pick \"Bulk-In, Interface (Interface 0)\" of the dongle)".to_owned()
     } else {
         usbhost::access_hint(e, "dongle")
     };
@@ -459,6 +475,8 @@ fn open_device(index: u32, cfg: &RtlUsbConfig) -> Result<(Dev, NusbStream, Strin
             ep,
             transfers,
             size,
+            started: false,
+            stalled: false,
         };
         return Ok((dev, stream, name));
     }

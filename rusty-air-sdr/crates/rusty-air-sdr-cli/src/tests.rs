@@ -2,6 +2,9 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 use super::*;
+use crate::output::file_stem;
+use rusty_air_sdr_core::ImageOut;
+use std::sync::Arc;
 
 #[test]
 fn png_and_file_names() {

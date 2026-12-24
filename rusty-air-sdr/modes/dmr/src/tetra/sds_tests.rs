@@ -6,7 +6,7 @@
 
 use super::lip::build::{self, put};
 use super::rx::TetraReceiver;
-use super::sds::{Sds, parse};
+use super::sds::{Sds, SdsSeen, parse};
 use rusty_air_sdr_core::Decode;
 
 const DEST: u64 = 0x00_2710; // the dispatcher (MAC address)
@@ -232,4 +232,35 @@ fn text_status_and_other_data() {
     let (_, s) = parse(&sds_data(RADIO, 0x0A, &[1, 0, 0, 0, 0, 0])).unwrap();
     assert!(matches!(s, Sds::Data { pid: Some(10), .. }));
     assert!(parse(&sds_data(RADIO, 0x0A, &build::short(1.0, 1.0, 0, 0, 0, 0))[..100]).is_none());
+}
+
+#[test]
+fn a_stored_text_with_a_forward_address_reads() {
+    for (kind, bits) in [(0u64, 8), (1, 24), (2, 48), (7, 0)] {
+        let mut ud = vec![];
+        put(&mut ud, 0, 4 + 2 + 1);
+        put(&mut ud, 1, 1); // stored
+        put(&mut ud, 7, 8);
+        put(&mut ud, 3, 5);
+        put(&mut ud, kind, 3);
+        put(&mut ud, 0x5A, bits);
+        put(&mut ud, 1, 8); // no time stamp, 8-bit alphabet
+        for c in "MEET AT GATE".bytes() {
+            put(&mut ud, c.into(), 8);
+        }
+        let (_, s) = parse(&sds_data(RADIO, 0x82, &ud)).unwrap();
+        assert!(
+            matches!(&s, Sds::Text { text, .. } if text == "MEET AT GATE"),
+            "{kind}: {s:?}"
+        );
+    }
+}
+
+#[test]
+fn a_repeated_report_is_shown_every_20_s() {
+    let mut seen = SdsSeen::default();
+    let shown: Vec<bool> = (0..6)
+        .map(|k| seen.fresh(&[1, 0, 1], 5, 12.0 * f64::from(k)))
+        .collect();
+    assert_eq!(shown, [true, false, true, false, true, false]);
 }

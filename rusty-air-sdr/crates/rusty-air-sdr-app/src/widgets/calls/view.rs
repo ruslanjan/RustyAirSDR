@@ -4,15 +4,36 @@
 //! What the Calls tab shows of its list: the filtered, sorted rows and their CSV.
 
 use super::{Call, CallsPanel, Sort};
+use rusty_air_sdr_core::ModeId;
 
 impl CallsPanel {
+    /// The call belongs to the list the tab shows.
+    pub(super) fn in_view(&self, c: &Call) -> bool {
+        self.all_modes || self.mode.is_none_or(|m| c.heard_in == m)
+    }
+
+    /// The list is that of `mode` from now on. A call of another mode does not stay open beside it.
+    pub fn show_mode(&mut self, mode: ModeId) {
+        if self.mode != Some(mode) {
+            self.mode = Some(mode);
+            if !self.all_modes {
+                (self.selected, self.phone_details) = (None, false);
+            }
+        }
+    }
+
+    /// How many calls the tab shows without a filter: the number in its name.
+    pub fn count(&self) -> usize {
+        self.calls.iter().filter(|c| self.in_view(c)).count()
+    }
+
     /// The ids of the calls to show, in the order of the list.
     pub fn visible(&self) -> Vec<u64> {
         let tokens: Vec<String> = self.search.split_whitespace().map(str::to_lowercase).collect();
         let mut v: Vec<&Call> = self
             .calls
             .iter()
-            .filter(|c| (!self.only_active || c.active) && (!self.only_kept || c.keep))
+            .filter(|c| self.in_view(c) && (!self.only_active || c.active) && (!self.only_kept || c.keep))
             .filter(|c| {
                 tokens.is_empty() || {
                     let t = c.search_text();

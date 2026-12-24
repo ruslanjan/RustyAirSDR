@@ -224,6 +224,9 @@ impl Accent {
     }
 }
 
+/// The size of the small print, points (the body text has 13).
+const SMALL_TEXT: f32 = 11.0;
+
 /// Sets the theme with the accent colour and the contrast.
 pub fn apply_look(ctx: &egui::Context, dark: bool, p: &Prefs) {
     ctx.set_theme(if dark { egui::ThemePreference::Dark } else { egui::ThemePreference::Light });
@@ -244,6 +247,10 @@ pub fn apply_look(ctx: &egui::Context, dark: bool, p: &Prefs) {
             w.fg_stroke.color = text;
         }
     }
+    // the 9 points of egui are hard to read on a phone and on a dense screen
+    ctx.all_styles_mut(|st| {
+        st.text_styles.insert(egui::TextStyle::Small, egui::FontId::proportional(SMALL_TEXT));
+    });
     ctx.set_visuals_of(if dark { egui::Theme::Dark } else { egui::Theme::Light }, v);
 }
 

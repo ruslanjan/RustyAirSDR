@@ -69,7 +69,7 @@ impl Panel for ActivatePanel {
         if a.prog != Program::None && a.refs.iter().any(|r| !ref_valid(a.prog, r)) {
             ui.colored_label(Color32::from_rgb(255, 180, 80), "That does not look like a reference of this program.");
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let text = if a.active() && a.start_utc > 0.0 { "Restart the activation now" } else { "Start the activation" };
             if ui.add_enabled(a.prog != Program::None && !a.refs.is_empty(), egui::Button::new(text)).clicked() {
                 a.start_utc = now;

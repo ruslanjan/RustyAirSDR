@@ -4,7 +4,7 @@
 //! Tests of the workspace tabs: each tab and each sub-tab draws, and the
 //! Sweep finds the channels of the simulated radio ("bandsim").
 
-use super::pages::{HAM_TABS, SCAN_TABS, Show};
+use super::pages::{HAM_TABS, SCAN_TABS, Show, ham_header};
 use super::*;
 use eframe::App as _;
 use egui_kittest::Harness;
@@ -77,7 +77,8 @@ fn tab_buttons_switch_the_page_and_are_remembered() {
     assert!(h.query_by_label("+ Channel").is_some());
     assert_eq!(h.state().0.s.scan_tab, "Channels");
     h.get_by_label("Radios").click();
-    h.run();
+    // not run(): the search for radios can take long, and its spinner moves until then
+    h.run_steps(8);
     assert!(h.query_by_label_contains("Radio families").is_some());
     click_tab(&mut h, "Ham");
     assert_eq!(h.state().0.s.workspace, Workspace::Ham);
@@ -155,4 +156,82 @@ fn sweep_on_the_simulated_radio_fills_the_channel_list() {
         panic!("the sweep did not stop: {labels:?} snap center {} err {:?} running {}", h.state().0.snap.center, h.state().0.snap.error, h.state().0.snap.running);
     }
     h.state_mut().0.engine.shutdown();
+}
+
+/// The mode, band and transmit rows are over the tabs that operate only; a map or an antenna page has its room, and
+/// nothing opens by itself over a page that was picked.
+#[test]
+fn the_ham_header_is_there_where_it_is_used() {
+    let full: Vec<_> = HAM_TABS.iter().filter(|t| ham_header(t.0) == "header").map(|t| t.0).collect();
+    assert_eq!(full, ["Operate", "Contest"]);
+    for size in [egui::vec2(1400.0, 860.0), egui::vec2(390.0, 800.0)] {
+        for (tab, call, arm) in [("Operate", true, true), ("Log", true, false), ("Map", false, false), ("Antenna", false, false)] {
+            let mut app = new_app();
+            (app.s.workspace, app.s.ham_tab) = (Workspace::Ham, tab.into());
+            app.mobile.tab = crate::widgets::phone_bar::PhoneTab::More;
+            let mut h = harness(app);
+            h.set_size(size);
+            h.run_steps(4);
+            let has = |l: &str| h.query_all_by_label(l).next().is_some();
+            assert_eq!((has("Callsign"), has("Arm TX")), (call, arm), "{tab} at {size:?}");
+            assert!(!has("Station setup"), "{tab}: no window by itself");
+        }
+    }
+}
+
+/// On the phone the ham header scrolls with the page, but what stops a transmission stays on the screen.
+#[test]
+fn halt_tx_does_not_scroll_away_on_the_phone_while_armed() {
+    for tab in ["Operate", "Log", "Map"] {
+        let mut app = new_app();
+        (app.s.workspace, app.s.ham_tab) = (Workspace::Ham, "Operate".into());
+        app.mobile.tab = crate::widgets::phone_bar::PhoneTab::More;
+        let mut h = harness(app);
+        h.set_size(egui::vec2(390.0, 800.0));
+        h.run_steps(4);
+        h.get_by_label("Arm TX").click();
+        h.run_steps(3);
+        h.state_mut().0.s.ham_tab = tab.into();
+        h.run_steps(3);
+        h.hover_at(egui::pos2(195.0, 600.0));
+        for _ in 0..10 {
+            h.event(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -400.0), modifiers: Default::default(), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel });
+            h.run_steps(3);
+        }
+        for label in ["Halt TX", "ARMED: click to disarm"] {
+            let all: Vec<_> = h.query_all_by_label(label).map(|n| n.rect()).collect();
+            assert!(all.len() == 1 && all[0].top() > 100.0 && all[0].bottom() < 700.0, "{tab}: {label} at {all:?}");
+        }
+        h.get_by_label("Halt TX").click();
+        h.run_steps(3);
+        assert!(h.query_by_label("ARMED: click to disarm").is_none());
+    }
+}
+
+/// The FT8 station goes on while another page is on the screen: every page says so and stops it.
+#[test]
+fn an_armed_transmitter_is_on_every_page() {
+    use crate::widgets::phone_bar::PhoneTab;
+    for size in [egui::vec2(1400.0, 860.0), egui::vec2(390.0, 800.0)] {
+        for page in [Workspace::Rx, Workspace::Tx, Workspace::Scan] {
+            let mut app = new_app();
+            (app.s.workspace, app.s.ham_tab, app.mobile.tab) = (Workspace::Ham, "Operate".into(), PhoneTab::More);
+            let mut h = harness(app);
+            h.set_size(size);
+            h.run_steps(4);
+            h.get_by_label("Arm TX").click();
+            h.run_steps(3);
+            assert_eq!(h.query_all_by_label("Halt TX").count(), 1, "one button on the Ham page");
+            h.state_mut().0.s.workspace = page;
+            h.run_steps(3);
+            let bar = h.get_by_label_contains("ARMED: FT8 to dummy load").rect();
+            assert!(bar.bottom() < size.y && bar.right() <= size.x, "{page:?} at {size:?}: {bar:?}");
+            h.get_by_label("Halt TX").click();
+            h.run_steps(3);
+            assert!(h.query_by_label_contains("ARMED").is_none() && h.query_by_label("Halt TX").is_none(), "{page:?} at {size:?}");
+            h.state_mut().0.s.workspace = Workspace::Ham;
+            h.run_steps(3);
+            assert!(h.query_by_label("Arm TX").is_some(), "disarmed");
+        }
+    }
 }

@@ -63,7 +63,7 @@ impl TxPanel {
             ui.small("This mode sends its test signal (the demonstration content its receiver decodes).");
             return;
         };
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.radio_value(&mut self.s.message, true, "Message");
             ui.radio_value(&mut self.s.message, false, "Test signal");
         });
@@ -81,7 +81,7 @@ impl TxPanel {
 
     /// The microphone: the device, the gain, the level and push to talk.
     pub(super) fn mic_ui(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("Microphone");
             self.mic_device_ui(ui);
             ui.label("Gain");
@@ -89,7 +89,7 @@ impl TxPanel {
                 self.live.set_gain(self.s.mic_gain);
             }
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if self.mic.is_none() {
                 if ui.button("Open the microphone").clicked() {
                     self.open_mic();

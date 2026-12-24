@@ -17,6 +17,9 @@ struct Air {
     /// The response ripples by about +-`ripple` dB, one and a half waves
     /// over the capture.
     ripple: f64,
+    /// The response falls from the middle of the capture to its edges; about
+    /// this many dB to the ends of a step (three eighths of the rate).
+    droop: f64,
     /// Bands of noise (centre, width Hz) about 9 dB over the noise.
     wide: Vec<(f64, f64)>,
     /// A steady carrier this far from the centre of every capture (Hz).
@@ -34,8 +37,11 @@ impl Air {
         // an echo of `d` samples is a ripple of d waves over the capture;
         // two samples: a dark band in both halves
         let g = (self.ripple / 8.686) as f32;
-        let raw: Vec<Complex32> = (0..n + 2).map(|_| Complex32::new(self.rnd(), self.rnd()) * 1e-3).collect();
-        let mut x: Vec<Complex32> = (0..n).map(|i| raw[i + 2] + raw[i] * g).collect();
+        let raw: Vec<Complex32> = (0..n + 4).map(|_| Complex32::new(self.rnd(), self.rnd()) * 1e-3).collect();
+        // three taps [c 1 c]: 1 + 2 c cos(w)
+        let r = 10f64.powf(self.droop / 20.0);
+        let c = ((r - 1.0) / (2.0 + 2f64.sqrt() * r)) as f32;
+        let mut x: Vec<Complex32> = (0..n).map(|i| raw[i + 2] + raw[i] * g + (raw[i + 1] + raw[i + 3]) * c).collect();
         for (f, w) in self.wide.clone() {
             if (f - centre).abs() >= RATE * 0.45 {
                 continue;
@@ -101,9 +107,20 @@ fn the_response_of_the_radio_makes_no_dark_bands() {
     for (bands, bin, beside) in
         [("453-456", 1e3, 0.0), ("453-457", 1e3, 0.0), ("453-457", 12.5e3, 0.0), ("453-457", 1e3, 150e3), ("440-457", 5e3, 150e3)]
     {
-        let mut air = Air { seed: 7, ripple: 0.5, wide: vec![], carrier: None };
+        let mut air = Air { seed: 7, ripple: 0.5, droop: 0.0, wide: vec![], carrier: None };
         let s = spread(&run(bands, bin, &mut air, beside, None));
         assert!(s < 0.45, "{bands} {bin} {beside}: {s:.2} dB left of 1.0");
+    }
+}
+
+#[test]
+fn a_response_that_falls_to_the_ends_of_the_steps_makes_no_bright_middles() {
+    for (bands, beside) in [("453-456", 0.0), ("453-457", 0.0), ("453-457", 100e3), ("440-457", 100e3)] {
+        for droop in [1.0, 2.0, 2.5, 3.0] {
+            let mut air = Air { seed: 7, ripple: 0.0, droop, wide: vec![], carrier: None };
+            let s = spread(&run(bands, 1e3, &mut air, beside, None));
+            assert!(s < 0.6, "{bands} {beside}: {s:.2} dB left of {droop}");
+        }
     }
 }
 
@@ -111,7 +128,7 @@ fn the_response_of_the_radio_makes_no_dark_bands() {
 fn a_wide_signal_keeps_its_level() {
     for bands in ["453-456", "453-457"] {
         let level = |ripple: f64| {
-            let mut air = Air { seed: 7, ripple, wide: vec![(453.6e6, 400e3)], carrier: None };
+            let mut air = Air { seed: 7, ripple, droop: 0.0, wide: vec![(453.6e6, 400e3)], carrier: None };
             let v = run(bands, 1e3, &mut air, 0.0, None);
             let at = |a: f64, b: f64| {
                 let w: Vec<f64> = v.iter().filter(|p| p.0 > a && p.0 < b).map(|p| p.1).collect();
@@ -127,7 +144,7 @@ fn a_wide_signal_keeps_its_level() {
 #[test]
 fn a_recording_is_not_flattened() {
     // both steps come from one capture: its wide signal is no filter shape
-    let mut air = Air { seed: 7, ripple: 0.0, wide: vec![(454.6e6, 400e3)], carrier: None };
+    let mut air = Air { seed: 7, ripple: 0.0, droop: 0.0, wide: vec![(454.6e6, 400e3)], carrier: None };
     let v = run("453.9-456.1", 1e3, &mut air, 0.0, Some(455.0e6));
     let s = spread(&v);
     assert!(s > 6.0, "{s:.2} dB");
@@ -140,13 +157,13 @@ fn carriers_and_a_signal_as_wide_as_a_step_survive_in_one_to_four_steps() {
             if beside == 0.0 {
                 // a carrier at the same place of every capture: the worst
                 // case for a shape learned from the steps
-                let mut air = Air { seed: 7, ripple: 0.0, wide: vec![], carrier: Some(300e3) };
+                let mut air = Air { seed: 7, ripple: 0.0, droop: 0.0, wide: vec![], carrier: Some(300e3) };
                 let top = scan(bands, 1e3, &mut air, 0.0, None).avg.iter().copied().fold(NO_DB, f32::max);
                 // 1e-3 of full scale is -60 dB
                 assert!((top + 60.0).abs() < 2.0, "{steps} steps: carrier {top:.1}");
             }
             // noise 1.4 MHz wide over the first step
-            let mut air = Air { seed: 7, ripple: 0.0, wide: vec![(453.8e6, 1.4e6)], carrier: None };
+            let mut air = Air { seed: 7, ripple: 0.0, droop: 0.0, wide: vec![(453.8e6, 1.4e6)], carrier: None };
             let v = run(bands, 1e3, &mut air, beside, None);
             let mean = |a: f64, b: f64| {
                 let w: Vec<f64> = v.iter().filter(|p| p.0 > a && p.0 < b).map(|p| p.1).collect();
@@ -174,9 +191,44 @@ fn signals_at_one_place_of_two_steps_cut_nothing_from_the_third() {
     assert_eq!(c.len(), 3);
     for beside in [0.0, 100e3] {
         let wide = c[..2].iter().map(|f| (f - 300e3, 150e3)).collect();
-        let v = run(bands, bin, &mut Air { seed: 7, ripple: 0.0, wide, carrier: None }, beside, None);
+        let v = run(bands, bin, &mut Air { seed: 7, ripple: 0.0, droop: 0.0, wide, carrier: None }, beside, None);
         let last: Vec<(f64, f64)> = v.into_iter().filter(|p| p.0 > c[2] - 700e3).collect();
         let s = spread(&last);
         assert!(s < 0.6, "beside {beside}: {s:.2} dB");
     }
+}
+
+#[test]
+fn many_steps_that_must_move_are_calibrated_too() {
+    // tuned 125 kHz beside the DC spike, Relative BW 85 %: no step fits at
+    // its centre
+    let r = RadioProfile { rate_hz: RATE, usable_frac: 0.85, ..radio_profile("rtlsdr") };
+    let mut c = to_config(&ScanProfile { bands: "440-460".into(), dwell_ms: 5.0, ..ScanProfile::default() }, false);
+    c.bin_hz = 2e3;
+    let pass30 = |mut air: Air| {
+        let mut sc = FastScanner::new(&c, &r).unwrap();
+        sc.set_lo_shift(125e3);
+        let hops = sc.plan().hops.clone();
+        assert!(hops.len() >= 5 && sc.tune_offset(0) != 0);
+        for p in 0..30 {
+            sc.begin_pass();
+            for (i, h) in hops.iter().enumerate() {
+                let at = h.center_hz + sc.tune_offset(i) as f64 * sc.plan().bin_hz;
+                let x = air.capture(sc.plan().samples_per_hop, at);
+                sc.process_hop(i, &x, at, f64::from(p) + i as f64 * 0.01);
+            }
+        }
+        sc.traces().clone()
+    };
+    // the response falls 4 dB to the ends of a step
+    let t = pass30(Air { seed: 7, ripple: 0.0, droop: 4.0, wide: vec![], carrier: None });
+    let mean = |w: &[f32]| w.iter().map(|&x| f64::from(x)).sum::<f64>() / w.len() as f64;
+    let v: Vec<(f64, f64)> = t.avg.chunks_exact(25).map(|w| (0.0, mean(w))).collect();
+    let s = spread(&v);
+    assert!(s < 0.9, "{s:.2} dB left of the roll-off");
+    // a spur of the radio at one place of every capture (-60 dB): only the
+    // calibration by bins takes it away
+    let t = pass30(Air { seed: 7, ripple: 0.0, droop: 0.0, wide: vec![], carrier: Some(300e3) });
+    let top = t.cur.iter().copied().fold(NO_DB, f32::max);
+    assert!(top < -65.0, "the spur is still at {top:.1} dB");
 }

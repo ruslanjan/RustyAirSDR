@@ -30,7 +30,7 @@ pub(super) struct HamHub {
     pub act: Activation,
     /// My grid locator (the Operate page saves it).
     pub my_grid: String,
-    /// A station picked on the Spots or Cluster page: (call, grid). The Operate page takes it.
+    /// A station picked on the Heard or Cluster page: (call, grid). The Operate page takes it.
     pub picked: Option<(String, String)>,
     /// A short message for the header, and its time.
     pub toast: Option<(String, f64)>,

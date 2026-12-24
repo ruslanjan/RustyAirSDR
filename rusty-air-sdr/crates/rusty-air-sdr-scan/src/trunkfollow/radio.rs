@@ -15,7 +15,7 @@
 //! radio pool of the Scan menu.
 
 use super::voice_mode;
-use crate::trunkpool::{RxState, TuneRequest, VoiceReceiver};
+use crate::trunkpool::{Proto, RxState, TuneRequest, VoiceReceiver};
 use rusty_air_sdr_core::ModeId;
 use rusty_air_sdr_engine::{Command, SecondSpec, Snapshot};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -31,6 +31,24 @@ pub struct Away {
     pub voice_hz: f64,
 }
 
+/// The voice of a followed TETRA call.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum TetraVoice {
+    /// None came yet; the second mode is locked to the carrier since this time.
+    Waiting(Option<f64>),
+    On,
+    /// It ended at this time: a pause between two talkers, or the end of the call.
+    Off(f64),
+}
+
+/// The voice of a TETRA call must start within this time from the lock, s (the receiver tells it about 1.5 s late).
+const TETRA_VOICE_S: f64 = 4.0;
+
+/// The next talker of a TETRA call may start within this time from the end of the last one, s (then comes the hang time
+/// of the pool). The set-up of a call is shown once, so a call that is let go in a pause does not come back; its
+/// release, when it is heard, ends it at once.
+const TETRA_PAUSE_S: f64 = 8.0;
+
 /// What the radio knows of the engine, and the commands it asks for.
 #[derive(Debug, Default)]
 pub struct SliceView {
@@ -41,6 +59,9 @@ pub struct SliceView {
     pub second_active: bool,
     /// Its receiver hears the channel (locked, or a clear signal).
     pub second_hearing: bool,
+    /// The second mode is locked to its carrier. Not the same as hearing the call on a carrier that is always on
+    /// the air (TETRA).
+    pub second_locked: bool,
     /// The slice is open (the second mode was asked for).
     pub open: bool,
     /// The source can retune (a radio; a recording cannot).
@@ -49,6 +70,10 @@ pub struct SliceView {
     pub control_hz: f64,
     /// Set while the capture is moved to a call outside it.
     pub away: Option<Away>,
+    /// The capture was sent home from this centre and is still there: nothing is opened or tuned until it left.
+    pub leaving: Option<f64>,
+    /// The voice of the TETRA call that is followed, from the decodes of the second mode (see [`note_voice`]).
+    pub(super) tetra_voice: Option<TetraVoice>,
     /// The commands. `Command::SetCenter` asks the host to move the capture
     /// (the app tunes as its top bar does).
     pub commands: Vec<Command>,
@@ -67,14 +92,37 @@ fn lock(v: &Mutex<SliceView>) -> MutexGuard<'_, SliceView> {
 }
 
 /// Copy what the pool needs from the snapshot.
-pub(super) fn update_view(v: &Mutex<SliceView>, s: &Snapshot) {
+pub(super) fn update_view(v: &Mutex<SliceView>, s: &Snapshot, now: f64) {
     let mut v = lock(v);
     v.running = s.running;
     v.centre_hz = s.center;
     v.span_hz = s.sample_rate;
     v.second_active = s.second.active;
-    v.second_hearing = s.second.active
+    v.second_locked = s.second.active
         && (s.second.status.locked || s.second.status.snr_db.is_some_and(|x| x >= 6.0));
+    if v.second_locked && v.tetra_voice == Some(TetraVoice::Waiting(None)) {
+        v.tetra_voice = Some(TetraVoice::Waiting(Some(now)));
+    }
+    v.second_hearing = v.second_locked
+        && match v.tetra_voice {
+            None | Some(TetraVoice::On) => true,
+            Some(TetraVoice::Waiting(Some(t))) => now - t <= TETRA_VOICE_S,
+            Some(TetraVoice::Off(t)) => now - t <= TETRA_PAUSE_S,
+            Some(TetraVoice::Waiting(None)) => false,
+        };
+    if v.leaving.is_some_and(|c| !v.running || (v.centre_hz - c).abs() >= 1.0) {
+        v.leaving = None;
+    }
+}
+
+/// The second mode said that a voice starts (`true`) or ends on its carrier. Only for a followed TETRA call: a TETRA
+/// carrier stays on the air between calls, so its lock says nothing about the call.
+pub(super) fn note_voice(v: &Mutex<SliceView>, on: bool, now: f64) {
+    let mut v = lock(v);
+    if v.tetra_voice.is_some() {
+        v.tetra_voice = Some(if on { TetraVoice::On } else { TetraVoice::Off(now) });
+        v.second_hearing = v.second_locked;
+    }
 }
 
 pub(super) fn take_commands(v: &Mutex<SliceView>) -> Vec<Command> {
@@ -97,6 +145,9 @@ impl SliceRadio {
 }
 
 fn second(v: &mut SliceView, r: &TuneRequest) {
+    v.tetra_voice = (r.proto == Proto::Tetra).then_some(TetraVoice::Waiting(None));
+    v.second_hearing = false;
+    v.second_locked = false;
     v.commands.push(Command::SetSecondMode(Some(SecondSpec {
         mode: ModeId(voice_mode(r.proto)),
         freq: r.freq_hz,
@@ -131,7 +182,13 @@ impl VoiceReceiver for SliceRadio {
             return true;
         }
         let mut v = lock(&self.v);
-        if !v.can_retune || !v.running || v.open || v.away.is_some() || r.freq_hz <= 0.0 {
+        if !v.can_retune
+            || !v.running
+            || v.open
+            || v.away.is_some()
+            || v.leaving.is_some()
+            || r.freq_hz <= 0.0
+        {
             return false;
         }
         // The voice channel goes where the control channel was in the capture.
@@ -156,7 +213,7 @@ impl VoiceReceiver for SliceRadio {
             (false, true) => RxState::Failed,
             (false, false) => RxState::Idle,
             (true, false) => RxState::Locked,
-            (true, true) if v.arrived() && v.second_hearing => RxState::Locked,
+            (true, true) if v.arrived() && v.second_locked => RxState::Locked,
             (true, true) => RxState::Tuning,
         }
     }
@@ -170,11 +227,29 @@ impl VoiceReceiver for SliceRadio {
         if let Some(a) = v.away.take() {
             v.commands.push(Command::SetSecondMode(None));
             v.commands.push(Command::SetCenter(a.home_hz));
+            v.leaving = Some(a.call_centre_hz);
+            v.tetra_voice = None;
         }
+    }
+    /// The radio stopped during a call: nothing is open any more, and the next start is on the control channel.
+    fn lost(&mut self) {
+        let mut v = lock(&self.v);
+        let away = v.away.take();
+        if away.is_some() || v.open {
+            v.commands.push(Command::SetSecondMode(None));
+        }
+        if let Some(a) = away
+            && v.can_retune
+        {
+            v.commands.push(Command::SetCenter(a.home_hz));
+        }
+        v.open = false;
+        v.leaving = None;
+        v.tetra_voice = None;
     }
     fn open_slice(&mut self, r: &TuneRequest) -> Option<usize> {
         let mut v = lock(&self.v);
-        if v.open || v.away.is_some() {
+        if v.open || v.away.is_some() || v.leaving.is_some() {
             return None;
         }
         v.open = true;
@@ -185,6 +260,7 @@ impl VoiceReceiver for SliceRadio {
         let mut v = lock(&self.v);
         if v.open {
             v.open = false;
+            v.tetra_voice = None;
             v.commands.push(Command::SetSecondMode(None));
         }
     }

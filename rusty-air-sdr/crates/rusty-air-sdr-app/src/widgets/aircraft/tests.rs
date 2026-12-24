@@ -203,7 +203,7 @@ fn draws() {
             let mut s = AircraftSettings { view, ..Default::default() };
             p.selected = Some("icao:4CA1B2".into());
             let out = ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 700.0))), ..Default::default() }, |ui| {
-                p.ui(ui, &mut s, station, false);
+                p.ui(ui, &mut s, station, false, &crate::widgets::empty::Empty::test());
             });
             let mut td = out.textures_delta;
             td.clear();
@@ -227,7 +227,7 @@ fn draws_on_a_phone() {
         p.phone_view = view;
         let out = ctx.run_ui(
             egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(390.0, 700.0))), ..Default::default() },
-            |ui| p.ui(ui, &mut s, Some((51.5, -0.1)), false),
+            |ui| p.ui(ui, &mut s, Some((51.5, -0.1)), false, &crate::widgets::empty::Empty::test()),
         );
         let mut td = out.textures_delta;
         td.clear();

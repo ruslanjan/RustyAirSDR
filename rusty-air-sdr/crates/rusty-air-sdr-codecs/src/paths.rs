@@ -16,10 +16,14 @@
 //!    folder; it never writes to it;
 //! 5. `codecs` next to the program (macOS: also next to the `.app` bundle and in
 //!    `<bundle>.app/Contents/Resources/codecs`);
-//! 6. a `codecs` folder that exists beside a folder above the program, at
-//!    most 6 levels up. A program run from a source tree
-//!    (`<work>/RustyAirSDR/rusty-air-sdr/target/release`) thus finds `<work>/codecs`,
-//!    which is outside the repository. The C++ app does not do this.
+//! 6. only for a program that runs from a source tree (its build folder
+//!    `target` stands beside a `Cargo.toml`): a `codecs` folder that exists
+//!    beside a folder above the program, at most 6 levels up.
+//!    `<work>/RustyAirSDR/rusty-air-sdr/target/release` thus finds
+//!    `<work>/codecs`, which is outside the repository. The C++ app does not
+//!    do this. An installed program does not look there: any account of a
+//!    Windows PC can make a folder `C:\codecs`, and its libraries would run
+//!    as this user.
 //!
 //! In each folder the plug-in is looked for directly, then in the
 //! subfolder of this OS (`windows`, `macos` or `linux`). The C++ build
@@ -126,7 +130,7 @@ pub fn search_dirs(input: &SearchInput) -> Vec<CodecDir> {
             }
             add(&app.join("Contents/Resources/codecs"), "program");
         }
-        for up in exe.ancestors().skip(1).take(ABOVE_LEVELS) {
+        for up in exe.ancestors().skip(1).take(if in_source_tree(exe) { ABOVE_LEVELS } else { 0 }) {
             let c = up.join("codecs");
             if c.is_dir() {
                 add(&c, "above the program");
@@ -134,6 +138,14 @@ pub fn search_dirs(input: &SearchInput) -> Vec<CodecDir> {
         }
     }
     v
+}
+
+/// True for a program in the build folder of cargo: `target/release` or
+/// `target/<triple>/release` beside a `Cargo.toml`.
+fn in_source_tree(exe: &Path) -> bool {
+    exe.ancestors()
+        .take(4)
+        .any(|d| d.file_name().is_some_and(|n| n == "target") && d.with_file_name("Cargo.toml").is_file())
 }
 
 /// How many folders above the program are looked at for a `codecs` folder.
@@ -289,6 +301,12 @@ mod tests {
             "a folder that is not there is not listed: {d:?}"
         );
         std::fs::create_dir_all(work.join("codecs")).unwrap();
+        let d = search_dirs(&SearchInput {
+            exe_dir: Some(exe.clone()),
+            ..SearchInput::default()
+        });
+        assert_eq!(d.len(), 1, "an installed program does not look there: {d:?}");
+        std::fs::write(work.join("RustyAirSDR/rusty-air-sdr/Cargo.toml"), "").unwrap();
         let d = search_dirs(&SearchInput {
             exe_dir: Some(exe),
             ..SearchInput::default()

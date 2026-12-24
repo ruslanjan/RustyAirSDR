@@ -86,19 +86,45 @@ pub(super) fn length_text(sec: f64) -> String {
     if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
 }
 
+fn rate_text(r: &RecRow) -> String {
+    match r.rate {
+        x if x <= 0.0 => String::new(),
+        x if r.iq => format!("{:.3} Msps", x / 1e6),
+        x => format!("{:.1} kHz", x / 1e3),
+    }
+}
+
+fn center_text(r: &RecRow) -> String {
+    if r.center > 0.0 { format!("{:.3} MHz", r.center / 1e6) } else { String::new() }
+}
+
+const TIP_OPEN: &str = "Makes this recording the IQ file source, as File > Open IQ file";
+
+/// What was pressed in the list.
+#[derive(Default)]
+struct Act {
+    open: Option<PathBuf>,
+    /// A note was edited.
+    save: bool,
+}
+
 pub(super) struct LibraryPanel {
     dir: Arc<Mutex<String>>,
     shown_dir: String,
     rows: Vec<RecRow>,
     search: String,
     loaded: bool,
+    /// The tags of the saved notes.
+    tags: Vec<String>,
+    /// The recording whose buttons are shown (phone).
+    selected: Option<PathBuf>,
     notes: std::collections::BTreeMap<String, String>,
     error: String,
 }
 
 impl LibraryPanel {
     pub(super) fn new(dir: Arc<Mutex<String>>) -> LibraryPanel {
-        LibraryPanel { dir, shown_dir: String::new(), rows: Vec::new(), search: String::new(), loaded: false, notes: Default::default(), error: String::new() }
+        LibraryPanel { dir, shown_dir: String::new(), rows: Vec::new(), search: String::new(), loaded: false, tags: Vec::new(), selected: None, notes: Default::default(), error: String::new() }
     }
 
     fn reload(&mut self) {
@@ -106,6 +132,104 @@ impl LibraryPanel {
         self.rows = list_recordings(Path::new(&self.shown_dir));
         self.notes = rec_notes::load(Path::new(&self.shown_dir));
         self.loaded = true;
+        self.read_tags();
+    }
+
+    /// The row of tags follows the saved notes, not each key: a new row above the list would move the field one types in.
+    fn read_tags(&mut self) {
+        self.tags = self.notes.values().flat_map(|n| rec_notes::tags(n)).map(str::to_owned).collect();
+        self.tags.sort();
+        self.tags.dedup();
+    }
+
+    fn matches(&self, r: &RecRow, words: &[String]) -> bool {
+        let lower = format!("{} {}", r.name, self.notes.get(&r.name).map_or("", String::as_str)).to_lowercase();
+        words.iter().all(|w| lower.contains(w))
+    }
+
+    /// The note of a recording; true when it was edited and has to be saved.
+    fn note_field(&mut self, ui: &mut Ui, r: &RecRow, width: f32) -> bool {
+        let note = self.notes.entry(r.name.clone()).or_default();
+        // the file name, not the place in the list: what comes above it must not take the focus away
+        let id = egui::Id::unique(("rec-note", r.name.as_str()));
+        let e = ui.add(egui::TextEdit::singleline(note).id(id).desired_width(width).hint_text("note #tag"));
+        e.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, format!("Note of {}", r.name)));
+        e.lost_focus()
+    }
+
+    fn table(&mut self, ui: &mut Ui, shown: &[RecRow]) -> Act {
+        let mut act = Act::default();
+        // a bar with its own place: the floating one lies over the last row and does not show that there is more
+        ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
+        egui::ScrollArea::both().max_height(380.0).show(ui, |ui| {
+            egui::Grid::new("rec-library").striped(true).num_columns(8).show(ui, |ui| {
+                for h in ["", "File", "Date (UTC)", "Length", "Rate", "Centre", "Recorded in", "Note and #tags"] {
+                    ui.strong(h);
+                }
+                ui.end_row();
+                for r in shown {
+                    // first, so that a narrow window does not hide them
+                    ui.horizontal(|ui| {
+                        if r.iq {
+                            if ui.small_button("Open").on_hover_text(TIP_OPEN).clicked() {
+                                act.open = Some(r.path.clone());
+                            }
+                        } else {
+                            ui.weak("audio");
+                        }
+                        if ui.small_button("Copy path").on_hover_text("Copies the path of the file").clicked() {
+                            ui.ctx().copy_text(r.path.to_string_lossy().into_owned());
+                        }
+                    });
+                    ui.label(&r.name).on_hover_text(r.path.to_string_lossy());
+                    ui.label(if r.modified > 0 { Utc::from_unix(r.modified).text() } else { String::new() });
+                    ui.label(length_text(r.seconds));
+                    ui.label(rate_text(r));
+                    ui.label(center_text(r));
+                    ui.label(&r.mode);
+                    act.save |= self.note_field(ui, r, 160.0);
+                    ui.end_row();
+                }
+            });
+        });
+        act
+    }
+
+    /// The phone: two lines for each recording; a tap opens its buttons and its note below it.
+    fn phone_rows(&mut self, ui: &mut Ui, shown: &[RecRow]) -> Act {
+        let mut act = Act::default();
+        let mut pick = None;
+        for r in shown {
+            let on = self.selected.as_ref() == Some(&r.path);
+            let date = if r.modified > 0 { format!("{} UTC", Utc::from_unix(r.modified).text()) } else { String::new() };
+            let kind = if r.iq { "IQ" } else { "audio" };
+            let second = [date, length_text(r.seconds), rate_text(r), center_text(r), r.mode.clone(), kind.to_owned()].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(", ");
+            let row = crate::widgets::sheet::two_lines(ui, on, &r.name, &second);
+            if row.clicked() {
+                pick = Some((!on).then(|| r.path.clone()));
+            }
+            if !on {
+                continue;
+            }
+            ui.horizontal_wrapped(|ui| {
+                if r.iq && ui.button("Open").on_hover_text(TIP_OPEN).clicked() {
+                    act.open = Some(r.path.clone());
+                }
+                if ui.button("Copy path").clicked() {
+                    ui.ctx().copy_text(r.path.to_string_lossy().into_owned());
+                }
+                if !r.iq {
+                    ui.weak("Audio: play it with a music app.");
+                }
+            });
+            act.save |= self.note_field(ui, r, ui.available_width());
+            ui.separator();
+        }
+        // after the rows: the note of the open one must still be drawn to say that it was edited
+        if let Some(p) = pick {
+            self.selected = p;
+        }
+        act
     }
 }
 
@@ -119,13 +243,19 @@ impl Panel for LibraryPanel {
     fn group(&self) -> PanelGroup {
         PanelGroup::Radio
     }
+    fn window_size(&self) -> [f32; 2] {
+        [1120.0, 460.0]
+    }
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
         let dir_now = self.dir.lock().map(|d| d.clone()).unwrap_or_default();
         if !self.loaded || dir_now != self.shown_dir {
             self.reload();
         }
-        ui.set_min_width(640.0);
-        ui.horizontal(|ui| {
+        let phone = crate::widgets::sheet::phone(ui);
+        if !phone {
+            ui.set_min_width(640.0);
+        }
+        ui.horizontal_wrapped(|ui| {
             if ui.button("Refresh").clicked() {
                 self.reload();
                 crate::notice::show(ui.ctx(), format!("{} recordings in the folder", self.rows.len()));
@@ -135,22 +265,17 @@ impl Panel for LibraryPanel {
             }
             ui.weak(&self.shown_dir);
         });
-        let search = ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search the file names and the notes").desired_width(300.0));
+        let search = ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search the file names and the notes").desired_width(300.0_f32.min(ui.available_width())));
         search.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Search the file names and the notes"));
         if self.rows.is_empty() {
             ui.weak("No recordings in this folder yet. Use Record IQ or Record audio, or put a SigMF or WAV file here.");
             return;
         }
         let words: Vec<String> = self.search.to_lowercase().split_whitespace().map(str::to_owned).collect();
-        let mut open = None;
-        let mut save = false;
-        let mut tags: Vec<String> = self.notes.values().flat_map(|n| rec_notes::tags(n)).map(str::to_owned).collect();
-        tags.sort();
-        tags.dedup();
-        if !tags.is_empty() {
+        if !self.tags.is_empty() {
             ui.horizontal_wrapped(|ui| {
                 ui.weak("Tags:");
-                for t in tags.iter().take(24) {
+                for t in self.tags.iter().take(24) {
                     if ui.selectable_label(self.search == *t, t).clicked() {
                         self.search = if self.search == *t { String::new() } else { t.clone() };
                     }
@@ -160,51 +285,22 @@ impl Panel for LibraryPanel {
         if !self.error.is_empty() {
             ui.colored_label(ui.visuals().error_fg_color, &self.error);
         }
-        egui::ScrollArea::both().max_height(380.0).show(ui, |ui| {
-            egui::Grid::new("rec-library").striped(true).num_columns(8).show(ui, |ui| {
-                for h in ["File", "Date (UTC)", "Length", "Rate", "Centre", "Recorded in", "Note and #tags", ""] {
-                    ui.strong(h);
-                }
-                ui.end_row();
-                for r in &self.rows {
-                    let lower = format!("{} {}", r.name, self.notes.get(&r.name).map_or("", String::as_str)).to_lowercase();
-                    if !words.iter().all(|w| lower.contains(w)) {
-                        continue;
-                    }
-                    ui.label(&r.name).on_hover_text(r.path.to_string_lossy());
-                    ui.label(if r.modified > 0 { Utc::from_unix(r.modified).text() } else { String::new() });
-                    ui.label(length_text(r.seconds));
-                    ui.label(match r.rate {
-                        x if x <= 0.0 => String::new(),
-                        x if r.iq => format!("{:.3} Msps", x / 1e6),
-                        x => format!("{:.1} kHz", x / 1e3),
-                    });
-                    ui.label(if r.center > 0.0 { format!("{:.3} MHz", r.center / 1e6) } else { String::new() });
-                    ui.label(&r.mode);
-                    let note = self.notes.entry(r.name.clone()).or_default();
-                    let e = ui.add(egui::TextEdit::singleline(note).desired_width(160.0).hint_text("note #tag"));
-                    e.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, format!("Note of {}", r.name)));
-                    save |= e.lost_focus();
-                    ui.horizontal(|ui| {
-                        if r.iq {
-                            if ui.small_button("Open").on_hover_text("Makes this recording the IQ file source, as File > Open IQ file").clicked() {
-                                open = Some(r.path.clone());
-                            }
-                        } else {
-                            ui.weak("audio");
-                        }
-                        if ui.small_button("Copy path").on_hover_text("Copies the path of the file").clicked() {
-                            ui.ctx().copy_text(r.path.to_string_lossy().into_owned());
-                        }
-                    });
-                    ui.end_row();
+        let shown: Vec<RecRow> = self.rows.iter().filter(|r| self.matches(r, &words)).cloned().collect();
+        if shown.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                ui.weak(format!("No recording matches the search. {} are hidden.", self.rows.len()));
+                if ui.button("Clear search").clicked() {
+                    self.search.clear();
                 }
             });
-        });
-        if save {
-            self.error = rec_notes::save(Path::new(&self.shown_dir), &mut self.notes).err().unwrap_or_default();
+            return;
         }
-        if let Some(p) = open {
+        let act = if phone { self.phone_rows(ui, &shown) } else { self.table(ui, &shown) };
+        if act.save {
+            self.error = rec_notes::save(Path::new(&self.shown_dir), &mut self.notes).err().unwrap_or_default();
+            self.read_tags();
+        }
+        if let Some(p) = act.open {
             cx.requests.open_file = Some(p.to_string_lossy().into_owned());
         }
     }

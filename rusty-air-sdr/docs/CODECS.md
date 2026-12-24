@@ -59,14 +59,15 @@ Android" below); [`ANDROID.md`](ANDROID.md) has the details.
 4. The user codecs folder of OnAir SDR (`%LOCALAPPDATA%\OnAir\codecs` and the same places with `OnAir`), so codecs that are
    already installed for OnAir SDR work. RustyAirSDR only reads this folder.
 5. `codecs` next to the program.
-6. A `codecs` folder that exists beside a folder above the program, at most 6 levels up. If you run the program from
-   a source tree, for example `C:\work\onair\RustyAirSDR\rusty-air-sdr\target\release\rustyairsdr.exe`, the app finds `C:\work\onair\codecs`.
+6. Only when you run the program from a source tree: a `codecs` folder that exists beside a folder above the program,
+   at most 6 levels up. From `C:\work\onair\RustyAirSDR\rusty-air-sdr\target\release\rustyairsdr.exe`, the app finds `C:\work\onair\codecs`.
    This folder is outside the repository.
 
 In each folder the app looks for the file directly, then in the subfolder of the operating system
 (`windows`, `macos` or `linux`).
 
-`rustyairsdr-cli --list-codecs` and Help > Voice codecs show the folders and the status of each id.
+`rustyairsdr-cli --list-codecs` and Help > Voice codecs show the folders and the status of each id. That window calls the plug-ins
+"codec files", because a plugin of the app is another thing ([`PLUGINS.md`](PLUGINS.md)).
 
 ## Build the plug-ins (Install helper)
 

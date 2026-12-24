@@ -58,6 +58,10 @@ const FLOOR_BIAS_DB: f32 = 0.5;
 const EDGE: f64 = 0.05;
 /// Fewest bins of a channel for the burst rule of [`ChannelMeter::snr_db`].
 const BURST_BINS: usize = 8;
+/// A steady signal is over after this many frames without it.
+const ENDED_FRAMES: usize = 10;
+/// The SNR that noise alone reads now and then, times the square root of the channel's bins.
+const NOISE_SPREAD: f32 = 1.6;
 /// Fewest noise bins for a reading.
 const MIN_NOISE_BINS: usize = 24;
 
@@ -76,6 +80,8 @@ pub struct ChannelMeter {
     scratch: Vec<f32>,
     /// Noise power per bin, linear.
     floor: Option<f32>,
+    /// The floor that the frames of `chan` belong to.
+    level: f32,
 }
 
 impl ChannelMeter {
@@ -133,7 +139,14 @@ impl ChannelMeter {
         }
         let k = ((self.scratch.len() as f64 * FLOOR_PERCENTILE) as usize).min(self.scratch.len() - 1);
         let (_, p, _) = self.scratch.select_nth_unstable_by(k, f32::total_cmp);
-        self.floor = Some(*p * 10f32.powf(FLOOR_BIAS_DB / 10.0));
+        let floor = *p * 10f32.powf(FLOOR_BIAS_DB / 10.0);
+        self.floor = Some(floor);
+        // another gain: the frames of before are of another level
+        if !(self.level * 0.5..=self.level * 2.0).contains(&floor) {
+            self.level = floor;
+            self.chan.clear();
+            self.last_mean = None;
+        }
         let mean = db[lo..hi].iter().map(|v| lin(*v)).sum::<f32>() / width as f32;
         // The spectrum is an average over frames (new = alpha * frame + (1 -
         // alpha) * old), which spreads a burst over the frames after it.
@@ -146,10 +159,29 @@ impl ChannelMeter {
             self.chan.pop_front();
         }
         self.chan.push_back(mean);
+        self.drop_ended();
+    }
+
+    /// A signal that was on all the time and has stopped is over at once. (One of bursts is not: its next burst comes.)
+    fn drop_ended(&mut self) {
+        let Some(old) = self.chan.len().checked_sub(ENDED_FRAMES).filter(|n| *n >= 2 * ENDED_FRAMES) else { return };
+        let before = self.chan.iter().take(old);
+        let gate = before.clone().sum::<f32>() / old as f32 * 0.25;
+        let steady = before.filter(|v| **v >= gate).count() * 10 >= old * 9;
+        if steady && self.chan.iter().skip(old).all(|v| *v < gate) {
+            self.chan.drain(..old);
+        }
+    }
+
+    /// What a channel of this many bins with nothing in it reads at most, dB: the few bins and frames of the
+    /// measurement move that much.
+    fn noise_limit_db(&self) -> f32 {
+        let bins = (self.key.2 - self.key.1).max(1) as f32;
+        (10.0 * (NOISE_SPREAD / bins.sqrt()).log10()).max(METER_FLOOR_DB)
     }
 
     /// The SNR of the channel in its own width, dB, and whether the signal
-    /// is in the noise (the number is then [`METER_FLOOR_DB`]). None when
+    /// is in the noise (the number is then the highest that noise alone reads). None when
     /// the noise beside the channel cannot be read. The signal power is
     /// that of the frames near the strongest of the last seconds, so a
     /// signal of bursts reads as its bursts (when the bursts are well above
@@ -169,7 +201,8 @@ impl ChannelMeter {
         let (sum, count) = sorted.iter().filter(|v| **v >= gate).fold((0.0, 0), |(s, c), v| (s + v, c + 1));
         let snr = (sum / count.max(1) as f32 - floor) / floor;
         let db = if snr > 0.0 { 10.0 * snr.log10() } else { f32::NEG_INFINITY };
-        Some(if db > METER_FLOOR_DB { (db, false) } else { (METER_FLOOR_DB, true) })
+        let limit = self.noise_limit_db();
+        Some(if db > limit { (db, false) } else { (limit, true) })
     }
 }
 
@@ -189,7 +222,7 @@ pub fn margin(th: Option<Threshold>, channel: Option<(f32, bool)>, status: &RxSt
     });
     match channel {
         // a mode that decodes under the noise: the meter cannot see its signal, the receiver may
-        Some((_, true)) if th.required_db < METER_FLOOR_DB => from_rx,
+        Some((limit, true)) if th.required_db < limit => from_rx,
         Some((snr, below_noise)) => {
             Some(Margin { snr_db: snr, required_db: th.required_db, margin_db: snr - th.required_db, source: SnrSource::Channel, basis: th.basis, below_noise })
         }
@@ -267,10 +300,41 @@ mod tests {
         assert!((db - 12.0).abs() < 2.0, "bursts read {db}");
         // no signal: far below any threshold
         let (db, below) = read(1.0, None, 1.0, (60e3, 25e3)).unwrap();
-        assert!(below || db < -3.0, "noise read {db}");
+        assert!(below, "noise read {db}");
         // a neighbour 50 kHz away does not change the reading of an empty channel
         let (db, below) = read(sigma2(20.0, 25e3), Some((110e3, 25e3)), 1.0, (60e3, 25e3)).unwrap();
-        assert!(below || db < -3.0, "beside a neighbour read {db}");
+        assert!(below, "beside a neighbour read {db}");
+    }
+
+    /// Frames of flat noise at `level` dB with the channel's 20 bins at `chan` dB over it.
+    fn frames(m: &mut ChannelMeter, n: usize, level: f32, chan: f32) {
+        let mut db = vec![level; 2048];
+        db[1014..1034].fill(level + chan);
+        for _ in 0..n {
+            m.frame(&db, 1.0, 2048.0, 0.0, 20.0, 0.0);
+        }
+    }
+
+    #[test]
+    fn a_signal_that_stops_and_a_gain_step_are_seen_at_once() {
+        let mut m = ChannelMeter::default();
+        frames(&mut m, 60, -80.0, 20.0);
+        assert!(m.snr_db().is_some_and(|(db, below)| !below && db > 19.0));
+        frames(&mut m, 12, -80.0, 0.0);
+        assert!(m.snr_db().is_some_and(|(_, below)| below), "{:?}", m.snr_db());
+        // the gain goes down 20 dB on an empty channel
+        frames(&mut m, 100, -80.0, 0.0);
+        for k in 0..60 {
+            frames(&mut m, 1, -100.0, 0.0);
+            // (the smooth floor follows in a few frames)
+            assert!(m.snr_db().is_none_or(|(db, below)| below || (k < 10 && db < 0.0)), "{k}: {:?}", m.snr_db());
+        }
+        // bursts keep their reading between them
+        for _ in 0..4 {
+            frames(&mut m, 4, -100.0, 20.0);
+            frames(&mut m, 16, -100.0, 0.0);
+        }
+        assert!(m.snr_db().is_some_and(|(db, _)| db > 18.0), "{:?}", m.snr_db());
     }
 
     #[test]
@@ -306,5 +370,62 @@ mod tests {
         assert!(margin(th(-21.0, None), Some((METER_FLOOR_DB, true)), &st(false, None)).is_none());
         let m = margin(th(-21.0, Some(-21.0)), Some((METER_FLOOR_DB, true)), &st(true, Some(-15.0))).unwrap();
         assert!(m.source == SnrSource::Receiver && (m.margin_db - 6.0).abs() < 1e-4);
+    }
+
+    /// What the meter reads of the test signal of each mode at 20 dB (as `decode_thresholds` defines the SNR). Prints
+    /// the modes it reads wrong, for `rusty_air_sdr_modes::margin::NOT_BY_METER`; a minute or two:
+    /// `cargo test --release -p rusty-air-sdr-engine meter_reads_the_modes -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn meter_reads_the_modes() {
+        use rusty_air_sdr_modes::registry;
+        let ids: Vec<_> = registry::all().iter().filter(|d| rusty_air_sdr_modes::margin::threshold(d.info.id).is_some()).map(|d| d.info.id).collect();
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        std::thread::scope(|s| {
+            for _ in 0..4 {
+                s.spawn(|| {
+                    while let Some(id) = ids.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                        let (info, Some(mut g)) = (registry::info(*id).unwrap(), registry::generator(*id)) else { continue };
+                        // a capture at least eight channels wide, as a radio's
+                        let rate = info.sample_rate * (8.0 * info.bandwidth / info.sample_rate).ceil().max(1.0);
+                        if rate > 5e6 {
+                            continue;
+                        }
+                        let secs = 8.0;
+                        let mut x = vec![Complex32::default(); (info.sample_rate * secs) as usize];
+                        g.generate(&mut x);
+                        let mut p: Vec<f64> = x.chunks(1024).map(|c| c.iter().map(|v| f64::from(v.norm_sqr())).sum::<f64>() / c.len() as f64).collect();
+                        p.sort_by(f64::total_cmp);
+                        let strong = p[p.len() * 99 / 100];
+                        let on: Vec<f64> = p.into_iter().filter(|v| *v >= strong * 0.1 && *v > 0.0).collect();
+                        let power = on.iter().sum::<f64>() / on.len().max(1) as f64;
+                        let mut y = Vec::new();
+                        rusty_air_sdr_dsp::Resampler::new(info.sample_rate, rate).process(&x, &mut y);
+                        let sigma2 = power / 100.0 * rate / info.bandwidth;
+                        let mut seed = 0x1234_5678_9abc_def1_u64;
+                        let mut unit = move || {
+                            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                            ((seed >> 11) as f64 + 0.5) / (1u64 << 53) as f64
+                        };
+                        for v in &mut y {
+                            let (r, a) = ((-unit().ln() * sigma2).sqrt(), std::f64::consts::TAU * unit());
+                            *v += Complex32::new((r * a.cos()) as f32, (r * a.sin()) as f32);
+                        }
+                        let mut spec = Spectrum::new(8192, rate, 25.0);
+                        spec.set_averaging(0.5);
+                        let mut m = ChannelMeter::default();
+                        for b in y.chunks(4096) {
+                            spec.push(b);
+                            if let Some(db) = spec.take() {
+                                m.frame(&db, 0.5, rate, info.band_center, info.bandwidth, 0.0);
+                            }
+                        }
+                        let read = m.snr_db();
+                        let ok = read.is_some_and(|(db, below)| !below && (db - 20.0).abs() <= 4.0);
+                        println!("{} {} {read:?}", if ok { "ok " } else { "OFF" }, id.0);
+                    }
+                });
+            }
+        });
     }
 }

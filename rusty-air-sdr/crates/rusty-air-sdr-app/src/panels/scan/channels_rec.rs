@@ -69,8 +69,7 @@ impl ChannelRecorder {
                         crate::panels::late::not_saved(&p, &e);
                     } else {
                         // the text says that it cannot be made: there is no file that is not complete
-                        log::warn!("{e}");
-                        crate::filedlg::set_notice(e.clone());
+                        crate::panels::late::failed(&e);
                     }
                     w.error = Some((p, e));
                 }

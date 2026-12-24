@@ -17,11 +17,13 @@ void* rusty_air_sdr_alloc(size_t size) {
     return p;
 }
 
-static double threshold = 0.25;
+/* The mean power at which a carrier is there. The samples have full scale 1.0, so 1.0 is 0 dBFS and 0.001 is -30 dBFS. */
+static const double threshold = 0.001;
 static int loud;
 
 int32_t rusty_air_sdr_mode_open(int32_t index, double sample_rate) {
     (void)index; (void)sample_rate;
+    rusty_air_sdr_log(2, "started", 7);
     return 0;
 }
 

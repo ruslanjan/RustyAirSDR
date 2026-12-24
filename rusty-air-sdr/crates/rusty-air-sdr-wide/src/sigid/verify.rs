@@ -19,8 +19,25 @@
 use super::*;
 use std::time::{Duration, Instant};
 
-/// Receivers tried at most per signal.
-pub const MAX_TRIES: usize = 4;
+/// Receivers tried at most per signal ([`BUDGET`] bounds the time). With 4, a DECT or AWS L-band signal ran out of
+/// tries on look-alikes before its own receiver had its turn.
+pub const MAX_TRIES: usize = 8;
+
+/// Receivers whose output has no frame check: text, tones and pictures come
+/// out of any signal now and then, forward and not on the mirror (an HFDL
+/// signal "read" by the PSK31 receiver, an SSTV picture by the tone decoders).
+/// The analogue receivers give no message at all.
+const UNCHECKED: &[&str] = &[
+    "am", "nfm", "usb", "lsb", "autospec", "beacon_prop", "cis_36_mfsk", "contestia", "coquelet_8", "crowd36", "cw", "dfcw_grabber", "dominoex",
+    "fsk441", "fsk_modem", "fsq", "gw_fsk", "hellschreiber", "hf_beacons", "hf_waveform_id", "ifkp", "mfsk", "mt63",
+    "multitone_paging", "ndb", "olivia", "ook_pulse", "piccolo_mk_vi", "psk31", "psk_demodulator_experimental",
+    "qrss_grabber", "radar_pulse", "rtty", "sstv", "thor", "throb", "time_signals", "tones", "weather_fax",
+    "what_satellite_is_this",
+];
+
+/// Receivers of a whole family: a frame says the family, not which of its
+/// modes it is, so they do not go over a mode that measured better.
+const GENERIC: &[&str] = &["cubesat_telemetry", "digital_voice_auto"];
 
 /// Samples a receiver is given at most (at its own rate).
 const MAX_FEED: usize = 6 << 20;
@@ -78,6 +95,9 @@ pub fn verify(x: &[Complex32], fs: f64, r: &mut IdResult, tries: usize) {
             rusty_air_sdr_dsp::Mixer::new(fs, -centre).process(x, &mut m);
             m
         });
+        if UNCHECKED.contains(&mode.0) {
+            continue;
+        }
         let n = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             decode_count(mode, b, fs, rate, rf)
         }))
@@ -102,8 +122,8 @@ pub fn verify(x: &[Complex32], fs: f64, r: &mut IdResult, tries: usize) {
         return;
     }
     let secs = x.len() as f64 / fs;
-    let any = tried.iter().any(|t| t.1 > 0);
-    for c in &mut r.cands {
+    let mut any = false;
+    for (i, c) in r.cands.iter_mut().enumerate() {
         match c.decodes {
             Some(n) if n > 0 => {
                 c.evidence.push(format!(
@@ -113,7 +133,12 @@ pub fn verify(x: &[Complex32], fs: f64, r: &mut IdResult, tries: usize) {
                 // over every candidate that is only measured; among the
                 // decoded the measurements still rank (frame counts of
                 // two modes do not compare)
-                c.score += 100.0;
+                if i > 0 && c.mode.is_some_and(|m| GENERIC.contains(&m.0)) {
+                    c.decodes = None;
+                } else {
+                    c.score += 100.0;
+                    any = true;
+                }
             }
             Some(_) if c.mode.is_some_and(|m| unsure.contains(&m)) => c.evidence.push(
                 "its receiver reports on this capture, and on its mirror too: no proof".into(),

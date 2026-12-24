@@ -18,7 +18,7 @@ impl RecorderPanel {
             if self.audio.active() {
                 self.stop_audio();
             } else if !cx.snapshot.running {
-                self.error = record_slot::STOPPED.to_owned();
+                (self.error, self.error_iq) = (record_slot::STOPPED.to_owned(), true);
             } else {
                 self.start_audio(cx.mode.0, cx.center + cx.offset, &cx.snapshot.cleanup.settings);
             }

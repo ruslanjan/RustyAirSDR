@@ -27,20 +27,47 @@ pub(super) fn licence_name(l: &LicenceClass) -> &'static str {
 }
 
 impl OperatePanel {
+    /// The parts of the header that a tab shows (`ham_header` of the pages).
+    pub(super) fn header_section(&mut self, section: &str, ui: &mut Ui, cx: &mut PanelCtx<'_>) -> bool {
+        match section {
+            "header" => {
+                self.header_ui(ui, cx);
+                self.arm_row(ui);
+                self.toast_ui(ui);
+            }
+            // on the phone the guard is drawn apart, above the page that scrolls
+            "phone header" => {
+                self.header_ui(ui, cx);
+                if !(self.armed || self.busy()) {
+                    self.arm_row(ui);
+                }
+            }
+            "phone station" => self.station_ui(ui, cx),
+            "station" => {
+                self.station_ui(ui, cx);
+                self.guard_ui(ui);
+            }
+            "guard" => self.guard_ui(ui),
+            "phone guard" => {
+                // the setup window belongs to the station: the phone draws the guard beside it
+                self.guard_ui(ui);
+                return true;
+            }
+            _ => return false,
+        }
+        self.wizard_ui(ui, cx);
+        true
+    }
+
     pub(super) fn header_ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
         let dial = cx.center + cx.offset;
         let band = band_name_for(dial);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(format!("{:.4}", dial / 1e6)).size(22.0).strong())
                 .on_hover_text("The dial frequency (MHz): the top bar's centre and offset.");
             ui.label(RichText::new(format!("MHz {band}")).weak());
             if band.is_empty() {
                 ui.colored_label(Color32::from_rgb(255, 160, 60), "not an amateur band");
-            }
-            if let Some((t, at)) = self.hub.borrow().toast.clone()
-                && now_utc() - at < 6.0
-            {
-                ui.colored_label(Color32::LIGHT_BLUE, t);
             }
         });
         // the mode radios
@@ -64,7 +91,40 @@ impl OperatePanel {
                 }
             }
         });
-        // the station
+        self.station_ui(ui, cx);
+    }
+
+    /// What another ham tab just did for this one ("SP5XYZ picked").
+    pub(super) fn toast_ui(&self, ui: &mut Ui) {
+        if let Some((t, at)) = &self.hub.borrow().toast
+            && now_utc() - at < 6.0
+        {
+            ui.colored_label(Color32::LIGHT_BLUE, t);
+        }
+    }
+
+    /// What the other pages say while the station is armed or sends.
+    pub(super) fn guard_text(&self) -> Option<String> {
+        match &self.running {
+            Some(r) if !r.token.stopped() => Some(format!("TX {}: {}", r.to, r.msg)),
+            _ => self.armed.then(|| format!("ARMED: {} (Ham page)", self.goes_to())),
+        }
+    }
+
+    pub(super) fn goes_to(&self) -> String {
+        format!("{} to {}", self.s.mode.name(), target_name(self.s.out.target))
+    }
+
+    /// Halt TX on the tabs with no transmit controls, while something is armed or on the air.
+    pub(super) fn guard_ui(&mut self, ui: &mut Ui) {
+        self.toast_ui(ui);
+        if self.armed || self.busy() {
+            self.arm_row(ui);
+        }
+    }
+
+    /// The callsign, the grid and the licence, and what is missing.
+    pub(super) fn station_ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
         if self.call_edit.is_empty() && !cx.station.callsign.is_empty() {
             self.call_edit = cx.station.callsign.clone();
         }
@@ -92,7 +152,7 @@ impl OperatePanel {
             self.s.out.safety.licence = lic;
         });
         if !self.station_ok() {
-            ui.colored_label(Color32::from_rgb(255, 180, 80), "Enter your callsign and a 4 or 6 character grid locator.");
+            ui.colored_label(Color32::from_rgb(255, 180, 80), "Enter your callsign and a 4 or 6 character grid locator, or press Setup.");
         }
         if self.s.out.safety.licence == LicenceClass::None {
             ui.colored_label(
@@ -100,15 +160,9 @@ impl OperatePanel {
                 "No licence set: the dummy load and IQ files work; a radio refuses to transmit.",
             );
         }
-        self.arm_row(ui);
-        self.wizard_ui(ui, cx);
-        if !self.s.setup_done && self.wizard.is_none() && !self.station_ok() {
-            self.wizard = Some(0);
-            self.s.setup_done = true;
-        }
     }
 
-    fn arm_row(&mut self, ui: &mut Ui) {
+    pub(super) fn arm_row(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
             let halt = egui::Button::new(RichText::new("Halt TX").color(Color32::WHITE)).fill(Color32::from_rgb(140, 38, 25));
             if ui.add(halt).on_hover_text("Stops at once: the burst, the QSO and the beacon; disarms (Esc)").clicked() {
@@ -160,7 +214,7 @@ impl OperatePanel {
         cx.tune(Some(hz - cx.offset), None);
     }
 
-    fn wizard_ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
+    pub(super) fn wizard_ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
         let Some(mut step) = self.wizard else { return };
         let mut open = true;
         // in the middle of the screen: not over the menu bar and the tab row
@@ -173,7 +227,7 @@ impl OperatePanel {
             .default_pos(mid);
         crate::widgets::sheet::sheet(ui.ctx(), window)
             .show(ui.ctx(), |ui| {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     for (i, s) in STEPS.iter().enumerate() {
                         let t = RichText::new(format!("{} {s}", i + 1));
                         ui.label(if i == step { t.color(Color32::LIGHT_BLUE) } else { t.weak() });
@@ -184,14 +238,14 @@ impl OperatePanel {
                 match step {
                     0 => {
                         ui.label("Your callsign and your grid locator go into every message and every log entry.");
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             let name_lbl = ui.label("Callsign");
                             if ui.text_edit_singleline(&mut self.call_edit).labelled_by(name_lbl.id).changed() {
                                 self.call_edit = self.call_edit.trim().to_ascii_uppercase();
                                 cx.set_station(Station { callsign: self.call_edit.clone(), ..cx.station.clone() });
                             }
                         });
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             let name_lbl = ui.label("Grid");
                             ui.text_edit_singleline(&mut self.s.grid).labelled_by(name_lbl.id);
                             if let Some(g) = cx.station.locator().filter(|g| !g.eq_ignore_ascii_case(&self.s.grid))
@@ -245,7 +299,7 @@ impl OperatePanel {
                     }
                 }
                 ui.separator();
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if step > 0 && ui.button("Back").clicked() {
                         step -= 1;
                     }
@@ -253,7 +307,6 @@ impl OperatePanel {
                         if step + 1 < STEPS.len() {
                             step += 1;
                         } else {
-                            self.s.setup_done = true;
                             step = usize::MAX;
                         }
                     }
@@ -273,7 +326,7 @@ impl OperatePanel {
         });
         match o.target {
             Target::IqFile => {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label(format!(
                         "Folder: {}",
                         o.folder.as_ref().map_or_else(|| "(the working folder)".into(), |p| p.display().to_string())
@@ -298,7 +351,7 @@ impl OperatePanel {
             }
             _ => {}
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("Level");
             ui.add(egui::Slider::new(&mut o.level, 0.05..=1.0));
         });

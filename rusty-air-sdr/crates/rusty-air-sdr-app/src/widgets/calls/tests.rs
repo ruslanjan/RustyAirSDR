@@ -159,7 +159,7 @@ fn the_names_the_other_voice_modes_give_the_two_ends() {
     assert_eq!(one(d("nxdn").field("src", 5).field("dst", 9).field("call_type", "group")), got("5", "9", true));
     // and here it is the group
     assert_eq!(one(d("tetrapol").field("group", 4021).field("talker", 88)), got("88", "4021", true));
-    assert_eq!(one(d("dstar").field("my", "SP5ABC").field("ur", "CQCQCQ")), got("SP5ABC", "CQCQCQ", false));
+    assert_eq!(one(d("d_star").field("my", "SP5ABC").field("ur", "CQCQCQ")), got("SP5ABC", "CQCQCQ", false));
     assert_eq!(one(d("mpt1327_trunking").field("caller", "20/301").field("called", "20/400")), got("20/301", "20/400", false));
 }
 
@@ -268,7 +268,7 @@ fn dmr_grants_join_their_voice_and_signalling_is_no_call() {
     let aloha = Decode::new(ModeId("dmr"), "aloha").field("slot", 1).field("kind", "control");
     let sms = Decode::new(ModeId("dmr"), "text").field("slot", 1).field("source", 5).field("destination", 6).field("kind", "data");
     p.push(&[at(0, aloha), at(0, sms)]);
-    assert!(p.is_empty(), "signalling and messages are no calls");
+    assert!(p.len() == 0, "signalling and messages are no calls");
     let grant = |src: u32, slot: u8, ch: u32| {
         Decode::new(ModeId("dmr"), "grant")
             .field("slot", 1)
@@ -434,4 +434,75 @@ fn a_long_dmr_call_lasts_until_its_end() {
     assert!(p.calls().last().unwrap().active);
     p.tick(t0 + Duration::from_secs(101) + VOICE_MAX);
     assert!(!p.calls().last().unwrap().active);
+}
+
+/// The fields that `docs/PLUGINS.md` ("Voice calls") gives to the author of a plugin are enough for each mode.
+#[test]
+fn a_plugin_mode_fills_the_list_with_the_fields_of_the_guide() {
+    let mut p = CallsPanel::default();
+    let t0 = UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+    p.scope(true, Some(ModeId("acme_voice")), 433.92e6);
+    let call = |src: u32| Decode::new(ModeId("acme_voice"), "call").field("source", src).field("talkgroup", 9);
+    p.push(&[at(0, call(7).field("voice", "on"))]);
+    p.push(&[at(2, Decode::new(ModeId("acme_voice"), "text message").field("kind", "data").field("source", 7).field("destination", 8))]);
+    p.tick(t0 + Duration::from_secs(20));
+    let c = p.calls().next().unwrap();
+    assert_eq!((p.len(), c.active, c.group, c.from.as_str(), c.to.as_str()), (1, true, true, "7", "9"));
+    p.push(&[at(21, call(7).field("duration_s", "20.5"))]);
+    let c = p.calls().next().unwrap();
+    assert_eq!((p.len(), c.active, c.end, c.duration_s), (1, false, End::Done, Some(20.5)));
+    // without `voice` the list ends the call itself
+    p.push(&[at(40, call(5))]);
+    p.tick(t0 + Duration::from_secs(46));
+    assert_eq!(p.calls().map(|c| c.active).collect::<Vec<_>>(), [false, false]);
+}
+
+/// A finger-sized list: every call is one tappable row, the details take its place and give it back.
+#[test]
+fn on_a_phone_a_tap_opens_the_details_and_back_gives_the_list() {
+    use egui_kittest::{Harness, kittest::Queryable as _};
+    let mut p = CallsPanel::default();
+    for i in 0..12 {
+        p.push(&[Decode::new(ModeId("dmr"), "group call").field("kind", "group").field("source", 7).field("destination", 100 + i)]);
+    }
+    assert_eq!(p.len(), 12);
+    let mut h = Harness::builder().with_size(egui::vec2(374.0, 560.0)).build_ui_state(
+        |ui, p: &mut CallsPanel| {
+            crate::widgets::phone_bar::touch_sized(ui);
+            p.ui(ui, &ListenCaps::default(), &crate::widgets::empty::Empty::test());
+        },
+        p,
+    );
+    let rows = |h: &Harness<'_, CallsPanel>| {
+        let on = |n: &egui_kittest::Node<'_>| n.rect().bottom() <= 560.0 && n.rect().height() >= 44.0;
+        h.query_all_by_label_contains(" UTC, ").filter(on).count()
+    };
+    assert!(rows(&h) >= 8, "{} rows are on the screen", rows(&h));
+    h.query_all_by_label_contains(" UTC, ").next().unwrap().click();
+    h.run();
+    assert!(h.query_by_label("Keep (never delete)").is_some() && rows(&h) == 0);
+    h.get_by_label("Back to the calls").click();
+    h.run();
+    assert!(rows(&h) >= 8);
+    // the search is one tap away
+    assert!(h.query_by_label("Search calls").is_none());
+    h.get_by_label("Filter").click();
+    h.run();
+    assert!(h.query_by_label("Search calls").is_some());
+}
+
+/// A plugin's mode is not in the table of outputs: a length ends its call, a message with two ends is no call.
+#[test]
+fn a_mode_that_was_not_measured_ends_its_call_with_a_length() {
+    let mut p = CallsPanel::default();
+    let d = |s: &str| Decode::new(ModeId("some_plugin"), s).field("source", 7).field("destination", 9);
+    p.push(&[at(0, d("a message"))]);
+    assert_eq!(p.len(), 0);
+    p.push(&[at(1, d("call").field("voice", "on")), at(5, d("end of call").field("duration_s", "4.0"))]);
+    assert_eq!(p.len(), 1);
+    let c = p.calls().next().unwrap();
+    assert!(!c.active && c.duration_s == Some(4.0));
+    // a measured data mode stays without calls
+    p.push(&[at(9, Decode::new(ModeId("vdl2"), "x").field("source", 1).field("destination", 2).field("duration_s", "1.0"))]);
+    assert_eq!(p.len(), 1);
 }

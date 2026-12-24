@@ -89,16 +89,16 @@ fn candidates_and_tracker() {
     db[20] = -60.0;
     db[21] = -70.0;
     db[50..56].fill(-75.0);
-    let c = find_candidates(&db, &fl, 100e6, 1e3, 8.0, 4.0, 1, None);
+    let c = find_candidates(&db, &fl, 440e6, 1e3, 8.0, 4.0, 1, None);
     assert_eq!(c.len(), 2);
-    assert!((c[0].freq_hz - 100.020e6).abs() < 200.0);
+    assert!((c[0].freq_hz - 440.020e6).abs() < 200.0);
     // a flat run of 6 bins: about 6 kHz (less the window's own width)
     assert!((c[1].bw_hz - 6e3).abs() < 700.0, "{}", c[1].bw_hz);
     let mut mask = vec![false; 100];
     mask[20] = true;
     mask[21] = true;
     assert_eq!(
-        find_candidates(&db, &fl, 100e6, 1e3, 8.0, 4.0, 1, Some(&mask)).len(),
+        find_candidates(&db, &fl, 440e6, 1e3, 8.0, 4.0, 1, Some(&mask)).len(),
         1
     );
 
@@ -107,16 +107,16 @@ fn candidates_and_tracker() {
         ..HitParams::default()
     });
     let mut ev = Vec::new();
-    t.observe(10.0, 100e6, 100.1e6, &c, &mut ev);
+    t.observe(10.0, 440e6, 440.1e6, &c, &mut ev);
     assert_eq!(ev.len(), 2);
     assert_eq!(t.active_count(), 2);
-    t.observe(10.5, 100e6, 100.1e6, &c[..1], &mut ev);
+    t.observe(10.5, 440e6, 440.1e6, &c[..1], &mut ev);
     assert_eq!(t.active_count(), 2, "hang time");
-    t.observe(12.0, 100e6, 100.1e6, &c[..1], &mut ev);
+    t.observe(12.0, 440e6, 440.1e6, &c[..1], &mut ev);
     assert_eq!(t.active_count(), 1);
     assert!(matches!(ev.last(), Some(HitEvent::End(_))));
     t.set_filters(Vec::new(), vec![c[1].freq_hz], Vec::new());
-    t.observe(13.0, 100e6, 100.1e6, &c, &mut ev);
+    t.observe(13.0, 440e6, 440.1e6, &c, &mut ev);
     assert!(
         !t.hits()
             .iter()
@@ -135,6 +135,7 @@ fn classes_and_images() {
     assert_eq!(class_hint(450e6, 20000.0, 1.0), "narrow digital / FM");
     assert_eq!(class_hint(450e6, 60000.0, 1.0), "digital");
     assert_eq!(class_hint(88.9e6, 70e3, 1.0), "possible WFM");
+    assert_eq!(class_hint(99.3e6, 22e3, 1.0), "possible WFM");
     assert_eq!(class_hint(98e6, 200e3, 1.0), "WFM broadcast");
     assert!(is_image_of(99.5e6, -80.0, 100.5e6, -40.0, 100e6, 1e3, 18.0));
     assert!(!is_image_of(

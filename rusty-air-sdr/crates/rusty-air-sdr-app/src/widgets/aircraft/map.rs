@@ -87,7 +87,7 @@ fn ring_step(view_km: f64, unit_km: f64) -> f64 {
 
 impl AircraftPanel {
     pub(super) fn map_ui(&mut self, ui: &mut Ui, s: &AircraftSettings, station: Option<(f64, f64)>, size: Vec2) {
-        let size = size.max(Vec2::new(240.0, 200.0));
+        let size = size.max(Vec2::new(240.0, 100.0));
         let (resp, painter) = ui.allocate_painter(size, Sense::click_and_drag());
         let rect = resp.rect;
         let painter = painter.with_clip_rect(rect);
@@ -134,6 +134,7 @@ impl AircraftPanel {
         let mut hover: Option<(f32, &Aircraft, Pos2)> = None;
         // where each aircraft is drawn, for a tap (a touch has no hover)
         let mut drawn: Vec<(String, Pos2)> = Vec::new();
+        let mut labels: Vec<Rect> = Vec::new();
         for a in &list {
             let sel = self.selected.as_deref() == Some(a.key.as_str());
             let last = *a.last_fix().expect("filtered on a position");
@@ -180,6 +181,12 @@ impl AircraftPanel {
                 let galley = painter.layout_no_wrap(text, font.clone(), Color32::BLACK);
                 let pos = at + Vec2::new(12.0, -galley.size().y - 2.0);
                 let bg = Rect::from_min_size(pos, galley.size()).expand2(Vec2::new(3.0, 1.5));
+                // a label that would cover another is left out (the plane is there, a tap shows the rest)
+                if !(sel || emer) && labels.iter().any(|r: &Rect| r.intersects(bg)) {
+                    drawn.push((a.key.clone(), at));
+                    continue;
+                }
+                labels.push(bg);
                 let (bg_fill, border) = if emer {
                     (Color32::from_rgb(255, 210, 210), Color32::from_rgb(220, 0, 0))
                 } else if sel {

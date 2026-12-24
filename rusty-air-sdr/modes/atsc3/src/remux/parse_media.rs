@@ -97,7 +97,7 @@ pub fn parse_init(d: &[u8]) -> Option<TrackInfo> {
     Some(t)
 }
 
-/// The most samples one `trun` may list (a resource limit: a real segment has far fewer).
+/// The most samples one segment may list (a resource limit: a real segment has far fewer).
 const MAX_RUN_SAMPLES: usize = 100_000;
 
 /// The bytes `start .. start + size` of the file when they are inside the payload of one of the `mdat` boxes.
@@ -125,6 +125,11 @@ fn sample_bytes<'a>(
 /// inside an `mdat` of the segment ends the segment (the samples before it are kept).
 pub fn parse_media(d: &[u8], t: &TrackInfo) -> Vec<Sample> {
     let mut out = Vec::new();
+    // No byte of an mdat belongs to two samples, but the offsets of a
+    // damaged (or crafted) segment can point at the same bytes again and
+    // again: the samples together are at most the segment.
+    let mut left = d.len();
+    let mut samples = MAX_RUN_SAMPLES;
     let top = boxes(d);
     for (i, b) in top.iter().enumerate() {
         if &b.0 != b"moof" {
@@ -238,6 +243,10 @@ pub fn parse_media(d: &[u8], t: &TrackInfo) -> Vec<Sample> {
                 if count > MAX_RUN_SAMPLES || (per > 0 && count > (tr.len() - p) / per) {
                     break;
                 }
+                if count > samples {
+                    return out;
+                }
+                samples -= count;
                 for k in 0..count {
                     let mut f = |bit: u32, def: u32| {
                         if tf & bit != 0 {
@@ -267,6 +276,10 @@ pub fn parse_media(d: &[u8], t: &TrackInfo) -> Vec<Sample> {
                     let Some(data) = sample_bytes(d, &mdats, off, size) else {
                         return out;
                     };
+                    if data.len() > left {
+                        return out;
+                    }
+                    left -= data.len();
                     // a sample of no bytes has nothing to play: only its time counts
                     if !data.is_empty() {
                         out.push(Sample {

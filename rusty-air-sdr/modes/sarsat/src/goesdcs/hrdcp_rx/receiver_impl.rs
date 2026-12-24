@@ -187,6 +187,7 @@ impl Receiver for HrdcpReceiver {
     }
 
     fn reset(&mut self) {
+        self.lock_hold.reset();
         self.slots.clear();
         self.cands.clear();
         self.ignore.clear();

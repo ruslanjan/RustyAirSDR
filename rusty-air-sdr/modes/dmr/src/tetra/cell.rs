@@ -13,7 +13,20 @@ use rusty_air_sdr_tetra::sysinfo::{
     dl_carrier_hz, dl_usage_text, network_time_text, security, service_text, ul_carrier_hz,
 };
 
+/// A call PDU that comes again after this long is of another call with the same identifier, s.
+const CALL_ID_S: f64 = 60.0;
+
 impl TetraReceiver {
+    /// Show a call PDU once per call. The network uses an identifier again, and its release is often not heard (it goes
+    /// out on the traffic channel): after [`CALL_ID_S`] without this PDU the identifier is another call.
+    pub(super) fn emit_call(&mut self, key: (i32, i32, i32), d: Decode, now: f64) {
+        self.call_seen
+            .retain(|_, t| now >= *t && now - *t <= CALL_ID_S);
+        if self.call_seen.insert(key, now).is_none() {
+            self.emit(d);
+        }
+    }
+
     pub(super) fn on_sync(&mut self, s: Sync) {
         let changed = self
             .cell
@@ -171,16 +184,15 @@ impl TetraReceiver {
             // a network uses a call identifier again: the release forgets the call, a later PDU of it is a new call
             if c.kind == 3 {
                 d = d.field("released", "yes");
-                let prefix = format!("call {} ", c.call_id);
-                self.seen.retain(|k| !k.starts_with(&prefix));
+                self.call_seen.retain(|k, _| k.0 != c.call_id || k.1 == 3);
             } else {
-                self.seen.remove(&format!("call {} 3 -1", c.call_id));
+                self.call_seen.remove(&(c.call_id, 3, -1));
             }
             let d = self.with_grant(d, c);
             let d = self.with_network(d);
             // each new talker of a call is shown (the transmission PDUs name who talks now)
             let talker = if c.kind == 4 && enc == 0 { c.issi } else { -1 };
-            self.emit_once(format!("call {} {} {talker}", c.call_id, c.kind), d);
+            self.emit_call((c.call_id, c.kind, talker), d, now);
         }
     }
 

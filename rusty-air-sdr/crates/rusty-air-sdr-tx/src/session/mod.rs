@@ -21,15 +21,18 @@ mod worker;
 
 pub use worker::{start_checked, stop_all};
 
-/// The moment the user asked for a transmission. Making the signal and
-/// opening a radio take time: [`stop_all`] in that time must count too.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Begun(u64);
-
 /// Each block is at most this long, so that a stop acts within it.
 pub const BLOCK_S: f64 = 0.01;
 
 static STOP_EPOCH: AtomicU64 = AtomicU64::new(0);
+
+/// Taken when the user or the slot asks for a transmission, before the sink opens. It is stopped by its own
+/// [`cancel`](StopToken::cancel) and by [`stop_all`], so a stop during a slow start is not lost.
+#[derive(Debug, Clone)]
+pub struct StopToken {
+    epoch: u64,
+    own: Arc<AtomicBool>,
+}
 
 /// The station identification of a session.
 #[derive(Debug, Clone, PartialEq)]
@@ -60,8 +63,8 @@ pub struct SessionConfig {
     /// Where the attempt is written (None: nowhere).
     pub audit: Option<Arc<AuditLog>>,
     pub callsign: String,
-    /// When the user asked for it (None: at the start of the session).
-    pub begun: Option<Begun>,
+    /// Stops the session, also one that was stopped before it started.
+    pub token: StopToken,
 }
 
 /// What the panel shows of a running or ended session.

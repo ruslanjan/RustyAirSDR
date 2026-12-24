@@ -30,6 +30,8 @@ const USABLE: f64 = 0.9;
 const NARROW: f32 = 600.0;
 /// What "+ Channel" said goes when the tuned frequency is this far away, Hz.
 const SAME_HZ: f64 = 1000.0;
+/// But not before this time, seconds: the fine tuning of FM broadcast moves the frequency at once.
+const ADDED_TIME: f64 = 8.0;
 /// Width of the contents of a card on a wide page.
 const CARD_W: f32 = 280.0;
 /// The range of a channel's squelch, dB.
@@ -73,8 +75,8 @@ pub(super) struct ChannelsPanel {
     closing: Vec<(f64, ChannelRecorder)>,
     /// What the engine was told last (id, mode, freq, play, rec).
     sent: Vec<(u32, String, i64, bool, bool)>,
-    /// What "+ Channel" did, with the frequency it was pressed on (0: nothing to say).
-    added: (f64, &'static str),
+    /// What "+ Channel" did, with the frequency it was pressed on and the time.
+    added: (f64, &'static str, f64),
     /// What happened to the recordings, oldest first.
     lines: Vec<Line>,
     /// The height kept for the lines, points: see `lines_ui`.
@@ -92,7 +94,7 @@ impl ChannelsPanel {
             recorders: HashMap::new(),
             closing: Vec::new(),
             sent: Vec::new(),
-            added: (0.0, ""),
+            added: (0.0, "", 0.0),
             lines: Vec::new(),
             lines_h: 0.0,
         }
@@ -100,6 +102,13 @@ impl ChannelsPanel {
 
     fn now(&self) -> f64 {
         self.t0.elapsed().as_secs_f64()
+    }
+
+    /// What "+ Channel" did, as long as it is about the tuned frequency, and long enough to be read.
+    fn added_line(&self, tuned: f64, now: f64) -> Option<String> {
+        let (f, what, at) = self.added;
+        let show = !what.is_empty() && (now < at + ADDED_TIME || (f - tuned).abs() <= SAME_HZ);
+        show.then(|| format!("{:.5} MHz {what}", f / 1e6))
     }
 
     /// Show a line in place of the one of the same frequency. Lines of other frequencies stay.
@@ -392,7 +401,7 @@ impl Panel for ChannelsPanel {
                     Some(_) if set.channels().len() == n => "is in the list already",
                     Some(_) => "added",
                 };
-                self.added = (tuned, what);
+                self.added = (tuned, what, now);
             }
             egui::ComboBox::from_id_salt("scan-ch-filter").selected_text(self.saved.filter.name()).width(110.0).show_ui(ui, |ui| {
                 for f in ChannelFilter::ALL {
@@ -410,9 +419,11 @@ impl Panel for ChannelsPanel {
             ui.checkbox(&mut self.saved.from_hunt, "add the catches of the hunt");
         });
         // beside the button, as the cards can fill the screen; one line that is always there, so that no card moves
-        let (f, what) = self.added;
-        let said = if what.is_empty() || (f - tuned).abs() > SAME_HZ { " ".into() } else { format!("{:.5} MHz {what}", f / 1e6) };
-        ui.add(egui::Label::new(RichText::new(said).weak()).truncate());
+        let said = self.added_line(tuned, now);
+        if said.is_some() {
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs(1)); // to take it away
+        }
+        ui.add(egui::Label::new(RichText::new(said.unwrap_or_else(|| " ".into())).weak()).truncate());
         ui.separator();
         if self.saved.set.channels().is_empty() {
             ui.label(RichText::new("No channels. Catches of the hunt and channels added with + Channel appear here.").weak());
@@ -442,7 +453,7 @@ impl Panel for ChannelsPanel {
         }
         for id in remove {
             self.saved.set.remove(id);
-            self.added = (0.0, "");
+            self.added.1 = "";
         }
         self.lines_ui(ui, touch);
     }

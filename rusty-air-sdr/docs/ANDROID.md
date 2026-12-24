@@ -122,9 +122,21 @@ Settings sheet has one column and a **Close settings** button.
 The app ships no speech codec ([`CODECS.md`](CODECS.md)). On Android there are two ways to add one. The two need a
 computer to build the file.
 
-- A plugin (a WebAssembly module, [`PLUGINS.md`](PLUGINS.md)): copy the plugin folder into
-  `Android/data/io.github.ruslanjan.rustyairsdr/files/plugins` and start the app again. This is the recommended way:
-  one plugin file runs on each system.
+- A plugin (a WebAssembly module, [`PLUGINS.md`](PLUGINS.md)). This is the recommended way: one plugin file runs on
+  each system. The plugin folder (`plugin.toml` and the `.wasm` file) must be in
+  `Android/data/io.github.ruslanjan.rustyairsdr/files/plugins`. Android 11 and later hide `Android/data` from the file
+  managers of the phone, so you need a computer: connect the phone with USB, select "File transfer" on the phone and copy
+  the folder. If the computer does not show `Android/data`, use `adb` (USB debugging must be on):
+
+  ```
+  adb shell mkdir -p /sdcard/Android/data/io.github.ruslanjan.rustyairsdr/files/plugins
+  adb push example_tone /sdcard/Android/data/io.github.ruslanjan.rustyairsdr/files/plugins/
+  ```
+
+  Start the app one time before the copy, and again after it. **More > Tools > Plugins** shows the folder, the state of
+  each plugin and the reason when one is not used. To delete a plugin that you copied, delete its folder in the same
+  way. The app does not look for plugins in
+  `Download/RustyAirSDR`.
 - Native files, as the upstream Android app accepts them: `libmbe-neo.so` or `libmbe.so` (they give DMR, NXDN, dPMR,
   P25, D-STAR and Yaesu voice), and the plug-ins `rusty-air-sdr-codec-<id>.so`, built for 64-bit ARM Android with the NDK, or
   a `.zip` of them. Push **More > Help > Voice codecs > Import .so or .zip…** and pick the file. A second way: copy

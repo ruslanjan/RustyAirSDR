@@ -41,6 +41,9 @@ impl Default for Saved {
     }
 }
 
+/// Width inside a card, points.
+const CARD_W: f32 = 300.0;
+
 pub(super) struct RadiosPanel {
     sh: Sh,
     saved: Saved,
@@ -109,6 +112,11 @@ impl RadiosPanel {
     }
 
     fn card(&mut self, ui: &mut Ui, row: &RadioRow, mine: Option<&str>) {
+        // vertical: a group takes the direction of the row that holds the cards
+        ui.group(|ui| ui.vertical(|ui| self.card_body(ui, row, mine)));
+    }
+
+    fn card_body(&mut self, ui: &mut Ui, row: &RadioRow, mine: Option<&str>) {
         let profile = radio_for_source(&row.source);
         let (span, usable, speed) = figures(&profile);
         let (role, task) = {
@@ -117,64 +125,62 @@ impl RadiosPanel {
             let p = b.pool.find(id).cloned();
             (p.as_ref().map(|r| r.role), p.and_then(|r| r.task))
         };
-        ui.group(|ui| {
-            ui.set_width(300.0);
-            ui.label(RichText::new(&row.name).strong());
-            ui.label(RichText::new(format!("{} {}", row.driver, row.args)).weak().monospace());
-            let me = mine == Some(row.key.as_str());
-            if row.users.is_empty() {
-                ui.label(RichText::new("free: open it in a receiver (RX +, Source) to give it a role").weak());
-            } else {
-                let running = row.users.iter().any(|u| u.1);
-                let who = if me { "this receiver" } else { "another receiver" };
-                let c = if running { Color32::from_rgb(90, 220, 110) } else { Color32::GRAY };
-                ui.colored_label(c, format!("{} by {who}", if running { "receiving" } else { "stopped" }));
-            }
-            if let Some(role) = role {
-                ui.horizontal(|ui| {
-                    for r in RadioRole::ALL {
-                        if ui.selectable_label(role == r, r.name()).clicked() && role != r {
-                            let mut b = board();
-                            let id = b.id_of(&row.key);
-                            b.pool.set_role(id, r);
-                        }
+        ui.set_width(CARD_W.min(ui.available_width()));
+        ui.label(RichText::new(&row.name).strong());
+        ui.label(RichText::new(format!("{} {}", row.driver, row.args)).weak().monospace());
+        let me = mine == Some(row.key.as_str());
+        if row.users.is_empty() {
+            ui.label(RichText::new("free: open it in a receiver (RX +, Source) to give it a role").weak());
+        } else {
+            let running = row.users.iter().any(|u| u.1);
+            let who = if me { "this receiver" } else { "another receiver" };
+            let c = if running { Color32::from_rgb(90, 220, 110) } else { Color32::GRAY };
+            ui.colored_label(c, format!("{} by {who}", if running { "receiving" } else { "stopped" }));
+        }
+        if let Some(role) = role {
+            ui.horizontal(|ui| {
+                for r in RadioRole::ALL {
+                    if ui.selectable_label(role == r, r.name()).clicked() && role != r {
+                        let mut b = board();
+                        let id = b.id_of(&row.key);
+                        b.pool.set_role(id, r);
                     }
-                });
-                let now = match (&task, role) {
-                    (Some(t), RadioRole::Scan) => format!("Parked on {:.4} MHz {}", t.freq_hz / 1e6, t.mode),
-                    (Some(t), RadioRole::Decode) => format!("Decoding {:.4} MHz {}", t.freq_hz / 1e6, t.mode),
-                    (Some(t), _) => format!("Listening {:.4} MHz {}", t.freq_hz / 1e6, t.mode),
-                    (None, RadioRole::Scan) => {
-                        let sh = self.sh.get();
-                        if sh.sweeping {
-                            "Sweeping"
-                        } else if sh.panorama {
-                            "Panorama"
-                        } else {
-                            "Scans (idle)"
-                        }
-                        .to_owned()
-                    }
-                    (None, RadioRole::Off) => "Off".into(),
-                    (None, _) => "Idle".into(),
-                };
-                ui.label(now);
-                if task.is_some()
-                    && role != RadioRole::Scan
-                    && ui.small_button("Release").on_hover_text("Let this catch go: the radio is free for the next one").clicked()
-                {
-                    let mut b = board();
-                    let id = b.id_of(&row.key);
-                    b.pool.release(id);
-                }
-            }
-            egui::Grid::new(("radio-card", row.key.as_str())).num_columns(2).show(ui, |ui| {
-                for (k, v) in [("Span", span), ("Usable", usable), ("Sweep", speed)] {
-                    ui.label(RichText::new(k).weak());
-                    ui.label(v);
-                    ui.end_row();
                 }
             });
+            let now = match (&task, role) {
+                (Some(t), RadioRole::Scan) => format!("Parked on {:.4} MHz {}", t.freq_hz / 1e6, t.mode),
+                (Some(t), RadioRole::Decode) => format!("Decoding {:.4} MHz {}", t.freq_hz / 1e6, t.mode),
+                (Some(t), _) => format!("Listening {:.4} MHz {}", t.freq_hz / 1e6, t.mode),
+                (None, RadioRole::Scan) => {
+                    let sh = self.sh.get();
+                    if sh.sweeping {
+                        "Sweeping"
+                    } else if sh.panorama {
+                        "Panorama"
+                    } else {
+                        "Scans (idle)"
+                    }
+                    .to_owned()
+                }
+                (None, RadioRole::Off) => "Off".into(),
+                (None, _) => "Idle".into(),
+            };
+            ui.label(now);
+            if task.is_some()
+                && role != RadioRole::Scan
+                && ui.small_button("Release").on_hover_text("Let this catch go: the radio is free for the next one").clicked()
+            {
+                let mut b = board();
+                let id = b.id_of(&row.key);
+                b.pool.release(id);
+            }
+        }
+        egui::Grid::new(("radio-card", row.key.as_str())).num_columns(2).show(ui, |ui| {
+            for (k, v) in [("Span", span), ("Usable", usable), ("Sweep", speed)] {
+                ui.label(RichText::new(k).weak());
+                ui.label(v);
+                ui.end_row();
+            }
         });
     }
 }
@@ -260,7 +266,8 @@ impl Panel for RadiosPanel {
         if !several && !rows.is_empty() {
             ui.label(RichText::new("One radio in use: it scans and stops on what it finds. Open another radio in a second receiver (RX +) to listen while this one scans.").weak());
         }
-        for chunk in rows.chunks(3) {
+        let columns = ((ui.available_width() / (CARD_W + 26.0)) as usize).clamp(1, 4);
+        for chunk in rows.chunks(columns) {
             ui.horizontal_top(|ui| {
                 for r in chunk {
                     self.card(ui, r, mine.as_deref());
@@ -269,21 +276,23 @@ impl Panel for RadiosPanel {
         }
         ui.add_space(8.0);
         ui.label(RichText::new("Radio families that the sweep knows").strong());
-        egui::Grid::new("radio-families").striped(true).num_columns(6).spacing([16.0, 3.0]).show(ui, |ui| {
-            for h in ["Radio", "Span", "Usable per step", "Settle", "Sweep (ceiling)", "Firmware sweep"] {
-                ui.label(RichText::new(h).strong());
-            }
-            ui.end_row();
-            for r in radio_profiles() {
-                let (span, usable, speed) = figures(&r);
-                ui.label(&r.name);
-                ui.label(span);
-                ui.label(usable);
-                ui.label(format!("{:.1} ms", r.settle_s * 1e3));
-                ui.label(speed);
-                ui.label(if r.native_sweep { "yes" } else { "-" });
+        egui::ScrollArea::horizontal().id_salt("radio-families-scroll").show(ui, |ui| {
+            egui::Grid::new("radio-families").striped(true).num_columns(6).spacing([16.0, 3.0]).show(ui, |ui| {
+                for h in ["Radio", "Span", "Usable per step", "Settle", "Sweep (ceiling)", "Firmware sweep"] {
+                    ui.label(RichText::new(h).strong());
+                }
                 ui.end_row();
-            }
+                for r in radio_profiles() {
+                    let (span, usable, speed) = figures(&r);
+                    ui.label(&r.name);
+                    ui.label(span);
+                    ui.label(usable);
+                    ui.label(format!("{:.1} ms", r.settle_s * 1e3));
+                    ui.label(speed);
+                    ui.label(if r.native_sweep { "yes" } else { "-" });
+                    ui.end_row();
+                }
+            });
         });
     }
     fn save(&self) -> Option<String> {

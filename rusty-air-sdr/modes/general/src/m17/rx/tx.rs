@@ -77,6 +77,9 @@ impl M17Rx {
                     }
                 ),
             );
+        if t.packet {
+            d = d.field("kind", "data");
+        }
         if let Some(c) = t.can {
             d = d.field("can", c);
         }
@@ -288,6 +291,7 @@ impl M17Rx {
             .field("src", &t.src)
             .field("dst", &t.dst)
             .field("type", &kind)
+            .field("kind", "data")
             .field("text", &text)
             .field("can", t.can.unwrap_or(0))
             .field("frames", t.frames);

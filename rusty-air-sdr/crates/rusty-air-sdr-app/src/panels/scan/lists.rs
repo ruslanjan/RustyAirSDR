@@ -138,7 +138,9 @@ impl Panel for ListsPanel {
                 ui.label(RichText::new(&note).weak());
             }
         });
-        ui.horizontal_top(|ui| {
+        // the lists beside the items; on a phone over them
+        let layout = if ui.available_width() < super::scanner::SIDE_BY_SIDE { egui::Layout::top_down(egui::Align::Min) } else { egui::Layout::left_to_right(egui::Align::Min) };
+        ui.with_layout(layout, |ui| {
             ui.group(|ui| {
                 ui.set_min_width(200.0);
                 ui.vertical(|ui| {
@@ -173,7 +175,7 @@ impl Panel for ListsPanel {
             });
             ui.vertical(|ui| {
                 let items = self.items(&list);
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label(format!("Items {}", items.len()));
                     if ui.add_enabled(!items.is_empty(), egui::Button::new("Hunt this list")).on_hover_text("Start the hunt (Hunt tab) on these items").clicked() {
                         let l = ScanList { name: "Lists".into(), items: items.clone(), ..ScanList::default() };
@@ -190,7 +192,7 @@ impl Panel for ListsPanel {
                 if items.is_empty() {
                     ui.label(RichText::new("Nothing in this list").weak());
                 }
-                egui::ScrollArea::vertical().id_salt("scan-list-items").max_height(360.0).show(ui, |ui| {
+                egui::ScrollArea::both().id_salt("scan-list-items").max_height(360.0).show(ui, |ui| {
                     egui::Grid::new("scan-list-items").striped(true).num_columns(4).spacing([18.0, 2.0]).show(ui, |ui| {
                         for h in ["Frequency", "Mode", "Name", "Step"] {
                             ui.label(RichText::new(h).strong());

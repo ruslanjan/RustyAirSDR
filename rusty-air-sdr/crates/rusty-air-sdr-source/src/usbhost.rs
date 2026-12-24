@@ -194,7 +194,10 @@ pub fn access_hint(e: &OpenError, radio: &str) -> String {
     if cfg!(windows) {
         return match e.kind {
             Some(K::Busy) => format!("another program has the {radio} open; close it"),
-            _ => "no access or wrong driver: install the WinUSB driver with Zadig".to_owned(),
+            // Windows says "access denied" both when another program has it and with a wrong driver
+            _ => format!(
+                "another program may have the {radio} open: close it; if none has, install the WinUSB driver with Zadig"
+            ),
         };
     }
     match e.kind {

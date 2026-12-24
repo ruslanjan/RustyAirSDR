@@ -114,3 +114,45 @@ fn widths_are_near_the_signal_and_steady() {
         }
     }
 }
+
+/// A look at an FM station shows the sound of that moment: its centre moves by tens of kHz. A live sweep of 87.5 to
+/// 108 MHz made two or three rows of most stations.
+#[test]
+fn an_fm_station_is_one_row_with_its_own_frequency() {
+    let mut t = HitTracker::new(HitParams::default());
+    let mut ev = Vec::new();
+    let look = |hz: f64, bw: f64, snr: f32| Candidate { freq_hz: hz, bw_hz: bw, peak_db: -40.0, snr_db: snr };
+    // 100.2 and 100.4 MHz are two stations, and the first look at 100.2 comes in two pieces
+    let off = [-52e3, 38e3, -20e3, 55e3, -41e3, 12e3, 47e3, -39e3, 25e3, -18e3, 8e3, -15e3];
+    for (i, o) in off.iter().enumerate() {
+        let mut c = vec![look(100.2e6 + o, 18e3, 25.0), look(100.4e6 - 0.5 * o, 60e3, 18.0)];
+        if i == 0 {
+            c.insert(1, look(100.2e6 + 30e3, 9e3, 12.0));
+        }
+        t.observe(i as f64, 99.6e6, 101.0e6, &c, &mut ev);
+    }
+    assert_eq!(t.hits().len(), 2, "{:?}", t.hits());
+    assert!((t.hits()[0].freq_hz - 100.2e6).abs() < 10e3, "{:?}", t.hits()[0]);
+    assert!((t.hits()[1].freq_hz - 100.4e6).abs() < 10e3, "{:?}", t.hits()[1]);
+    assert!((t.hits()[0].snr_db - 25.0).abs() < 0.1);
+    // a locked station stays away though its looks move, and its neighbour does not
+    let mut t = HitTracker::new(HitParams::default());
+    t.set_filters(Vec::new(), vec![100.2e6], Vec::new());
+    for (i, o) in off.iter().enumerate() {
+        t.observe(i as f64, 99.6e6, 101.0e6, &[look(100.2e6 + o, 18e3, 25.0), look(100.4e6 + o, 18e3, 25.0)], &mut ev);
+    }
+    assert_eq!(t.hits().len(), 1, "{:?}", t.hits());
+    assert!((t.hits()[0].freq_hz - 100.4e6).abs() < 10e3);
+    // of two pieces in the first look the stronger one gives the frequency
+    let mut t = HitTracker::new(HitParams::default());
+    t.observe(0.0, 99.6e6, 101.0e6, &[look(100.15e6, 9e3, 12.0), look(100.21e6, 18e3, 25.0)], &mut ev);
+    assert_eq!(t.hits().iter().map(|h| h.freq_hz).collect::<Vec<_>>(), [100.21e6]);
+    // the 4 m band has narrow channels
+    let mut t = HitTracker::new(HitParams::default());
+    t.observe(0.0, 70e6, 71e6, &[look(70.3e6, 9e3, 20.0), look(70.35e6, 9e3, 25.0), look(70.4125e6, 9e3, 20.0)], &mut ev);
+    assert_eq!(t.hits().len(), 3);
+    // elsewhere two channels 25 kHz apart stay two
+    let mut t = HitTracker::new(HitParams::default());
+    t.observe(0.0, 440e6, 441e6, &[look(440.5e6, 8e3, 20.0), look(440.525e6, 8e3, 20.0)], &mut ev);
+    assert_eq!(t.hits().len(), 2);
+}

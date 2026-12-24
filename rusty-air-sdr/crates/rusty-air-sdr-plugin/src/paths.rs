@@ -66,3 +66,11 @@ pub fn system_dirs() -> Vec<PluginDir> {
     add(exe_dir.map(|d| d.join("plugins")), "next to the program");
     v
 }
+
+/// True for a name that Windows takes for a device, also with an extension (`nul.wasm`).
+pub(crate) fn is_device(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
+    let port = stem.strip_prefix("COM").or_else(|| stem.strip_prefix("LPT"));
+    ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"].contains(&stem.as_str())
+        || port.is_some_and(|n| n.chars().count() == 1 && n.contains(|c: char| c.is_ascii_digit() || "¹²³".contains(c)))
+}

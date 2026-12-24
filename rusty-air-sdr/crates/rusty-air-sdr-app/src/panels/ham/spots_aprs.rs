@@ -98,7 +98,7 @@ impl Panel for SpotsPanel {
                 }
             }
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let name_lbl = ui.label("Band");
             ui.add(egui::TextEdit::singleline(&mut self.s.band).desired_width(50.0)).labelled_by(name_lbl.id);
             let name_lbl = ui.label("Mode");
@@ -108,6 +108,13 @@ impl Panel for SpotsPanel {
             }
         });
         let rows = self.book.filter(&self.s.band, &self.s.mode, 0);
+        if rows.is_empty() {
+            ui.weak(match (&self.client, self.book.rows().is_empty()) {
+                (_, false) => "No spot in this band and mode.",
+                (None, _) => "The spots of other stations appear here. Enter your callsign and press Connect.",
+                (Some(_), _) => "Waiting for the first spot.",
+            });
+        }
         let mut tune = None;
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
@@ -181,7 +188,7 @@ impl Panel for AprsPanel {
         }
     }
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.selectable_value(
                 &mut self.tab,
                 AprsTab::Stations,
@@ -199,6 +206,18 @@ impl Panel for AprsPanel {
             }
         });
         ui.separator();
+        let empty = match self.tab {
+            AprsTab::Stations => self.board.stations.is_empty(),
+            AprsTab::Weather => self.board.weather_stations().next().is_none(),
+            AprsTab::Messages => self.board.messages.list().is_empty(),
+        };
+        if empty {
+            ui.weak(match self.tab {
+                AprsTab::Stations => "Each APRS station heard appears here, with its distance. Pick the mode APRS on the RX tab and start the receiver.",
+                AprsTab::Weather => "The weather reports of APRS stations appear here. None came yet.",
+                AprsTab::Messages => "The messages between APRS stations appear here, those to you in yellow. None came yet.",
+            });
+        }
         let me = cx.station.position;
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])

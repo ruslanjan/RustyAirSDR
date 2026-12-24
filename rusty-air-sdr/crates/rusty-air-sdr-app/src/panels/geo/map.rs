@@ -199,7 +199,10 @@ impl Panel for MapPanel {
         // the switch is shared with the other maps (the Aircraft tab): show its state
         self.s.download = tile_map::with(|t| t.download());
         // a window that is too narrow made the row wrap letter by letter
-        ui.set_min_width(520.0);
+        // (the phone is narrower than that: the row wraps at its edge)
+        if crate::widgets::sheet::area(ui.ctx()).is_none() {
+            ui.set_min_width(520.0);
+        }
         ui.horizontal_wrapped(|ui| {
             ui.checkbox(&mut self.s.show_tracks, "Tracks");
             ui.checkbox(&mut self.s.show_loose, "Other positions");

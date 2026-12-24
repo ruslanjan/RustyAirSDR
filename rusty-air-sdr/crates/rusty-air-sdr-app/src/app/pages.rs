@@ -41,8 +41,8 @@ pub(super) const SCAN_TABS: &[SubTab] = &[
     ("Lists", "The channel lists of the hunt", Show::Panel("scan_lists", None)),
     ("Log", "Every hit of the sweep and the hunt", Show::Panel("scan_log", None)),
     (
-        "Learn",
-        "Watchlists, automation rules, decode triggers and the scheduler (timed jobs that tune the radio)",
+        "Automate",
+        "Do something by itself: watchlists, automation rules, decode triggers and the scheduler (timed jobs that tune the radio)",
         Show::Stack(&[
             ("Watchlists", "scan_watchlists"),
             ("Automation rules", "scan_rules"),
@@ -64,7 +64,7 @@ pub(super) const HAM_TABS: &[SubTab] = &[
     ("Log", "The logbook", Show::Panel("ham_log", None)),
     ("Awards", "DXCC, WAS and the other awards of the logbook", Show::Panel("ham_log", Some("awards"))),
     ("Map", "The map", Show::Panel("geo_map", None)),
-    ("Spots", "The stations heard by your own decoders", Show::Panel("ham_heard", None)),
+    ("Heard", "The stations heard by your own decoders", Show::Panel("ham_heard", None)),
     ("Cluster", "The DX cluster connection and its spots", Show::Panel("ham_spots", None)),
     ("Contest", "Contest mode: exchange, dupes, serials, score, Cabrillo", Show::Panel("ham_contest", None)),
     ("Activate", "POTA, SOTA and WWFF activations", Show::Panel("ham_activate", None)),
@@ -79,7 +79,24 @@ pub(super) const HAM_TABS: &[SubTab] = &[
 
 /// The index of the sub-tab named `name` (the first when unknown).
 pub(super) fn tab_index(tabs: &[SubTab], name: &str) -> usize {
+    // names of before, in saved settings
+    let name = match name {
+        "Learn" => "Automate",
+        "Spots" => "Heard",
+        n => n,
+    };
     tabs.iter().position(|t| t.0 == name).unwrap_or(0)
+}
+
+/// What the ham header of a sub-tab shows: the mode, the band, the station and Arm TX where one operates; the
+/// station where the callsign is used; only a transmission that is on or armed where neither matters (the map, the
+/// antennas), so the page has the room.
+pub(super) fn ham_header(tab: &str) -> &'static str {
+    match tab {
+        "Operate" | "Contest" => "header",
+        "Log" | "Cluster" | "Activate" | "APRS" | "Keyer" | "Winlink" | "EchoLink" => "station",
+        _ => "guard",
+    }
 }
 
 impl RustyAirSdrApp {
@@ -93,9 +110,6 @@ impl RustyAirSdrApp {
                 });
             }
             Workspace::Ham => {
-                // the ham header (mode, band, station, Arm TX) above the sub-tabs, as in the C++ app
-                self.show(ui, Show::Panel("ham_operate", Some("header")));
-                ui.separator();
                 let mut name = std::mem::take(&mut self.s.ham_tab);
                 self.sub_tabs(ui, HAM_TABS, &mut name, "ham");
                 self.s.ham_tab = name;
@@ -124,6 +138,16 @@ impl RustyAirSdrApp {
             *name = tabs[cur].0.to_owned();
         }
         let show = tabs[cur].2;
+        // the ham header is under the row of tabs, so that the tabs stay where they are; on the phone it scrolls with
+        // the page, which had no room left under it, but Halt TX never scrolls away while something is armed or on
+        // the air
+        let ham = matches!(self.s.workspace, Workspace::Ham);
+        if ham && !self.mobile.on {
+            self.ham_header_ui(ui, tabs[cur].0);
+        }
+        if ham && self.mobile.on {
+            self.show(ui, Show::Panel("ham_operate", Some("phone guard")));
+        }
         // the Sweep and Panorama pages lay out their own plots to the bottom
         if matches!(show, Show::Panel("scan_fastscan" | "scan_panorama", _)) {
             self.show(ui, show);
@@ -133,8 +157,25 @@ impl RustyAirSdrApp {
         let width = ui.available_width() - ui.spacing().scroll.allocated_width();
         egui::ScrollArea::vertical().id_salt((salt, "page", cur)).auto_shrink([false, false]).show(ui, |ui| {
             ui.set_max_width(width);
-            self.show(ui, show)
+            if ham && self.mobile.on {
+                self.ham_header_ui(ui, tabs[cur].0);
+            }
+            self.show(ui, show);
         });
+    }
+
+    fn ham_header_ui(&mut self, ui: &mut Ui, tab: &str) {
+        let part = match ham_header(tab) {
+            // the guard is above the scrolled page
+            "guard" if self.mobile.on => return,
+            "station" if self.mobile.on => "phone station",
+            "header" if self.mobile.on => "phone header",
+            p => p,
+        };
+        self.show(ui, Show::Panel("ham_operate", Some(part)));
+        if part != "guard" {
+            ui.separator();
+        }
     }
 
     fn show(&mut self, ui: &mut Ui, show: Show) {

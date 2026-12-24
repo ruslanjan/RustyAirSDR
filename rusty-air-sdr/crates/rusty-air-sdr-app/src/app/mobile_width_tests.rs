@@ -35,7 +35,6 @@ fn a_1024_window_reaches_every_control_of_the_bars() {
     }
     // the status bar: the readings wrap beside the clock, none under it
     inside(&h, "decodes 0", size);
-    inside(&h, "receiver stages: --", size);
     // the second half of the top bar is on a row of its own, under Modes
     let modes = h.get_by_label("Modes").rect();
     let mute = h.get_by_label("Mute").rect();
@@ -56,7 +55,7 @@ fn a_wide_window_keeps_the_top_bar_on_one_row() {
 fn the_phone_has_none_of_the_desktop_bars() {
     let h = dmr_window(PHONE);
     assert!(h.state().0.mobile.on);
-    assert!(h.query_by_label("receiver stages: --").is_none() && h.query_by_label("Memory").is_none(), "desktop bars on the phone");
+    assert!(h.query_by_label("Memory").is_none(), "desktop bars on the phone");
     for label in ["Pick", "Display", "Whole span", "Follow calls"] {
         inside(&h, label, PHONE);
     }
@@ -112,4 +111,20 @@ fn the_iq_file_window_fits_a_small_phone() {
         assert!(h.query_by_label_contains("audio_wfm").is_none(), "sound is not in the list");
     }
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_side_panel_that_gave_way_gets_its_width_back() {
+    let (wide, narrow) = (vec2(1500.0, 860.0), vec2(1000.0, 860.0));
+    let mut h = dmr_window(wide);
+    let left = |h: &Harness<'static, State>| h.get_by_label("<<").rect().right();
+    let before = left(&h);
+    h.set_size(narrow);
+    h.run();
+    h.run();
+    assert!(left(&h) < before - 20.0, "the panel gives way: {before} {}", left(&h));
+    h.set_size(wide);
+    h.run();
+    h.run();
+    assert!((left(&h) - before).abs() < 2.0, "{before} {}", left(&h));
 }

@@ -7,6 +7,7 @@ use crate::tour;
 use super::RustyAirSdrApp;
 use crate::panels::PanelGroup;
 use crate::settings::Theme;
+use crate::widgets::long_menu::long_menu;
 use egui::{RichText, Ui, ViewportCommand};
 use rusty_air_sdr_core::Station;
 
@@ -43,7 +44,7 @@ impl RustyAirSdrApp {
 
     pub(super) fn menu(&mut self, ui: &mut Ui) {
         egui::MenuBar::new().ui(ui, |ui| {
-            ui.menu_button("File", |ui| {
+            long_menu(ui, "File", |ui| {
                 self.file_start_item(ui);
                 if ui.button("Open IQ file…").clicked() {
                     ui.close();
@@ -63,22 +64,17 @@ impl RustyAirSdrApp {
                     ui.ctx().send_viewport_cmd(ViewportCommand::Close);
                 }
             });
-            ui.menu_button("Mode", |ui| {
+            long_menu(ui, "Mode", |ui| {
                 // every group with its count, and its modes (TETRA is under Two-way Radio)
                 let mut picked = None;
                 for (group, defs) in crate::widgets::mode_picker::matching("", false) {
-                    ui.menu_button(format!("{group}  ({})", defs.len()), |ui| {
-                        // a list longer than the menu: the scroll bar is always there, as the cue
-                        ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
-                        let bar = egui::scroll_area::ScrollBarVisibility::AlwaysVisible;
-                        egui::ScrollArea::vertical().max_height(500.0).scroll_bar_visibility(bar).show(ui, |ui| {
-                            for d in defs {
-                                if ui.selectable_label(self.s.mode == d.info.id, d.info.name).on_hover_text(d.info.blurb).clicked() {
-                                    picked = Some(d.info.id);
-                                    ui.close();
-                                }
+                    long_menu(ui, format!("{group}  ({})", defs.len()), |ui| {
+                        for d in defs {
+                            if ui.selectable_label(self.s.mode == d.info.id, d.info.name).on_hover_text(d.info.blurb).clicked() {
+                                picked = Some(d.info.id);
+                                ui.close();
                             }
-                        });
+                        }
                     });
                 }
                 if let Some(m) = picked
@@ -88,7 +84,7 @@ impl RustyAirSdrApp {
                     self.mode_picked_now(ui.ctx());
                 }
             });
-            let view = ui.menu_button("View", |ui| {
+            let view = long_menu(ui, "View", |ui| {
                 ui.checkbox(&mut self.s.show_left, "Left panel");
                 ui.checkbox(&mut self.s.show_decodes, "Right panel (mode)");
                 self.docking_menu(ui);
@@ -106,12 +102,12 @@ impl RustyAirSdrApp {
                 self.view_items(ui);
                 self.display_items(ui);
             });
-            tour::mark(ui.ctx(), tour::Anchor::View, view.response.rect);
+            tour::mark(ui.ctx(), tour::Anchor::View, view.rect);
             for g in PanelGroup::ALL {
                 if !self.panels.iter().any(|p| p.group() == g && p.in_menu()) {
                     continue;
                 }
-                ui.menu_button(g.name(), |ui| {
+                long_menu(ui, g.name(), |ui| {
                     // the phone's sheets or the desktop's windows (`open_set`)
                     let set = if self.mobile.on { &mut self.mobile.sheets } else { &mut self.s.open_panels };
                     for p in self.panels.iter().filter(|p| p.group() == g && p.in_menu()) {
@@ -132,7 +128,7 @@ impl RustyAirSdrApp {
                     }
                 });
             }
-            ui.menu_button("Settings", |ui| {
+            long_menu(ui, "Settings", |ui| {
                 if ui.button("All settings…").clicked() {
                     ui.close();
                     self.settings_window.open = true;
@@ -142,7 +138,7 @@ impl RustyAirSdrApp {
                     self.station_open = true;
                 }
             });
-            let help = ui.menu_button("Help", |ui| {
+            let help = long_menu(ui, "Help", |ui| {
                 self.tour_items(ui);
                 self.help_items(ui);
                 if ui.button("Voice codecs…").clicked() {
@@ -154,7 +150,7 @@ impl RustyAirSdrApp {
                     self.about_open = true;
                 }
             });
-            tour::mark(ui.ctx(), tour::Anchor::Help, help.response.rect);
+            tour::mark(ui.ctx(), tour::Anchor::Help, help.rect);
             // the attribution line is in About (and on the phone's More page)
             if self.mobile.on {
                 self.update_check.button(ui);

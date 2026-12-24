@@ -18,7 +18,7 @@ use super::*;
 use rusty_air_sdr_core::{Decode, ModeId};
 use rusty_air_sdr_ham::log::WorkedIndex;
 use rusty_air_sdr_ham::qso::{QsoConfig, QsoEngine, QsoEvent, SlotMode, WsprBeacon, WsprBeaconConfig, slot_even, slot_index, slot_start};
-use rusty_air_sdr_tx::TxSession;
+use rusty_air_sdr_tx::StopToken;
 use rusty_air_sdr_tx::safety::AuditLog;
 use std::collections::{BTreeMap, VecDeque};
 
@@ -29,7 +29,7 @@ mod qso_box;
 #[cfg(test)]
 mod tests;
 
-use burst::{Burst, TxOut};
+use burst::{Burst, Running, TxOut};
 pub(super) use header::shortcuts_ui;
 use rusty_air_sdr_tx::safety::Target;
 
@@ -43,8 +43,6 @@ pub(super) struct OperateSaved {
     pub beacon: WsprBeaconConfig,
     pub out: TxOut,
     pub macros: Vec<String>,
-    /// The station setup was finished once.
-    pub setup_done: bool,
 }
 
 impl Default for OperateSaved {
@@ -56,7 +54,6 @@ impl Default for OperateSaved {
             beacon: WsprBeaconConfig::default(),
             out: TxOut::default(),
             macros: vec!["TNX 73 GL".into(), "{CALL} {MYCALL} {RST}".into()],
-            setup_done: false,
         }
     }
 }
@@ -112,17 +109,6 @@ pub(super) fn row_of(d: &Decode, mode: SlotMode) -> Option<Row> {
         cq: field(d, "cq") == "true",
         msg,
     })
-}
-
-/// The transmission that runs.
-struct Running {
-    session: Option<TxSession>,
-    starting: Option<Receiver<Result<TxSession, String>>>,
-    slot: f64,
-    msg: String,
-    beacon: bool,
-    /// A message the operator chose (the engine does not count it).
-    chosen: bool,
 }
 
 /// The decodes kept.
@@ -206,11 +192,10 @@ impl OperatePanel {
         self.armed = false;
         self.chosen.clear();
         if let Some(r) = &mut self.running {
+            r.token.cancel();
+            // `starting` stays until the worker let the radio go
             if let Some(s) = &mut r.session {
                 s.stop();
-            }
-            if r.starting.take().is_some() {
-                rusty_air_sdr_tx::stop_all(); // it may open the radio now
             }
         }
         self.status = "Halted".into();
@@ -313,7 +298,8 @@ impl OperatePanel {
                     self.slots.insert(slot_index(slot + 0.01, self.period()), 'F');
                     return;
                 }
-                Err(_) => return,
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => r.starting = None,
             }
         }
         let Some(s) = &r.session else {
@@ -383,9 +369,11 @@ impl OperatePanel {
             now,
         };
         let out = self.s.out.clone();
-        let (audit, begun) = (Some(self.audit.clone()), rusty_air_sdr_tx::Begun::now());
-        let job = Job::start(move || burst::start(&out, &b, audit, begun));
-        self.running = Some(Running { session: None, starting: job.0, slot: ss, msg, beacon, chosen });
+        let audit = Some(self.audit.clone());
+        let token = StopToken::default();
+        let t = token.clone();
+        let job = Job::start(move || burst::start(&out, &b, audit, t));
+        self.running = Some(Running { session: None, starting: job.0, slot: ss, msg, to: self.goes_to(), token, beacon, chosen });
     }
 
     /// A QSO, a chosen message, a beacon or a burst is under way.
@@ -437,10 +425,13 @@ impl OperatePanel {
         self.take_events();
         self.end_of_burst();
         if !self.armed
-            && let Some(Running { session: Some(s), .. }) = &mut self.running
-            && s.running()
+            && let Some(r) = &mut self.running
         {
-            s.stop();
+            // also a burst that is still starting
+            r.token.cancel();
+            if let Some(s) = &mut r.session {
+                s.stop();
+            }
         }
         self.schedule(now);
         if !self.beacon.stop_reason().is_empty() && !self.beacon.active() {
@@ -463,12 +454,14 @@ impl Panel for OperatePanel {
         let decodes = cx.new_decodes;
         self.step(now_utc(), cx, decodes);
     }
+    fn transmit_state(&self) -> Option<String> {
+        self.guard_text()
+    }
+    fn transmit_halt(&mut self) {
+        self.halt();
+    }
     fn section_ui(&mut self, section: &str, ui: &mut Ui, cx: &mut PanelCtx<'_>) -> bool {
-        if section != "header" {
-            return false;
-        }
-        self.header_ui(ui, cx);
-        true
+        self.header_section(section, ui, cx)
     }
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
         self.page_ui(ui, cx);

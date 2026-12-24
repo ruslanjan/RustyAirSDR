@@ -34,7 +34,7 @@ impl TxPanel {
         if self.radios.is_none() {
             self.refresh_radios();
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let shown = if self.s.radio_name.is_empty() { "Choose a radio to transmit with".to_owned() } else { self.s.radio_name.clone() };
             egui::ComboBox::from_id_salt("tx_radio").selected_text(shown).width(260.0).show_ui(ui, |ui| {
                 for d in self.radios.iter().flat_map(|l| l.tx.iter()) {
@@ -69,7 +69,7 @@ impl TxPanel {
             }
         }
         egui::CollapsingHeader::new("Driver and arguments").id_salt("tx_radio_manual").show(ui, |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let name_lbl = ui.label("Driver");
                 ui.add(egui::TextEdit::singleline(&mut self.s.radio_driver).desired_width(80.0)).labelled_by(name_lbl.id);
                 let name_lbl = ui.label("Arguments");
@@ -79,7 +79,7 @@ impl TxPanel {
                 ui.colored_label(Color32::YELLOW, format!("\"{}\" cannot transmit", self.s.radio_driver));
             }
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("Power");
             ui.add(egui::DragValue::new(&mut self.s.power_w).range(0.0..=2000.0).suffix(" W"))
                 .on_hover_text("For the safety check of the licence class");
@@ -90,7 +90,7 @@ impl TxPanel {
     }
 
     fn sound_ui(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let shown = if self.s.sound_device.is_empty() { "the default".to_owned() } else { self.s.sound_device.clone() };
             ui.label("Output");
             egui::ComboBox::from_id_salt("tx_sound").selected_text(shown).show_ui(ui, |ui| {
@@ -120,7 +120,7 @@ impl TxPanel {
     }
 
     fn network_ui(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui.radio(!self.s.net_simtx && !self.s.net_tcp, "UDP to").clicked() {
                 (self.s.net_simtx, self.s.net_tcp) = (false, false);
             }
@@ -155,7 +155,7 @@ impl TxPanel {
 
     pub(super) fn target_ui(&mut self, ui: &mut Ui) {
         ui.strong("Send to");
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             for t in [Target::Radio, Target::DummyLoad, Target::IqFile, Target::Network, Target::SoundCard] {
                 let text = match t {
                     Target::DummyLoad => "Dummy load (test, no RF)",
@@ -171,7 +171,7 @@ impl TxPanel {
                 ui.small("Nothing leaves the computer.");
             }
             Target::IqFile => {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     let f = self.s.folder.as_ref().map_or("(the current folder)".into(), |p| p.display().to_string());
                     ui.label(f);
                     if ui.button("Folder...").clicked()
@@ -190,7 +190,7 @@ impl TxPanel {
             Target::SoundCard => self.sound_ui(ui),
             Target::Radio => self.radio_ui(ui),
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if !matches!(self.s.target, Target::Radio | Target::SoundCard) {
                 let name_lbl = ui.label("Sample rate");
                 // SimTX runs at what its Bandwidth field says, so a narrow rate can be typed there
@@ -201,7 +201,7 @@ impl TxPanel {
             ui.add(egui::DragValue::new(&mut self.s.level_db).range(-60.0..=0.0).speed(0.5).suffix(" dB"))
                 .on_hover_text("The level of the signal under full scale (0 dB = full scale)");
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let name_lbl = ui.label("Frequency");
             ui.add(egui::DragValue::new(&mut self.s.center_mhz).range(0.0..=10_000.0).speed(0.001).suffix(" MHz")).labelled_by(name_lbl.id);
             let name_lbl = ui.label("Offset");

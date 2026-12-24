@@ -61,6 +61,7 @@ impl DpmrRx {
                 ),
             )
             .field("type", "status")
+            .field("kind", "data")
             .field("src", h.own)
             .field("dst", h.called)
             .field("status", h.extra)
@@ -79,6 +80,7 @@ impl DpmrRx {
                 ),
             )
             .field("type", hdr_type_name(h.typ))
+            .field("kind", "control")
             .field("src", h.own)
             .field("dst", h.called);
             self.emit(d);
@@ -320,6 +322,7 @@ impl DpmrRx {
                 ),
             )
             .field("type", if sd.packet { "packet" } else { "message" })
+            .field("kind", "data")
             .field("src", sd.src)
             .field("dst", sd.dst)
             .field("text", sd.text)

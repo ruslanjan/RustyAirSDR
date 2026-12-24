@@ -73,16 +73,42 @@ pub(super) fn gsm_test(w: &Work, sig_w: f64) -> Option<(f64, f64)> {
     if (y.len() as f64) < 20.0 * FRAME_SEC * w.fsd {
         return None;
     }
-    let frame = self_corr(y, w.fsd, FRAME_SEC);
+    repeats(y, w.fsd)
+}
+
+/// True when the plateau `r` of the span `x` repeats like GSM. A weak cell has
+/// no lines in fine bins and little height, and a hump of the floor looks the
+/// same but does not repeat.
+pub(super) fn gsm_plateau(x: &[Complex32], fs: f64, r: &Region) -> bool {
+    if !(MIN_WIDTH..=MAX_WIDTH).contains(&r.bw_hz) {
+        return false;
+    }
+    let rate = (1.5 * r.bw_hz).max(1.5 * GSM_RATE).min(fs);
+    let n = x.len().min((PLATEAU_SEC * fs) as usize);
+    if rate < 0.8 * GSM_RATE || (n as f64) < 20.0 * FRAME_SEC * fs {
+        return false;
+    }
+    let (mut mixed, mut y) = (Vec::new(), Vec::new());
+    rusty_air_sdr_dsp::Mixer::new(fs, -r.centre_hz).process(&x[..n], &mut mixed);
+    rusty_air_sdr_dsp::Resampler::new(fs, rate).process(&mixed, &mut y);
+    repeats(&y, rate).is_some()
+}
+
+/// The time [`gsm_plateau`] looks at: 54 frames.
+const PLATEAU_SEC: f64 = 0.25;
+
+/// The correlation of `y` one frame and one slot later, when it is GSM's.
+fn repeats(y: &[Complex32], fs: f64) -> Option<(f64, f64)> {
+    let frame = self_corr(y, fs, FRAME_SEC);
     if frame < MIN_FRAME {
         return None;
     }
     let refc = REF_SLOTS
         .iter()
-        .map(|k| self_corr(y, w.fsd, k * SLOT_SEC))
+        .map(|k| self_corr(y, fs, k * SLOT_SEC))
         .fold(0.0, f64::max);
     if frame - refc < MIN_OVER || frame < MIN_RATIO * refc {
         return None;
     }
-    Some((frame, self_corr(y, w.fsd, SLOT_SEC)))
+    Some((frame, self_corr(y, fs, SLOT_SEC)))
 }

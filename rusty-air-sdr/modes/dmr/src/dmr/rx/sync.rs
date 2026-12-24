@@ -24,6 +24,14 @@ impl DmrReceiver {
         if self.recent.iter().any(|&r| (r - start).abs() < 30.0) {
             return;
         }
+        // SNR from the fit residual of the sync
+        let mut e2 = 0.0;
+        for (j, &p) in self.pats[h.pat].iter().enumerate() {
+            let v = cal.level(self.ring.interp(h.pos - (SPS * (23 - j)) as f64));
+            let d = v - f32::from(p) * sign;
+            e2 += d * d;
+        }
+        let snr = 10.0 * (9.0 / (e2 / 24.0).max(1e-4)).log10();
         if let Some(p) = self
             .pend
             .iter_mut()
@@ -34,17 +42,12 @@ impl DmrReceiver {
                 p.kind = Kind::Sync(sync);
                 p.start = start;
                 p.cal = cal;
+                // counted too: on a mirrored channel with data bursts only, each one reads as a voice sync that
+                // was waited for
+                self.note_sync(bad, snr);
             }
             return;
         }
-        // SNR from the fit residual of the sync
-        let mut e2 = 0.0;
-        for (j, &p) in self.pats[h.pat].iter().enumerate() {
-            let v = cal.level(self.ring.interp(h.pos - (SPS * (23 - j)) as f64));
-            let d = v - f32::from(p) * sign;
-            e2 += d * d;
-        }
-        let snr = 10.0 * (9.0 / (e2 / 24.0).max(1e-4)).log10();
         self.snr_db = Some(match self.snr_db {
             Some(s) => s + 0.1 * (snr - s),
             None => snr,

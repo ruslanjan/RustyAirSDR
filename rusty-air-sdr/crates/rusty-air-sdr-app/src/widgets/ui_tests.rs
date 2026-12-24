@@ -10,7 +10,7 @@ use crate::widgets::toolbar::{ToolbarState, ToolbarText, toolbar};
 use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use rusty_air_sdr_core::{ModeId, RxStatus};
+use rusty_air_sdr_core::ModeId;
 
 #[test]
 fn tetra_is_found_and_picked_in_the_mode_tree() {
@@ -41,14 +41,13 @@ fn is_tetra(label: &str) -> bool {
 
 #[test]
 fn top_bar_tabs_step_and_mute() {
-    let status = RxStatus::default();
     let stats = rusty_air_sdr_engine::CleanupStats::default();
     let mut harness = Harness::builder().with_size(egui::vec2(1800.0, 300.0)).build_ui_state(
         |ui, (s, text, out): &mut (Settings, ToolbarText, Vec<crate::widgets::toolbar::ToolbarOut>)| {
             let st = ToolbarState {
                 running: false,
                 engine_ok: true,
-                status: &status,
+                state: crate::widgets::rx_state::RxState::Stopped,
                 recording: false,
                 adc_peak_db: Some(-12.0),
                 listen: 100e6,

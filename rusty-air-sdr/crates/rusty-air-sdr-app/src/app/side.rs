@@ -162,7 +162,7 @@ impl RustyAirSdrApp {
             crate::widgets::sound_output::picker(ui, &mut self.s.audio_device, Some(w - 16.0), "side");
             crate::widgets::sound_output::find_button(ui, Some(egui::vec2(w, crate::widgets::phone_bar::TOUCH_H)));
         } else {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.weak("Sound output");
                 crate::widgets::sound_output::picker(ui, &mut self.s.audio_device, Some(170.0), "side");
                 crate::widgets::sound_output::find_button(ui, None);

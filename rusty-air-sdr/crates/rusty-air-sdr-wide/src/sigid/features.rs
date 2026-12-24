@@ -11,7 +11,12 @@ pub fn find_regions(x: &[Complex32], fs: f64, max_n: usize, threshold_db: f64) -
     }
     let p = psd(x, fs, fs / 4096.0);
     let mut r = p.span_regions(threshold_db);
-    merge_wide(x, fs, &mut r);
+    merge_wide(x, fs, &p, threshold_db, &mut r);
+    if let Some(w) = whole_span(x, fs, &p, &r) {
+        // what else stands in it are its own lines and pilots
+        r.retain(|q| q.centre_hz < w.lo_hz || q.centre_hz > w.hi_hz);
+        r.push(w);
+    }
     r.sort_by(|a, b| b.power_db.total_cmp(&a.power_db));
     r.truncate(max_n);
     r
@@ -44,49 +49,6 @@ pub(super) fn regions_of_span(
 
 /// The top of HF, Hz.
 pub(super) const HF_TOP: f64 = 30e6;
-
-/// A wide signal of a few dB over the floor (a GSM cell) shows in fine bins
-/// only as the lines that poke out of it: a comb 1.733 kHz apart, the
-/// repeating dummy bursts of every slot. Those read as a dozen narrow
-/// "signals" of a kHz or two, each named something else. In coarse bins the
-/// signal stands as one plateau: when it is wide and the fine regions inside
-/// it are pieces (two or more, or one that covers little of it), the plateau
-/// is the signal.
-fn merge_wide(x: &[Complex32], fs: f64, r: &mut Vec<Region>) {
-    let c = psd(x, fs, fs / 256.0);
-    for w in c.span_regions(WIDE_THR_DB) {
-        if w.bw_hz < WIDE_MIN_HZ {
-            continue;
-        }
-        let inside = |q: &Region| q.centre_hz >= w.lo_hz && q.centre_hz <= w.hi_hz;
-        let (n, covered, top_db) = r
-            .iter()
-            .filter(|q| inside(q))
-            .fold((0, 0.0, f64::MIN), |(n, c, t), q| {
-                (n + 1, c + q.bw_hz, t.max(q.power_db))
-            });
-        // one fine region that is most of it is the same signal, measured
-        // finer: by width, or by power (a strong narrow carrier, a radio's
-        // own spike or spur, spreads over a few coarse bins and stands as a
-        // plateau 200-350 kHz wide at 10 MS/s; its one fine region holds
-        // all of that power)
-        let holds_it = top_db >= w.power_db - WIDE_MAX_POWER_LOSS_DB;
-        if n < 2 && (covered >= WIDE_MAX_COVER * w.bw_hz || holds_it) {
-            continue;
-        }
-        r.retain(|q| !inside(q));
-        r.push(w);
-    }
-}
-
-/// The coarse plateau: dB over the floor, its width at least, and the share
-/// of it a single fine region inside covers to be left as it is.
-const WIDE_THR_DB: f64 = 3.0;
-const WIDE_MIN_HZ: f64 = 120e3;
-const WIDE_MAX_COVER: f64 = 0.5;
-/// How much of the plateau's power (dB) a single fine region inside may
-/// miss and still be the whole of it.
-const WIDE_MAX_POWER_LOSS_DB: f64 = 1.0;
 
 /// The signal a click at `click_hz` lands on, or a channel of
 /// `fallback_width_hz` around the click when there is none.

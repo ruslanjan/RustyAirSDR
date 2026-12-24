@@ -8,7 +8,7 @@
 
 use super::*;
 
-/// The rows that are one carrier keyed on and off.
+/// The built-in rows that are one carrier keyed on and off. A row of a plugin has `tones: 1` instead.
 const KEYED: &[&str] = &["CW", "HF beacons", "Hellschreiber", "Time signals"];
 
 /// The rows that always use all of their tones (Olivia and Contestia have
@@ -78,7 +78,7 @@ pub(super) fn hf_rules(f: &Features, k: &Known) -> Vec<(f64, f64, String)> {
         if k.name == "CW" && f.duty > 0.8 {
             // mostly on: second pulses, a beacon, not Morse
             out.push((12.0, 25.0, "one tone, mostly on".into()));
-        } else if KEYED.contains(&k.name) {
+        } else if KEYED.contains(&k.name) || k.tones == 1 {
             out.push((25.0, 25.0, "one tone keyed on and off".into()));
         } else {
             out.push((

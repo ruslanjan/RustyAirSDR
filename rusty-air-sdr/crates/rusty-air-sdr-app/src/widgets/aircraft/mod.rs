@@ -339,7 +339,7 @@ impl AircraftPanel {
     }
 
     /// The whole tab.
-    pub fn ui(&mut self, ui: &mut Ui, s: &mut AircraftSettings, station: Option<(f64, f64)>, popped_out: bool) {
+    pub fn ui(&mut self, ui: &mut Ui, s: &mut AircraftSettings, station: Option<(f64, f64)>, popped_out: bool, empty: &crate::widgets::empty::Empty) {
         let now = now_unix();
         if self.last_purge.is_none_or(|t| t.elapsed().as_secs() >= 5) {
             self.last_purge = Some(Instant::now());
@@ -364,7 +364,7 @@ impl AircraftPanel {
             }
         }
         if self.phone && !popped_out {
-            self.phone_ui(ui, s, station, now);
+            self.phone_ui(ui, s, station, now, empty);
             return;
         }
         self.toolbar(ui, s, station, popped_out);
@@ -376,13 +376,17 @@ impl AircraftPanel {
             }
             return;
         }
+        if self.store.is_empty() {
+            empty.show(ui);
+        }
         self.detail(ui, s, station, now);
         let avail = ui.available_size();
         match s.view {
             AcView::Map => self.map_ui(ui, s, station, avail),
             AcView::Table => self.table(ui, s, station, now, &Col::ALL),
             AcView::MapAndTable => {
-                let h = (avail.y * 0.58).max(220.0);
+                // the table keeps its header and some rows
+                let h = (avail.y * 0.58).min(avail.y - 110.0).max(100.0);
                 self.map_ui(ui, s, station, egui::vec2(avail.x, h));
                 ui.add_space(4.0);
                 self.table(ui, s, station, now, &Col::ALL);

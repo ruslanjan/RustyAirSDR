@@ -65,7 +65,7 @@ fn the_phone_says_when_a_file_ended() {
     h.state_mut().0.snap = Arc::new(rusty_air_sdr_engine::Snapshot { finished: true, ..Default::default() });
     h.run();
     assert_eq!(h.state().0.phone_status_line(), vec![crate::app::mobile::PhoneStatus::EndOfFile]);
-    assert!(h.query_by_label("End of file").is_some());
+    assert_eq!(h.query_all_by_label("End of file").count(), 2, "the state at the top and the line with what to do");
     assert!(h.query_by_label("Play again").is_some());
     assert!(h.query_by_label("Retry").is_none(), "a normal end is no error");
 }
@@ -171,6 +171,39 @@ fn the_radio_tab_plays_a_copy_on_a_second_output() {
     assert!(h.state().0.panels.iter().all(|p| p.id() != "audio_output" || !p.in_menu()));
 }
 
+/// The end of a search for radios does not move the page: a tap in that moment missed its button.
+#[test]
+fn the_radio_tab_stays_still_when_the_radio_search_ends() {
+    let mut h = harness(new_app(), PHONE);
+    h.run();
+    h.get_by_label("Radio").click();
+    h.run();
+    let find = |h: &Harness<'static, State>| h.get_by_label("Find devices").rect();
+    let ended = |h: &mut Harness<'static, State>| {
+        let t = std::time::Instant::now();
+        while h.state().0.source_ui.lists.busy() {
+            assert!(t.elapsed().as_secs() < 20, "the search ends");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            h.step();
+        }
+        h.step();
+    };
+    ended(&mut h);
+    let there = find(&h);
+    let lists = &mut h.state_mut().0.source_ui.lists;
+    (lists.rtl, lists.sdr) = (None, None);
+    h.step();
+    assert_eq!(find(&h), there, "while it looks");
+    ended(&mut h);
+    assert_eq!(find(&h), there, "after it");
+    // the button: a line says that it looks, and then what it found
+    h.get_by_label("Refresh").click();
+    h.step();
+    h.step();
+    ended(&mut h);
+    assert!(h.query_by_label_contains(" found").is_some());
+}
+
 /// The Signal identifier as a phone sheet: its capture buttons are on the screen, finger sized, and off
 /// while nothing runs (they need live samples), with the reason in text and not only on hover.
 #[test]
@@ -190,7 +223,7 @@ fn the_signal_identifier_sheet_on_the_phone() {
     assert!(h.query_all_by_label_contains("Start the radio or a recording first").next().is_some());
 }
 
-/// HD Radio's sound settings (the digital program HD1 to HD8, digital audio on or off, the analog host) are on the phone's Decodes tab,
+/// HD Radio's sound settings (the digital program HD1 to HD8, digital audio on or off, the analog host) are on the phone's Results tab,
 /// in its Settings, inside the screen.
 #[test]
 fn hd_radio_sound_settings_on_the_phone() {
@@ -199,7 +232,7 @@ fn hd_radio_sound_settings_on_the_phone() {
     let def = rusty_air_sdr_modes::registry::lookup("hd_radio").expect("hd_radio");
     Arc::make_mut(&mut app.snap).params = (def.receiver)().params();
     app.tab = Tab::Params;
-    app.mobile.tab = PhoneTab::Decodes;
+    app.mobile.tab = PhoneTab::Results;
     let mut h = harness(app, PHONE);
     h.run();
     for label in ["Program", "Digital audio (HDC)"] {
@@ -243,7 +276,7 @@ fn phone_can_enable_ai_voice_for_digital_speech() {
     h.get_by_label("AI strength");
 }
 
-/// CDR's sound settings (which audio service, digital DRA sound on or off, the analogue programme) are on the phone: in the Decodes
+/// CDR's sound settings (which audio service, digital DRA sound on or off, the analogue programme) are on the phone: in the Results
 /// tab's Settings, inside the screen and finger sized, and a tap changes the mode's setting.
 #[test]
 fn cdr_sound_settings_on_the_phone() {
@@ -253,9 +286,9 @@ fn cdr_sound_settings_on_the_phone() {
     app.snap = Arc::new(Snapshot { running: true, mode: Some(ModeId("cdr")), params, ..Snapshot::default() });
     let mut h = harness(app, PHONE);
     h.run();
-    h.get_by_label("Decodes").click();
+    h.get_by_label("Results").click();
     h.run();
-    h.get_by_label("Settings (3)").click();
+    h.get_by_label("Settings").click();
     h.run();
     // each setting is named twice (its label and its control)
     for label in ["Audio service (in the order of the multiplex)", "Digital audio (DRA)"] {
@@ -297,7 +330,7 @@ fn band_scan_results_survive_a_restart_on_the_phone() {
     let mut h = harness(new_app(), PHONE);
     dab(&mut h.state_mut().0);
     h.run();
-    h.get_by_label("Decodes").click();
+    h.get_by_label("Results").click();
     h.run();
     h.get_by_label("Settings").click();
     h.run();
@@ -322,7 +355,7 @@ fn band_scan_results_survive_a_restart_on_the_phone() {
     dab(&mut app);
     let mut h = harness(app, PHONE);
     h.run();
-    h.get_by_label("Decodes").click();
+    h.get_by_label("Results").click();
     h.run();
     h.get_by_label("Settings").click();
     h.run();

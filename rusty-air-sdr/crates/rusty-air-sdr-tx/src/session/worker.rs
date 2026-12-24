@@ -8,14 +8,31 @@ pub fn stop_all() {
     STOP_EPOCH.fetch_add(1, Ordering::SeqCst);
 }
 
-impl Begun {
-    pub fn now() -> Begun {
-        Begun(STOP_EPOCH.load(Ordering::SeqCst))
+impl Default for StopToken {
+    fn default() -> Self {
+        StopToken {
+            epoch: STOP_EPOCH.load(Ordering::SeqCst),
+            own: Arc::default(),
+        }
+    }
+}
+
+impl StopToken {
+    pub fn cancel(&self) {
+        self.own.store(true, Ordering::SeqCst);
     }
 
-    /// [`stop_all`] was called since.
-    pub fn stopped(self) -> bool {
-        self != Begun::now()
+    pub fn stopped(&self) -> bool {
+        self.own.load(Ordering::SeqCst) || STOP_EPOCH.load(Ordering::SeqCst) != self.epoch
+    }
+
+    /// An error once stopped: call it before and after a sink is opened.
+    pub fn check(&self) -> Result<(), String> {
+        if self.stopped() {
+            Err("stopped".into())
+        } else {
+            Ok(())
+        }
     }
 }
 
@@ -31,7 +48,7 @@ impl Default for SessionConfig {
             id: None,
             audit: None,
             callsign: String::new(),
-            begun: None,
+            token: StopToken::default(),
         }
     }
 }
@@ -67,10 +84,10 @@ impl TxSession {
             tap: Mutex::new(Vec::new()),
         });
         let sh = shared.clone();
-        let begun = cfg.begun.unwrap_or_else(Begun::now);
+        let token = cfg.token.clone();
         let thread = std::thread::Builder::new()
             .name("rusty-air-sdr-tx".into())
-            .spawn(move || run(sink, payload, cfg, sh, begun))
+            .spawn(move || run(sink, payload, cfg, sh, token))
             .ok();
         if thread.is_none() {
             let mut s = shared.stats.lock().unwrap_or_else(|e| e.into_inner());
@@ -90,6 +107,12 @@ impl TxSession {
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
+        // also after a panic of the thread
+        self.shared
+            .stats
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .running = false;
     }
 
     /// Wait until the session ends by itself (payload end or time limit) or `timeout` passes.
@@ -228,11 +251,11 @@ fn run(
     payload: Box<dyn Payload>,
     cfg: SessionConfig,
     sh: Arc<Shared>,
-    begun: Begun,
+    token: StopToken,
 ) {
     let rate = sink.sample_rate();
     let started = unix_now();
-    let stopped = || sh.stop.load(Ordering::SeqCst) || begun.stopped();
+    let stopped = || sh.stop.load(Ordering::SeqCst) || token.stopped();
     sh.note(format!(
         "start: {} into {}",
         payload.describe(),

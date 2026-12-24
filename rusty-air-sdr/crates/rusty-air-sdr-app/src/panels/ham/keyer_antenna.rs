@@ -133,11 +133,11 @@ impl Panel for KeyerPanel {
         if let Some(i) = pick {
             self.text = self.expand(&self.s.memories[i], &call);
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let name_lbl = ui.label("Text");
             ui.add(egui::TextEdit::singleline(&mut self.text).desired_width(300.0)).labelled_by(name_lbl.id);
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let busy = self.job.running();
             if ui
                 .add_enabled(
@@ -315,7 +315,7 @@ impl Panel for AntennaPanel {
         }
     }
     fn ui(&mut self, ui: &mut Ui, _cx: &mut PanelCtx<'_>) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             egui::ComboBox::from_label("Antenna")
                 .selected_text(
                     TEMPLATES
@@ -366,7 +366,7 @@ impl Panel for AntennaPanel {
                 ui.end_row();
             }
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let busy = self.job.is_some() || self.params_job.running();
             if ui
                 .add_enabled(!busy, egui::Button::new("Compute"))

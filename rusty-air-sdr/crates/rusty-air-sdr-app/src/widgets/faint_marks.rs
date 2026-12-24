@@ -52,15 +52,15 @@ pub fn paint(painter: &Painter, rect: Rect, view: (f64, f64), center: f64, finds
         }
     }
     let faint = shown.iter().filter(|s| s.faint).count();
-    // top left: the channel label is often near the top right
-    painter.text(rect.left_top() + vec2(6.0, 4.0), Align2::LEFT_TOP, note(faint, shown.len(), finds.seconds), font, FAINT_COLOR.gamma_multiply(0.8));
+    // top left, under the line of the channel label
+    painter.text(rect.left_top() + vec2(6.0, 34.0), Align2::LEFT_TOP, note(faint, shown.len(), finds.seconds), font, FAINT_COLOR.gamma_multiply(0.8));
 }
 
 /// "3 faint of 8 signals (10 s)": the corner note.
 pub fn note(faint: usize, all: usize, seconds: f64) -> String {
     let s = seconds.min(FAINT_SECONDS).round();
     if all == 0 {
-        format!("No signals in {s:.0} s of average")
+        format!("No faint signals ({s:.0} s average)")
     } else {
         format!("{faint} faint of {all} signals ({s:.0} s average)")
     }
@@ -72,7 +72,7 @@ mod tests {
 
     #[test]
     fn the_note() {
-        assert_eq!(note(0, 0, 3.2), "No signals in 3 s of average");
+        assert_eq!(note(0, 0, 3.2), "No faint signals (3 s average)");
         assert_eq!(note(2, 5, 25.0), "2 faint of 5 signals (10 s average)");
     }
 }

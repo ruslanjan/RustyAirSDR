@@ -141,7 +141,7 @@ impl RtlLibSource {
         let base = listed.map_or_else(
             || format!("RTL-SDR #{index}"),
             |l| {
-                let tail = &l.serial[l.serial.len().saturating_sub(4)..];
+                let tail = rusty_air_sdr_core::serial_tail(&l.serial);
                 format!("{} {tail}", l.name).trim().to_owned()
             },
         );

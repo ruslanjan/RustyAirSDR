@@ -76,7 +76,7 @@ pub fn open(serial: Option<&str>, index: usize, cfg: Config) -> Result<FobosSour
     let dev = Arc::new(find(serial, index)?);
     let (hw, fw, product, sn) = dev.board();
     let flavour = dev.lib().flavour;
-    let tail = &sn[sn.len().saturating_sub(4)..];
+    let tail = rusty_air_sdr_core::serial_tail(&sn);
     let name = format!(
         "{} {tail} (RigExpert library)",
         if product.is_empty() {

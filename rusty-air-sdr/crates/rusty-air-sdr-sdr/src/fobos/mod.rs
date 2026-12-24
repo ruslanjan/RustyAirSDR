@@ -186,7 +186,7 @@ pub fn plan(rates: &[f64], want: f64, cap: Option<f64>) -> Plan {
 }
 
 fn short(serial: &str) -> &str {
-    &serial[serial.len().saturating_sub(4)..]
+    rusty_air_sdr_core::serial_tail(serial)
 }
 
 /// The Fobos SDRs on USB, for the Radio list.

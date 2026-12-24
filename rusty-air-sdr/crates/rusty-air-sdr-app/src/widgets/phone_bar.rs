@@ -36,6 +36,13 @@ pub fn small_button(ui: &mut Ui, text: &str) -> egui::Response {
     if is_touch(ui) { ui.button(text) } else { ui.small_button(text) }
 }
 
+/// In a wrapping row: begins a new line when a name and its control (`width` together) do not fit on this one.
+pub fn keep_together(ui: &mut Ui, width: f32) {
+    if ui.available_size_before_wrap().x < width.min(ui.max_rect().width()) {
+        ui.end_row();
+    }
+}
+
 /// The tabs at the bottom of the phone layout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PhoneTab {
@@ -46,21 +53,21 @@ pub enum PhoneTab {
     Radio,
     /// The mode list.
     Modes,
-    /// What the mode decodes.
-    Decodes,
+    /// What the mode gives: the right panel of the desktop.
+    Results,
     /// The other pages, the menus and the settings.
     More,
 }
 
 impl PhoneTab {
-    pub const ALL: [PhoneTab; 5] = [PhoneTab::Spectrum, PhoneTab::Radio, PhoneTab::Modes, PhoneTab::Decodes, PhoneTab::More];
+    pub const ALL: [PhoneTab; 5] = [PhoneTab::Spectrum, PhoneTab::Radio, PhoneTab::Modes, PhoneTab::Results, PhoneTab::More];
 
     pub fn name(self) -> &'static str {
         match self {
             PhoneTab::Spectrum => "Spectrum",
             PhoneTab::Radio => "Radio",
             PhoneTab::Modes => "Modes",
-            PhoneTab::Decodes => "Decodes",
+            PhoneTab::Results => "Results",
             PhoneTab::More => "More",
         }
     }
@@ -70,7 +77,7 @@ impl PhoneTab {
             PhoneTab::Spectrum => "The spectrum and the waterfall",
             PhoneTab::Radio => "The radio: source, gain, tuner and display",
             PhoneTab::Modes => "Choose the mode",
-            PhoneTab::Decodes => "What the mode decodes",
+            PhoneTab::Results => "What the mode receives (calls, decodes, text, pictures), its reception and its settings",
             PhoneTab::More => "Transmit, Ham, Scan, the menus and the settings",
         }
     }
@@ -135,12 +142,7 @@ fn mode_row(ui: &mut Ui, s: &mut Settings, st: &ToolbarState<'_>, out: &mut Phon
     if ui.add(egui::Button::new(name).min_size(vec2(0.0, 34.0))).on_hover_text("Choose the mode").clicked() {
         out.open_modes = true;
     }
-    let ok = Color32::from_rgb(110, 200, 120);
-    match (st.running, st.status.locked) {
-        (true, true) => ui.colored_label(ok, "locked"),
-        (true, false) => ui.weak("searching"),
-        (false, _) => ui.weak("stopped"),
-    };
+    st.state.phone_label(ui);
     if st.recording {
         ui.colored_label(Color32::from_rgb(220, 60, 50), RichText::new("REC").strong());
     }

@@ -97,6 +97,7 @@ impl Worker {
             }
             Err(e) => {
                 self.error = Some(format!("source: {e}"));
+                self.source_failed = true;
                 self.close_source();
                 self.dirty = true;
                 if realtime || self.retryable() {
@@ -325,8 +326,9 @@ impl Worker {
                 _ => 0.0,
             },
         };
+        let starting = self.running && self.source.is_none() && !self.source_failed;
         let mut snap = Snapshot {
-            running: self.running,
+            running: self.running && (self.opened || !starting),
             source: self.source_name.clone(),
             center,
             sample_rate: self.rate,
@@ -338,6 +340,9 @@ impl Worker {
             faint: self.faint.out(),
             status: self.status.clone(),
             receiver_status: self.status.clone(),
+            // a refused gain or channel can stay in `error` after Stop: that is no lost source
+            failed: self.source_failed && self.source.is_none(),
+            starting,
             error: self.error.clone().or_else(|| self.audio_error.clone()),
             dropped: self.shared.dropped.load(Ordering::Relaxed),
             finished: self.finished,

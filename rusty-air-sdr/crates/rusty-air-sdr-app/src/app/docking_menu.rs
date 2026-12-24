@@ -7,6 +7,7 @@
 use super::RustyAirSdrApp;
 use super::docking::tab_menu;
 use crate::dock;
+use crate::widgets::long_menu::long_menu;
 use egui::Ui;
 
 impl RustyAirSdrApp {
@@ -40,7 +41,7 @@ impl RustyAirSdrApp {
     }
 
     pub(super) fn docking_menu(&mut self, ui: &mut Ui) {
-        ui.menu_button("Docking", |ui| {
+        long_menu(ui, "Docking", |ui| {
             ui.checkbox(&mut self.s.dock.on, "Use docking").on_hover_text(
                 "Arrange the panels of the RX page: drag a tab onto a target, drag the bars between the panels, and save the layout under a name. Off: the fixed layout.",
             );
@@ -53,7 +54,7 @@ impl RustyAirSdrApp {
     }
 
     fn docking_commands(&mut self, ui: &mut Ui) {
-        ui.menu_button("Panels and windows", |ui| {
+        long_menu(ui, "Panels and windows", |ui| {
             // the built-in panels, then the open platform panels
             let mut keys: Vec<String> = dock::BUILTINS.iter().map(|b| b.0.to_owned()).collect();
             keys.extend(self.panels.iter().map(|p| p.id()).filter(|id| self.s.open_panels.contains(*id)).map(str::to_owned));
@@ -84,7 +85,7 @@ impl RustyAirSdrApp {
                 ui.close();
             }
         });
-        ui.menu_button("Load layout", |ui| {
+        long_menu(ui, "Load layout", |ui| {
             let mut pick = None;
             for name in dock::PRESETS {
                 if ui.button(name).clicked() {
@@ -104,7 +105,7 @@ impl RustyAirSdrApp {
                 ui.close();
             }
         });
-        ui.menu_button("Delete layout", |ui| {
+        long_menu(ui, "Delete layout", |ui| {
             if self.s.dock.layouts.is_empty() {
                 ui.weak("No saved layouts");
             }

@@ -118,7 +118,7 @@ impl TxPanel {
 
     pub(super) fn preview_ui(&mut self, ui: &mut Ui, cx: &PanelCtx<'_>) {
         self.preview_tick(self.mode_id(cx));
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.strong("What will be sent (preview)");
             if self.preview.busy() {
                 ui.weak("working...");
@@ -166,7 +166,7 @@ impl Plots {
             let w = ui.available_width();
             ui.add(egui::Image::new((t.id(), egui::vec2(w, 90.0))).maintain_aspect_ratio(false));
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let c: PlotPoints = p.constellation.iter().map(|[i, q]| [f64::from(*i), f64::from(*q)]).collect();
             Plot::new((salt, "iq"))
                 .width(130.0)

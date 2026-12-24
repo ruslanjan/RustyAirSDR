@@ -243,7 +243,10 @@ impl SmartnetRx {
                 if c.src < 0 && m.src >= 0 {
                     c.src = m.src;
                 }
-                if now - c.grant_s >= GRANT_REPEAT_S {
+                // the grant itself says digital or analog; updates of it before did not
+                let changed = m.kind != Kind::GroupUpdate && c.digital != digital;
+                c.digital = digital;
+                if changed || now - c.grant_s >= GRANT_REPEAT_S {
                     self.grant_decode(i);
                 }
                 return;
@@ -270,9 +273,13 @@ impl SmartnetRx {
                 emergency: m.emergency,
                 start_s: now,
                 last_s: now,
-                grant_s: now,
+                grant_s: f64::NEG_INFINITY,
             });
-            self.grant_decode(self.calls.len() - 1);
+            // an update is one word with a 10-bit check, which noise passes now and then: it is a grant at its second
+            // time (the site repeats it all through the call)
+            if m.kind != Kind::GroupUpdate {
+                self.grant_decode(self.calls.len() - 1);
+            }
         }
     }
 

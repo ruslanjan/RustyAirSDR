@@ -31,10 +31,11 @@ pub(super) fn identify_impl(x: &[Complex32], fs: f64, o: &Options) -> IdResult {
     } else if region {
         // a picked region far wider than the signal in it (a click with a
         // wide mode tuned): measure the signal, not the noise beside it,
-        // which made a 25 kHz TETRA carrier "132 kHz wide"
+        // which made a 25 kHz TETRA carrier "132 kHz wide". A stronger
+        // neighbour whose skirt reaches in is not the signal picked.
         sp.regions(6.0)
             .into_iter()
-            .filter(|r| r.hi_hz > o.lo_hz && r.lo_hz < o.hi_hz)
+            .filter(|r| r.centre_hz > o.lo_hz && r.centre_hz < o.hi_hz)
             .max_by(|a, b| a.power_db.total_cmp(&b.power_db))
             .map(|r| {
                 let pad = (0.15 * r.bw_hz).max(2.0 * sp.bin_hz);

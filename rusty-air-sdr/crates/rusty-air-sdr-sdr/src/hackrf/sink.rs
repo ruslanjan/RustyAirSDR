@@ -5,7 +5,7 @@ use super::*;
 
 pub(super) fn short_serial(s: &str) -> &str {
     let s = s.trim_start_matches('0');
-    &s[s.len().saturating_sub(4)..]
+    rusty_air_sdr_core::serial_tail(s)
 }
 
 impl Source for HackRfSource {

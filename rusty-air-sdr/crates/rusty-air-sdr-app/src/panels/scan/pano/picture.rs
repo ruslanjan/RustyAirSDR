@@ -3,7 +3,7 @@
 
 //! The picture row of the Panorama tab: Export as (spectrum CSV, waterfall
 //! PNG), the palette, the band plan, the trace, the waterfall levels, and
-//! the Selected / Bandwidth / Frames readouts.
+//! the View / Steps readouts.
 
 use super::{PanoPanel, Trace};
 use crate::colormap::ColorMap;
@@ -14,7 +14,7 @@ use rusty_air_sdr_scan::fastscan::NO_DB;
 
 impl PanoPanel {
     /// Export as, the palette, the band plan, the trace, the waterfall
-    /// levels, and the Selected / Bandwidth / Frames readouts.
+    /// levels, and the View / Steps readouts.
     pub(super) fn picture_row(&mut self, ui: &mut Ui, _cx: &mut PanelCtx<'_>, phone: bool) {
         let h = if phone { TOUCH_H } else { 0.0 };
         ui.horizontal_wrapped(|ui| {
@@ -35,6 +35,7 @@ impl PanoPanel {
             });
             let plans = self.plans();
             let s = &mut self.saved;
+            crate::widgets::phone_bar::keep_together(ui, 190.0);
             let name = ui.label("Palette");
             egui::ComboBox::from_id_salt("pano-colors")
                 .selected_text(s.colors.name())
@@ -46,6 +47,7 @@ impl PanoPanel {
                 .response
                 .labelled_by(name.id);
             let shown = plans.iter().find(|p| p.id == s.bandplan).map_or("(No band plan)".to_owned(), |p| p.name.clone());
+            crate::widgets::phone_bar::keep_together(ui, 250.0);
             let name = ui.label("Band plan");
             egui::ComboBox::from_id_salt("pano-bandplan")
                 .selected_text(shown)
@@ -59,6 +61,7 @@ impl PanoPanel {
                 .response
                 .on_hover_text("The bands of a plan over the spectrum (Data > Band plans has them, and your own)")
                 .labelled_by(name.id);
+            crate::widgets::phone_bar::keep_together(ui, 170.0);
             let name = ui.label("Show");
             egui::ComboBox::from_id_salt("pano-trace")
                 .selected_text(s.trace.name())
@@ -98,16 +101,13 @@ impl PanoPanel {
     }
 
     fn readouts_ui(&self, ui: &mut Ui) {
-        let (sel, bw, frames) = self.readouts();
-        ui.label(RichText::new(format!("Selected {sel}")).monospace()).on_hover_text("The marker's frequency");
-        ui.label(RichText::new(format!("Bandwidth {bw}")).monospace()).on_hover_text("The width of the spectrum on the screen");
-        ui.label(RichText::new(format!("Frames {frames}")).monospace()).on_hover_text("Steps measured since the start");
+        let (bw, steps) = self.readouts();
+        ui.label(RichText::new(format!("View {bw}")).monospace()).on_hover_text("The width of the spectrum on the screen");
+        ui.label(RichText::new(format!("Steps {steps}")).monospace()).on_hover_text("Steps measured since the start");
     }
 
-    /// The readouts: the marker's frequency, the width on the screen and
-    /// the steps measured.
-    pub(super) fn readouts(&self) -> (String, String, u64) {
-        let sel = self.marker.map_or_else(|| "--".to_owned(), |m| format!("{:.4} MHz", m / 1e6));
+    /// The readouts: the width on the screen and the steps measured (the marker has its own row).
+    pub(super) fn readouts(&self) -> (String, u64) {
         let width = match (self.view, self.snap.traces.as_ref()) {
             (Some((a, b)), _) => Some(b - a),
             (None, Some(t)) if t.bins() > 1 => {
@@ -117,7 +117,7 @@ impl PanoPanel {
             _ => None,
         };
         let bw = width.map_or_else(|| "--".to_owned(), |w| format!("{w:.5} MHz"));
-        (sel, bw, self.snap.stats.steps)
+        (bw, self.snap.stats.steps)
     }
 
     fn save_csv(&mut self) {

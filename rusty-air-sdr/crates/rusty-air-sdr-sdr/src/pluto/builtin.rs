@@ -150,7 +150,7 @@ fn open_net(host: &str, port: u16, rate: f64) -> Result<PlutoSource> {
 }
 
 fn open_usb(f: &crate::usb::Found, rate: f64) -> Result<PlutoSource> {
-    let tail = &f.serial[f.serial.len().saturating_sub(4)..];
+    let tail = rusty_air_sdr_core::serial_tail(&f.serial);
     let name = format!("PlutoSDR {tail}").trim_end().to_owned();
     let iio = link::UsbIio::open(f, &name)?;
     let ctl = iio.pipe(0, 1, 16 * 1024)?;

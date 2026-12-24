@@ -264,6 +264,7 @@ impl Receiver for HamsciRx {
     }
 
     fn reset(&mut self) {
+        self.lock_hold.reset();
         self.n = 0;
         self.next_show = 0;
         self.level_acc = 0.0;

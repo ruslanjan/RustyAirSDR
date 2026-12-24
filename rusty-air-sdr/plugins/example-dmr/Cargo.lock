@@ -33,6 +33,31 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
+name = "crossbeam-deque"
+version = "0.8.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "622f3fc73690be383c7214310406f28a90e6edeadc3cea882f9d71e495b9711a"
+dependencies = [
+ "crossbeam-epoch",
+ "crossbeam-utils",
+]
+
+[[package]]
+name = "crossbeam-epoch"
+version = "0.9.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dc74980687109a3b14c72fd458107bf0baa1da1a1a805e178d15501ba9b86d9d"
+dependencies = [
+ "crossbeam-utils",
+]
+
+[[package]]
+name = "crossbeam-utils"
+version = "0.8.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
+
+[[package]]
 name = "easyfft"
 version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -44,6 +69,12 @@ dependencies = [
  "realfft",
  "rustfft",
 ]
+
+[[package]]
+name = "either"
+version = "1.19.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
 name = "example-dmr"
@@ -124,90 +155,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rusty-air-sdr-core"
-version = "0.1.0"
-dependencies = [
- "num-complex",
- "serde",
- "thiserror",
-]
-
-[[package]]
-name = "rusty-air-sdr-dsp"
-version = "0.1.0"
-dependencies = [
- "nnnoiseless",
- "num-complex",
- "rusty-air-sdr-core",
- "rustfft",
- "serde",
-]
-
-[[package]]
-name = "rusty-air-sdr-fec"
-version = "0.1.0"
-dependencies = [
- "rusty_air_sdr_fec",
-]
-
-[[package]]
-name = "rusty-air-sdr-mode-dmr"
-version = "0.1.0"
-dependencies = [
- "log",
- "rusty-air-sdr-core",
- "rusty-air-sdr-dsp",
- "rusty-air-sdr-fec",
- "rusty_air_sdr_dmr",
- "rusty_air_sdr_nxdn",
- "rusty_air_sdr_p25",
- "rusty_air_sdr_tetra",
-]
-
-[[package]]
-name = "rusty-air-sdr-plugin-sdk"
-version = "0.1.0"
-
-[[package]]
-name = "rusty_air_sdr_common"
-version = "0.1.0"
-
-[[package]]
-name = "rusty_air_sdr_dmr"
-version = "0.1.0"
-dependencies = [
- "rusty_air_sdr_common",
-]
-
-[[package]]
-name = "rusty_air_sdr_fec"
-version = "0.1.0"
-dependencies = [
- "rusty_air_sdr_common",
-]
-
-[[package]]
-name = "rusty_air_sdr_nxdn"
-version = "0.1.0"
-dependencies = [
- "rusty_air_sdr_common",
-]
-
-[[package]]
-name = "rusty_air_sdr_p25"
-version = "0.1.0"
-dependencies = [
- "rusty_air_sdr_common",
-]
-
-[[package]]
-name = "rusty_air_sdr_tetra"
-version = "0.1.0"
-dependencies = [
- "rusty_air_sdr_common",
-]
-
-[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -264,6 +211,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "rayon"
+version = "1.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fb39b166781f92d482534ef4b4b1b2568f42613b53e5b6c160e24cfbfa30926d"
+dependencies = [
+ "either",
+ "rayon-core",
+]
+
+[[package]]
+name = "rayon-core"
+version = "1.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "22e18b0f0062d30d4230b2e85ff77fdfe4326feb054b9783a3460d8435c8ab91"
+dependencies = [
+ "crossbeam-deque",
+ "crossbeam-utils",
+]
+
+[[package]]
 name = "realfft"
 version = "3.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -293,6 +260,91 @@ dependencies = [
  "primal-check",
  "strength_reduce",
  "transpose",
+]
+
+[[package]]
+name = "rusty-air-sdr-core"
+version = "0.2.0"
+dependencies = [
+ "num-complex",
+ "serde",
+ "thiserror",
+]
+
+[[package]]
+name = "rusty-air-sdr-dsp"
+version = "0.2.0"
+dependencies = [
+ "nnnoiseless",
+ "num-complex",
+ "rayon",
+ "rustfft",
+ "rusty-air-sdr-core",
+ "serde",
+]
+
+[[package]]
+name = "rusty-air-sdr-fec"
+version = "0.2.0"
+dependencies = [
+ "rusty_air_sdr_fec",
+]
+
+[[package]]
+name = "rusty-air-sdr-mode-dmr"
+version = "0.2.0"
+dependencies = [
+ "log",
+ "rusty-air-sdr-core",
+ "rusty-air-sdr-dsp",
+ "rusty-air-sdr-fec",
+ "rusty_air_sdr_dmr",
+ "rusty_air_sdr_nxdn",
+ "rusty_air_sdr_p25",
+ "rusty_air_sdr_tetra",
+]
+
+[[package]]
+name = "rusty-air-sdr-plugin-sdk"
+version = "0.1.0"
+
+[[package]]
+name = "rusty_air_sdr_common"
+version = "0.1.0"
+
+[[package]]
+name = "rusty_air_sdr_dmr"
+version = "0.1.0"
+dependencies = [
+ "rusty_air_sdr_common",
+]
+
+[[package]]
+name = "rusty_air_sdr_fec"
+version = "0.1.0"
+dependencies = [
+ "rusty_air_sdr_common",
+]
+
+[[package]]
+name = "rusty_air_sdr_nxdn"
+version = "0.1.0"
+dependencies = [
+ "rusty_air_sdr_common",
+]
+
+[[package]]
+name = "rusty_air_sdr_p25"
+version = "0.1.0"
+dependencies = [
+ "rusty_air_sdr_common",
+]
+
+[[package]]
+name = "rusty_air_sdr_tetra"
+version = "0.1.0"
+dependencies = [
+ "rusty_air_sdr_common",
 ]
 
 [[package]]

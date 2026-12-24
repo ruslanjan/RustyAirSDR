@@ -15,6 +15,7 @@
 use super::RustyAirSdrApp;
 use crate::format::{format_rate, snap_offset};
 use crate::settings::SourceType;
+use crate::widgets::rx_state::RxState;
 use crate::widgets::spectrum::{Band, CENTER_COLOR, SpectrumOut, SpectrumParams, Trace, TunePlan, paint_center_arrow, tune_plan};
 use crate::widgets::waterfall::DetailRow;
 use super::no_signal::{no_signal_blank, shade_no_signal};
@@ -209,14 +210,14 @@ impl RustyAirSdrApp {
         ui.horizontal(|ui| {
             ui.weak("State");
             let st = &snap.status;
-            let text = if !st.text.is_empty() {
-                st.text.clone()
-            } else if snap.running {
-                if st.locked { "locked".to_owned() } else { "looking for a signal".to_owned() }
-            } else {
-                "stopped".to_owned()
-            };
-            ui.label(text);
+            let mut text = self.rx_state().text();
+            // what the receiver says of the signal; many say only "searching"
+            if snap.running && !snap.failed && !snap.starting && !st.text.is_empty() && !st.text.eq_ignore_ascii_case("searching") {
+                text = format!("{text}: {}", st.text);
+            }
+            // a long state (the calls of both DMR slots) is cut at the edge and shown whole under the pointer: it must
+            // not make the spectrum wider than its room
+            ui.add(egui::Label::new(text).truncate());
         });
     }
 
@@ -408,9 +409,11 @@ impl RustyAirSdrApp {
         }
         paint_center_arrow(&painter, rect, axis.x(band.center));
         paint_scales(&painter, rect, self.s.colormap, out.wf_levels, rows_per_sec(look.row_rate, fps), ui.ctx().pixels_per_point(), self.waterfall.rows_since_speed_change());
-        if !snap.running {
-            let msg = match (self.engine.is_ok(), self.engine.error()) {
-                (false, Some(_)) => "No engine. Press Start to try again.",
+        if !snap.running || snap.starting {
+            let msg = match self.rx_state() {
+                RxState::Starting => "Starting…",
+                RxState::Error => "Error. Press Start to try again.",
+                RxState::EndOfFile => "End of file. Press Start to play it again.",
                 _ => "Stopped. Press Start.",
             };
             painter.text(rect.center(), Align2::CENTER_CENTER, msg, egui::FontId::proportional(16.0), Color32::from_gray(170));

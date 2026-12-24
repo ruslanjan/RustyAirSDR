@@ -5,6 +5,7 @@
 //! decodes: its settings (`Snapshot::params`), running text, images and
 //! tables. Every widget id comes from (mode id, key), never from a label.
 
+use crate::widgets::empty::Empty;
 use egui::{ColorImage, RichText, TextureHandle, TextureOptions, Ui};
 use rusty_air_sdr_core::{ImageOut, ModeId, Param, ParamKind, TableOut, TextOut};
 use std::collections::HashMap;
@@ -32,8 +33,9 @@ pub struct ParamsPanel {
 impl ParamsPanel {
     /// Draw the settings of `mode`. Returns the settings the user changed
     /// this frame, as (key, value).
+    /// `known`: the engine runs this mode, so an empty list means none.
     /// With `limit`, only the first settings are shown (the Simple view).
-    pub fn ui(&mut self, ui: &mut Ui, mode: ModeId, params: &[Param], limit: Option<usize>) -> Vec<(String, String)> {
+    pub fn ui(&mut self, ui: &mut Ui, mode: ModeId, params: &[Param], known: bool, limit: Option<usize>) -> Vec<(String, String)> {
         if self.mode != Some(mode) {
             self.mode = Some(mode);
             self.seen.clear();
@@ -41,7 +43,10 @@ impl ParamsPanel {
         }
         let mut changed = Vec::new();
         if params.is_empty() {
-            ui.weak("This mode has no settings.");
+            // the engine reports the settings of a receiver it has built
+            if known {
+                ui.weak("This mode has no settings.");
+            }
             return changed;
         }
         egui::ScrollArea::vertical().id_salt("params-scroll").auto_shrink([false, false]).show(ui, |ui| {
@@ -235,9 +240,9 @@ impl TextPanel {
         self.channels.iter().find(|c| c.0 == channel).map(|c| c.1.as_str())
     }
 
-    pub fn ui(&mut self, ui: &mut Ui) {
-        if self.channels.is_empty() {
-            ui.weak("No text yet. Modes such as RTTY, CW or teletext write here.");
+    pub fn ui(&mut self, ui: &mut Ui, empty: &Empty) {
+        if self.is_empty() {
+            empty.show(ui);
             return;
         }
         let sel = match &self.selected {
@@ -245,7 +250,8 @@ impl TextPanel {
             _ => self.channels[0].0.clone(),
         };
         ui.horizontal_wrapped(|ui| {
-            for (name, _) in &self.channels {
+            // one page needs no row of pages
+            for (name, _) in self.channels.iter().filter(|_| self.channels.len() > 1) {
                 if ui.selectable_label(*name == sel, name).clicked() {
                     self.selected = Some(name.clone());
                 }
@@ -294,10 +300,10 @@ pub struct ImagesPanel {
 }
 
 impl ImagesPanel {
-    pub fn ui(&mut self, ui: &mut Ui, images: &[Arc<ImageOut>]) {
+    pub fn ui(&mut self, ui: &mut Ui, images: &[Arc<ImageOut>], empty: &Empty) {
         self.textures.retain(|k, _| images.iter().any(|i| &i.key == k));
         if images.is_empty() {
-            ui.weak("No images yet. Weather satellites, SSTV and TV modes show their pictures here.");
+            empty.show(ui);
             return;
         }
         let max_side = ui.ctx().input(|i| i.max_texture_side).max(64);
@@ -369,10 +375,12 @@ pub struct TablesPanel {
 }
 
 impl TablesPanel {
-    pub fn ui(&mut self, ui: &mut Ui, tables: &[Arc<TableOut>]) {
+    /// Draw the tables. True: the user wants them as a CSV file.
+    pub fn ui(&mut self, ui: &mut Ui, tables: &[Arc<TableOut>], empty: &Empty) -> bool {
+        let mut export = false;
         if tables.is_empty() {
-            ui.weak("No tables yet. Modes with lists (aircraft, services, stations) show them here.");
-            return;
+            empty.show(ui);
+            return export;
         }
         let sel = match &self.selected {
             Some(s) if tables.iter().any(|t| &t.key == s) => s.clone(),
@@ -385,10 +393,11 @@ impl TablesPanel {
                     self.selected = Some(t.key.clone());
                 }
             }
+            export = ui.button("Export…").on_hover_text("Save all the tables as a CSV file").clicked();
         });
         ui.separator();
         let Some(t) = tables.iter().find(|t| t.key == sel) else {
-            return;
+            return export;
         };
         let row_h = ui.text_style_height(&egui::TextStyle::Body) + 4.0;
         let cols = t.columns.len().max(t.rows.iter().map(Vec::len).max().unwrap_or(0));
@@ -413,6 +422,7 @@ impl TablesPanel {
                 });
             },
         );
+        export
     }
 }
 

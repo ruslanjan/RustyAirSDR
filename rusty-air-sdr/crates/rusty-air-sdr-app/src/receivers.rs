@@ -11,6 +11,7 @@ use crate::app::{RustyAirSdrApp, Options};
 use crate::save_note::SaveNote;
 use crate::settings_file::SettingsFile;
 use crate::widgets::icons::{Icon, icon_button};
+use crate::widgets::rx_state::RxState;
 use egui::{Color32, Panel, Sense, Ui, vec2};
 use rusty_air_sdr_store::saves;
 use std::time::{Duration, Instant};
@@ -197,12 +198,17 @@ impl Receivers {
             ui.spacing_mut().item_spacing.x = 2.0;
             for a in &self.apps {
                 let id = a.rx_id;
-                let (running, what) = a.rx_summary();
+                let (state, what) = a.rx_summary();
                 let (dot_rect, _) = ui.allocate_exact_size(vec2(14.0, 22.0), Sense::hover());
-                let dot = if running { Color32::from_rgb(110, 200, 120) } else { Color32::from_gray(110) };
+                let dot = match state {
+                    RxState::Receiving => Color32::from_rgb(110, 200, 120),
+                    RxState::Starting | RxState::Searching | RxState::Elsewhere => Color32::from_rgb(200, 200, 200),
+                    RxState::Error => Color32::from_rgb(255, 90, 80),
+                    RxState::Stopped | RxState::EndOfFile => Color32::from_gray(110),
+                };
                 ui.painter().circle_filled(dot_rect.center(), 3.5, dot);
                 let chip = egui::Button::selectable(self.shown == id, format!("RX {id}  {what}"));
-                let tip = if running { "Receiving. Select to show this receiver." } else { "Stopped. Select to show this receiver." };
+                let tip = format!("{}. Select to show this receiver.", state.word());
                 if ui.add(chip).on_hover_text(tip).clicked() {
                     act = Some(Act::Select(id));
                 }
@@ -263,6 +269,9 @@ impl eframe::App for Receivers {
             crate::tour::mark(&ctx, crate::tour::Anchor::Receivers, row.response.rect);
             row.inner
         };
+        for a in self.apps.iter_mut().filter(|a| a.rx_id != self.shown) {
+            a.tx_guard_hidden(ui);
+        }
         if let Some(a) = self.apps.iter_mut().find(|a| a.rx_id == self.shown) {
             a.ui(ui, frame);
         }
@@ -291,7 +300,7 @@ impl eframe::App for Receivers {
         self.ctx.request_repaint_after(Duration::from_secs(1));
     }
 
-    /// A screenshot leaves nothing on the disk.
+    /// A screenshot run leaves the user's settings file alone, the places of windows and scroll bars too.
     fn persist_egui_memory(&self) -> bool {
         !self.shot
     }
@@ -309,7 +318,7 @@ impl eframe::App for Receivers {
 impl crate::away::Workers for Receivers {
     fn work(&self) -> crate::away::Work {
         let works: Vec<_> = self.apps.iter().map(RustyAirSdrApp::work).filter(|w| w.any()).collect();
-        let mut all = crate::away::Work::default();
+        let mut all = crate::away::Work { starting: works.iter().filter(|w| w.receiving).all(|w| w.starting), ..Default::default() };
         // the text is of the receiver that does the most important work, as the title
         if let Some(w) = works.iter().rev().max_by_key(|w| (w.transmitting, w.recording)) {
             all.what = if works.len() > 1 { format!("{} and {} more", w.what, works.len() - 1) } else { w.what.clone() };
@@ -401,6 +410,16 @@ mod tests {
     }
 
     #[test]
+    fn a_screenshot_run_leaves_the_settings_file_alone() {
+        for shot in [false, true] {
+            let cc = eframe::CreationContext::_new_kittest(egui::Context::default());
+            let screenshot = shot.then(|| "x.png".into());
+            let rx = Receivers::new(&cc, Options { no_engine: true, screenshot, ..Options::default() });
+            assert_eq!(rx.persist_egui_memory(), !shot);
+        }
+    }
+
+    #[test]
     fn a_drag_saves_less_often_and_its_end_saves_soon() {
         let now = Instant::now();
         let ms = Duration::from_millis;
@@ -462,6 +481,19 @@ mod tests {
         h.get_by_label_contains("RX 1  ").click();
         h.run();
         assert_eq!(state(&h).1, 1);
+        // a station armed on RX 2 can be stopped from RX 1
+        h.get_by_label_contains("RX 2  ").click();
+        h.run();
+        h.get_all_by_label("Ham").last().expect("the page button, after the menu").click();
+        h.run();
+        h.get_by_label("Arm TX").click();
+        h.run_steps(3);
+        h.get_by_label_contains("RX 1  ").click();
+        h.run_steps(3);
+        assert!(h.query_by_label_contains("RX 2: ARMED").is_some());
+        h.get_by_label("Halt TX").click();
+        h.run_steps(3);
+        assert!(h.query_by_label_contains("ARMED").is_none() && h.query_by_label_contains("TX armed").is_none());
         h.get_by_label("Close RX 2").click();
         h.run();
         assert_eq!(state(&h), (1, 1, 1));

@@ -87,6 +87,15 @@ impl Known {
     /// The Rust mode that decodes this signal: the sub-mode id, then the
     /// mode id, looked up in the registry (ids and names, any letter case).
     pub fn mode(&self) -> Option<ModeId> {
+        self.same_id().or_else(|| {
+            let old = if self.mode_id == "general" { self.name } else { self.mode_id };
+            let (_, id) = RENAMED.iter().find(|(o, _)| *o == old)?;
+            rusty_air_sdr_modes::registry::lookup(id).map(|d| d.info.id)
+        })
+    }
+
+    /// [`Self::mode`] without the [`RENAMED`] table.
+    fn same_id(&self) -> Option<ModeId> {
         let look = |s: &str| {
             if s.is_empty() {
                 None
@@ -99,6 +108,39 @@ impl Known {
             .or_else(|| look(self.name))
     }
 }
+
+/// The C++ mode ids (for its "general" mode the names of the rows) whose Rust
+/// mode has another id: without it the row named a signal, but its decoder
+/// was neither tried as proof nor offered.
+const RENAMED: &[(&str, &str)] = &[
+    ("ale", "hf_ale"),
+    ("ant", "ant_sensors"),
+    ("codar", "codar_hf_ocean_radar"),
+    ("datawell", "datawell_buoy_hf_link"),
+    ("dect", "dect_cordless_phones"),
+    ("dji", "dji_drones"),
+    ("dpmr", "dpmr_pmr446"),
+    ("dvbt", "dvb"),
+    ("elektro", "elektro_l"),
+    ("fy2svissr", "fy_2_s_vissr"),
+    ("fy4ahrit", "fy_4a_hrit_ii_iii"),
+    ("fy4lrit", "fy_4_lrit"),
+    ("goes", "goes_hrit"),
+    ("halow", "wi_fi_halow_802_11ah"),
+    ("horus", "horus_balloons"),
+    ("hrpt", "hrpt_ahrpt"),
+    ("iono", "ionospheric_sounders"),
+    ("loraraw", "lora_raw"),
+    ("lorawanwide", "lorawan"),
+    ("multitone", "multitone_paging"),
+    ("NFM voice", "nfm"),
+    ("packet", "aprs"),
+    ("ROS", "ros_hf"),
+    ("same", "noaa_weather_radio_same"),
+    ("SSB voice", "usb"),
+    ("wb", "nfm"),
+    ("wifi", "wi_fi_networks"),
+];
 
 /// The whole table: the hand-written rows, the measured rows of signals
 /// without a hand-written one, and a row from the registry for every mode
@@ -138,7 +180,9 @@ pub fn signatures() -> &'static [Signature] {
         }
         for d in rusty_air_sdr_modes::registry::all() {
             let i = &d.info;
-            if v.iter().any(|s| s.mode == Some(i.id)) {
+            // a mode known only through RENAMED keeps this row as well: its hand-written row was never measured on
+            // the mode's own signal and may not fit it (DECT), and then its usual frequency still proposes it
+            if v.iter().any(|s| s.k.same_id() == Some(i.id)) {
                 continue;
             }
             v.push(Signature {

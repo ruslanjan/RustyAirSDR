@@ -248,7 +248,7 @@ fn usb_info(driver: &str, kind: &str, f: &usb::Found) -> DeviceInfo {
     } else {
         &f.product
     };
-    let tail = &f.serial[f.serial.len().saturating_sub(4)..];
+    let tail = rusty_air_sdr_core::serial_tail(&f.serial);
     DeviceInfo {
         driver: driver.to_owned(),
         args: if f.serial.is_empty() {

@@ -206,21 +206,57 @@ pub(super) fn decode_block(soft: &[f32], tries: &mut usize) -> Option<(Vec<u8>, 
 /// A block that passed only after corrections must also read like a block. When the check sequence
 /// passes by chance, several characters are still wrong, each usually by two bits: of an upper case letter
 /// or a digit that makes a control character, a lower case letter or a seldom used sign more often than
-/// not. So: no control characters where none belong and, with `strict` (after corrections from the list,
-/// where the chance is higher), not just a few lower case letters or seldom used signs. (A message that
-/// really has a few of those still decodes when its check sequence is right without the list.)
+/// not. So: each place of the header holds a character of its own alphabet, there are no control characters
+/// where none belong and, with `strict` (after corrections from the list, where the chance is higher), the
+/// text has not just a few lower case letters or seldom used signs. (A message that really has a few of those
+/// still decodes when its check sequence is right without the list.)
 fn plausible(txt: &[u8], strict: bool) -> bool {
     let c = |i: usize| txt[i] & 0x7f;
     let n = txt.len();
-    if n > 13 && c(12) != STX {
+    if n < 13 || (n > 13 && c(12) != STX) || !header(&c) {
         return false;
     }
     let printable = |v: u8| (0x20..0x7f).contains(&v);
-    let head = (0..12.min(n - 1))
-        .all(|i| printable(c(i)) || (i == 8 && c(i) == 0x15) || (i == 10 && c(i) == DEL));
-    let text = (13..n - 1).all(|i| printable(c(i)) || c(i) == b'\r' || c(i) == b'\n');
-    let odd = (0..n - 1)
+    let text =
+        (13..n - 1).all(|i| printable(c(i)) || matches!(c(i), b'\r' | b'\n') || (!strict && c(i) == b'\t'));
+    let odd = (13..n - 1)
         .filter(|&i| c(i).is_ascii_lowercase() || b"!\"$%&';<>@[\\]^_`{|}~".contains(&c(i)))
         .count();
-    head && text && !(strict && odd > 0 && odd <= (n / 8).max(4))
+    text && !(strict && odd > 0 && odd <= (n / 8).max(4))
+}
+
+/// The 12 characters before the text (ARINC 618): mode ("2", or "@" to "]" of the ground stations of category B),
+/// address, acknowledgement (NAK, or the block id it answers), label, block id (a letter on the uplink, a digit on
+/// the downlink, NUL when there is none).
+fn header(c: &impl Fn(usize) -> u8) -> bool {
+    matches!(c(0), b'2' | b'@'..=b']')
+        && (1..8).all(|i| matches!(c(i), b'A'..=b'Z' | b'0'..=b'9' | b'.' | b'-'))
+        && (c(8) == 0x15 || c(8).is_ascii_alphanumeric())
+        && (0x20..0x7f).contains(&c(9))
+        && ((0x20..0x7f).contains(&c(10)) || c(10) == DEL)
+        && (c(11) == 0 || c(11).is_ascii_alphanumeric())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_corrected_block_reads_like_a_block() {
+        let ok = |t: &str, strict| plausible(t.as_bytes(), strict);
+        let text = "M01ABA0123#M1B/PS POS N52123\x03";
+        // a downlink, an uplink (the block id is a letter, also lower case), an answer to one, a category B station
+        for head in ["2.N123AB\x15H13", "2.N123AB\x15H1c", "2.N123AB5H1d", "2.N123ABkH13", "@.N123AB\x15_\x7f\0"] {
+            assert!(ok(&format!("{head}\x02{text}"), true), "{head:?}");
+        }
+        assert!(ok("2.N123AB\x15_\x7f3\x03", true), "no text");
+        // wrong blocks that passed the check sequence by chance
+        for head in ["6.N123AB\x15H13", "4nN12rAB\x15H13", "2.D)AIPA\x15H13", "2.N123AB\x15H1#"] {
+            assert!(!ok(&format!("{head}\x02{text}"), false), "{head:?}");
+        }
+        assert!(!ok("2.N123AB\x15H1\x03", false), "cut short");
+        // a few lower case letters in the text: only without the list
+        let odd = "2.N123AB\x15H13\x02M01ABA0123#M1b/PS\x03";
+        assert!(ok(odd, false) && !ok(odd, true));
+    }
 }

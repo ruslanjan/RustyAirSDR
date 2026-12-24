@@ -3,6 +3,9 @@
 
 //! What the app last told the engine.
 
+mod begun;
+
+pub(super) use begun::Begun;
 use rusty_air_sdr_core::{Hz, ModeId, SourceKind, Station};
 use crate::settings::{SourceForm, SourceType};
 use rusty_air_sdr_engine::{CleanupBank, Snapshot};
@@ -40,6 +43,8 @@ pub(super) struct Sent {
     /// saved servers only once samples come from it, so a mistyped address
     /// is not kept.
     pub(super) server: Option<PendingServer>,
+    /// Start, until the engine answers.
+    pub(super) begun: Option<Begun>,
 }
 
 /// Spectrum frames a newly opened server must send before it is saved

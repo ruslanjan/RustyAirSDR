@@ -33,7 +33,8 @@ impl Worker {
     pub(super) fn decode_snapshot(&self, snap: &mut Snapshot) {
         if self.running {
             let th = rusty_air_sdr_modes::margin::threshold(self.mode);
-            snap.margin = crate::margin::margin(th, self.meter.snr_db(), &snap.receiver_status);
+            let channel = self.meter.snr_db().filter(|_| rusty_air_sdr_modes::margin::read_by_meter(self.mode));
+            snap.margin = crate::margin::margin(th, channel, &snap.receiver_status);
         }
         snap.decodes = self.decodes;
         snap.injected_decodes = self.injected;

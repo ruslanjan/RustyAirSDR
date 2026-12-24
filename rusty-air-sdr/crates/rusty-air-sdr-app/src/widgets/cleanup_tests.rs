@@ -9,7 +9,7 @@ use crate::widgets::toolbar::{ToolbarState, ToolbarText, toolbar};
 use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use rusty_air_sdr_core::{ModeId, RxStatus};
+use rusty_air_sdr_core::ModeId;
 use rusty_air_sdr_engine::{AudioProfile, CleanupBank, CleanupStats};
 
 type State = (CleanupBank, bool);
@@ -108,11 +108,10 @@ fn settings_for_chooses_a_kind_for_the_mode_only() {
 
 #[test]
 fn the_button_next_to_the_volume_opens_the_pop_up() {
-    let status = RxStatus::default();
     let stats = CleanupStats::default();
     let mut h = Harness::builder().with_size(egui::vec2(1800.0, 500.0)).build_ui_state(
         |ui, (s, text): &mut (Settings, ToolbarText)| {
-            let st = ToolbarState { running: false, engine_ok: true, status: &status, recording: false, adc_peak_db: None, listen: 100e6, cleanup: &stats, starred: false };
+            let st = ToolbarState { running: false, engine_ok: true, state: crate::widgets::rx_state::RxState::Stopped, recording: false, adc_peak_db: None, listen: 100e6, cleanup: &stats, starred: false };
             toolbar(ui, s, &st, text);
         },
         (Settings::default(), ToolbarText::default()),

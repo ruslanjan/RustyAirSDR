@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-//! The panels of the Learn tab: automation rules and decode triggers.
+//! The panels of the Automate tab: automation rules and decode triggers.
 //! The watchlists are in `watch.rs`.
 
 use super::*;

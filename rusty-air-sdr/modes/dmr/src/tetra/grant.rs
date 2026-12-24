@@ -110,7 +110,7 @@ mod tests {
             offset: 1,
             ..Sysinfo::default()
         });
-        rx.seen.clear();
+        rx.call_seen.clear();
         let d = block(&mut rx, c);
         let want = 300e6 + 3712.0 * 25e3 + 6250.0;
         assert_eq!(
@@ -170,5 +170,35 @@ mod tests {
             },
         );
         assert_eq!(get(&d[0], "type"), None);
+    }
+
+    /// The network gives a call identifier to a new call; the release of the old one was not heard.
+    #[test]
+    fn a_call_identifier_used_again_is_a_new_call() {
+        let mut rx = TetraReceiver::new();
+        let c = CallInfo {
+            kind: 1,
+            call_id: 77,
+            enc: 0,
+            slots: 0b0010,
+            carrier: 3712,
+            gssi: 100,
+            issi: 200,
+            cause: -1,
+        };
+        let mut b = MacBlock {
+            n_call: 1,
+            ..MacBlock::default()
+        };
+        b.call[0] = c;
+        let mut shown = Vec::new();
+        // set-ups repeated every 5 s for two minutes, then a call an hour later
+        for t in (0..=120).step_by(5).chain([3600]) {
+            rx.apply_block(&b, &[], &[], f64::from(t));
+            if !std::mem::take(&mut rx.out).is_empty() {
+                shown.push(t);
+            }
+        }
+        assert_eq!(shown, [0, 3600]);
     }
 }

@@ -18,10 +18,10 @@ use rusty_air_sdr_engine::{Tap, TapCtx, TapEvent, TapMask};
 use rusty_air_sdr_source::IqFormat;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering, fence};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod machine;
 
@@ -38,6 +38,10 @@ struct Ring {
     rate: f64,
     /// Stored samples written so far (the position of the next one).
     head: AtomicU64,
+    /// `head` after the block that is stored now: what is a whole ring older can be overwritten already.
+    filling: AtomicU64,
+    /// When the last block came, milliseconds since the Unix epoch.
+    head_ms: AtomicU64,
     /// History older than this is not valid (a retune).
     base: AtomicU64,
     cancel: AtomicBool,
@@ -67,9 +71,9 @@ pub struct TimeMachineStats {
     pub saves: u32,
     pub last_path: PathBuf,
     pub last_seconds: f64,
-    /// Samples of the window that were overwritten before they were saved.
+    /// Samples of the window that were overwritten before they were saved. At the start the file begins later; inside it they are zero.
     pub last_missing: u64,
-    /// Why the last save failed.
+    /// Why the last save failed, or what is wrong with the file.
     pub error: String,
 }
 

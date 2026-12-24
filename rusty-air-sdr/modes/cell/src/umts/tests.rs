@@ -33,6 +33,13 @@ fn clean_and_noisy() {
 }
 
 #[test]
+fn a_carrier_at_the_edge_of_the_near_search() {
+    for khz in [-16.0, -13.0, 12.0, 15.0] {
+        expect(&run(3.0, khz * 1e3, 0.0, &[65536]), &format!("{khz} kHz"));
+    }
+}
+
+#[test]
 fn offsets() {
     // 4 kHz carrier offset and a 20 ppm sample clock error at 3 dB
     expect(&run(3.0, 4000.0, 20.0, &[65536]), "offset");

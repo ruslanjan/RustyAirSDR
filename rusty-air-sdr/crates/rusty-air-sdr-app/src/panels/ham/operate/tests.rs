@@ -164,3 +164,21 @@ fn a_mode_change_of_the_receiver_stops_a_wspr_beacon() {
     });
     assert!(!p.beacon.active(), "the beacon stopped");
 }
+
+#[test]
+fn a_disarm_cancels_a_burst_that_is_still_starting() {
+    let mut p = OperatePanel::new(super::super::hub::new_hub());
+    let (tx, rx) = std::sync::mpsc::channel();
+    let token = StopToken::default();
+    let to = p.goes_to();
+    let msg = "CQ K1ABC FN42".to_owned();
+    p.running = Some(Running { session: None, starting: Some(rx), slot: T, msg, to, token: token.clone(), beacon: false, chosen: true });
+    p.armed = false;
+    step(&mut p, T + 0.3, &[]);
+    assert!(token.check().is_err(), "the worker opens no radio");
+    assert!(p.guard_text().is_none() && p.running.is_some(), "busy until the worker is done");
+    // a worker that crashed leaves nothing behind
+    drop(tx);
+    step(&mut p, T + 0.4, &[]);
+    assert!(p.running.is_none());
+}

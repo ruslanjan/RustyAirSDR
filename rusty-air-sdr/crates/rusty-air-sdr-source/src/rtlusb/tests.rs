@@ -128,6 +128,19 @@ fn fake_dongle_streams_tunes_and_sets_gain() {
         assert_eq!(s.set_sample_rate(2_048_000.0).unwrap(), 2_048_000.0);
         assert_eq!(s.sample_rate(), 2_048_000.0);
         assert!(s.set_sample_rate(500_000.0).is_err());
+        if chip != FakeChip::E4000 {
+            // the VGA set by hand stays over a retune, until an overall gain is asked for
+            let vga = |s: &RtlUsbSource| s.gain_stages()[2].value;
+            assert_eq!(vga(&s), 8.0);
+            s.set_gain_stage("rtl.vga", 14.0).unwrap();
+            s.set_center_frequency(446e6).unwrap();
+            assert_eq!(vga(&s), 14.0);
+            // automatic gain has the same VGA before and after a retune
+            s.set_gain(None).unwrap();
+            assert_eq!(vga(&s), 8.0);
+            s.set_center_frequency(447e6).unwrap();
+            assert_eq!(vga(&s), 8.0);
+        }
         s.set_ppm(5).unwrap();
         assert_eq!(s.dropped_samples(), 0);
     }
@@ -354,4 +367,46 @@ fn usb_string_descriptors() {
         transfer::decode_string_descriptor(&[40, 3, b'A', 0]).as_deref(),
         Some("A")
     );
+}
+
+/// A dongle whose tuner stops locking when the flag goes off.
+struct Unlocked(FakeRtl, Arc<AtomicBool>);
+
+impl UsbTransfer for Unlocked {
+    fn control_in(&mut self, rt: u8, rq: u8, v: u16, i: u16, b: &mut [u8], t: u32) -> i32 {
+        self.0.lock = self.1.load(Ordering::Relaxed);
+        self.0.control_in(rt, rq, v, i, b, t)
+    }
+    fn control_out(&mut self, rt: u8, rq: u8, v: u16, i: u16, d: &[u8], t: u32) -> i32 {
+        self.0.lock = self.1.load(Ordering::Relaxed);
+        self.0.control_out(rt, rq, v, i, d, t)
+    }
+    fn bulk_read(&mut self, ep: u8, b: &mut [u8], t: u32) -> i32 {
+        self.0.bulk_read(ep, b, t)
+    }
+    fn string_descriptor(&mut self, w: UsbString, o: &mut [u8]) -> i32 {
+        self.0.string_descriptor(w, o)
+    }
+    fn reset_device(&mut self) -> i32 {
+        self.0.reset_device()
+    }
+    fn delay_ms(&mut self, _: u32) {}
+}
+
+#[test]
+fn a_tuner_that_does_not_lock_is_told() {
+    let lock = Arc::new(AtomicBool::new(true));
+    let usb = Unlocked(FakeRtl::new(FakeChip::R820T), lock.clone());
+    let dev = RtlSdr::open(AnyUsb(Box::new(usb))).map_err(|e| e.0).unwrap();
+    let (_tx, rx) = mpsc::channel();
+    let cfg = RtlUsbConfig::default();
+    let mut s = RtlUsbSource::start(dev, Box::new(ChanStream(rx)), "fake".into(), &cfg).unwrap();
+    assert!(s.notes().is_empty(), "{:?}", s.notes());
+    lock.store(false, Ordering::Relaxed);
+    s.set_center_frequency(1.7e9).unwrap();
+    let n = s.notes();
+    assert!(n.len() == 1 && n[0].contains("does not lock at 1700.000 MHz"), "{n:?}");
+    lock.store(true, Ordering::Relaxed);
+    s.set_center_frequency(446e6).unwrap();
+    assert!(s.notes().is_empty(), "{:?}", s.notes());
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-//! `ham_heard`: the Spots page. The stations heard in the last hour by the
+//! `ham_heard`: the Heard page. The stations heard in the last hour by the
 //! own WSJT decoders (FT8, FT4, WSPR ...), one row per call and band
 //! (`hamSpotsTab` of the C++ app). Nothing comes from the network; the DX
 //! cluster is the Cluster page.
@@ -82,6 +82,10 @@ impl Panel for HeardPanel {
                 self.list.clear();
             }
         });
+        if self.list.rows().is_empty() {
+            ui.weak("Each station that a weak-signal mode (FT8, WSPR ...) decodes appears here. Pick the mode and the band on Operate, then start the receiver.");
+            return;
+        }
         let mut pick = None;
         let mut tune = None;
         egui::ScrollArea::vertical().id_salt("ham_heard").auto_shrink([false, false]).show(ui, |ui| {

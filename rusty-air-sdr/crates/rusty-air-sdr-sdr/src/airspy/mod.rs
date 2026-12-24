@@ -252,7 +252,7 @@ impl AirspySource {
             "Airspy",
         )?;
         let sn = f.serial.trim_start_matches("AIRSPY SN:");
-        let name = format!("Airspy {}", &sn[sn.len().saturating_sub(4)..]);
+        let name = format!("Airspy {}", rusty_air_sdr_core::serial_tail(sn));
         let dev = UsbDev::open(f, 0, &name)?;
         let stream = dev.bulk_in(RX_ENDPOINT, 8, 262_144)?;
         Self::start(Box::new(dev), stream, name, cfg)
@@ -270,7 +270,7 @@ impl AirspySource {
             "HydraSDR",
         )?;
         let sn = f.serial.trim_start_matches("HYDRASDR SN:");
-        let name = format!("HydraSDR {}", &sn[sn.len().saturating_sub(4)..]);
+        let name = format!("HydraSDR {}", rusty_air_sdr_core::serial_tail(sn));
         let dev = UsbDev::open(f, 0, &name)?;
         let stream = dev.bulk_in(RX_ENDPOINT, 8, 262_144)?;
         Self::start(Box::new(dev), stream, name, cfg)

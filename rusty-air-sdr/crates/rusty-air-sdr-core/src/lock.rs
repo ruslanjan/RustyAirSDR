@@ -58,6 +58,11 @@ impl LockHold {
         self.step(good, dt);
     }
 
+    /// Not locked any more: the receiver was tuned elsewhere.
+    pub fn reset(&mut self) {
+        *self = Self::new(self.hold);
+    }
+
     /// True for the hold time after the last good result.
     pub fn locked(&self) -> bool {
         self.age < self.hold
@@ -78,6 +83,9 @@ mod tests {
         assert!(l.locked());
         l.pass(1.5);
         assert!(l.locked());
+        let mut other = l;
+        other.reset();
+        assert!(!other.locked() && l.locked());
         l.pass(0.6);
         assert!(!l.locked());
     }

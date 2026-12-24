@@ -188,7 +188,8 @@ fn short(r: &mut Rd) -> Option<Lip> {
     o.error_m = (e >= 0.0).then_some(e);
     o.speed_kmh = speed(r.get(7));
     let d = r.get(4);
-    o.heading_deg = (d != 15).then(|| (d as f64 * 22.5).round() as u32);
+    // 16 points of the compass, 15: north-north-west
+    o.heading_deg = Some((d as f64 * 22.5).round() as u32);
     let add_type = r.get(1);
     let data = r.get(8) as u8;
     if add_type == 0 {
@@ -438,7 +439,7 @@ mod tests {
         let b = build::short(-33.8688, -151.2093, 0, 5, 15, 2);
         let l = parse(&b, 0, b.len()).unwrap();
         assert!((l.lat + 33.8688).abs() < 1e-5 && (l.lon + 151.2093).abs() < 2e-5);
-        assert_eq!((l.speed_kmh, l.heading_deg), (Some(5.0), None));
+        assert_eq!((l.speed_kmh, l.heading_deg), (Some(5.0), Some(338)));
         // cut short: nothing
         assert!(parse(&b, 0, 70).is_none());
     }

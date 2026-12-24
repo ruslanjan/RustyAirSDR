@@ -15,9 +15,12 @@
 
 #![no_std]
 
+mod panic;
 pub mod raw;
 mod slot;
 
+#[doc(hidden)]
+pub use panic::report_panics;
 pub use slot::Slot;
 
 /// The plugin interface version of this SDK.
@@ -248,12 +251,6 @@ pub extern "C" fn rusty_air_sdr_alloc(size: usize) -> usize {
     }
 }
 
-#[cfg(all(feature = "panic-handler", target_arch = "wasm32"))]
-#[panic_handler]
-fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
-    core::arch::wasm32::unreachable()
-}
-
 /// Exports a [`Mode`] type as the modes of the plugin.
 #[macro_export]
 macro_rules! export_mode {
@@ -262,6 +259,7 @@ macro_rules! export_mode {
 
         #[unsafe(no_mangle)]
         pub extern "C" fn rusty_air_sdr_mode_open(index: i32, sample_rate: f64) -> i32 {
+            $crate::report_panics();
             RUSTYAIRSDR_MODE.set(<$t as $crate::Mode>::open(index as u32, sample_rate))
         }
         /// # Safety
@@ -310,6 +308,7 @@ macro_rules! export_codec {
 
         #[unsafe(no_mangle)]
         pub extern "C" fn rusty_air_sdr_codec_open(index: i32) -> i32 {
+            $crate::report_panics();
             RUSTYAIRSDR_CODEC.set(<$t as $crate::SpeechCodec>::open(index as u32))
         }
         /// # Safety

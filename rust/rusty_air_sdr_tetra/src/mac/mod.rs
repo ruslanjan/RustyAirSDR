@@ -289,9 +289,11 @@ pub fn parse_block(b: &[u8], out: &mut Out) {
                 let sl = c.get(4);
                 c.get(4);
                 let car = c.get(12);
+                let ext = c.bit();
                 if c.ok {
                     slots = sl as i32;
-                    carrier = car as i32;
+                    // extended carrier numbering: a band and offset of its own, which CallInfo cannot tell
+                    carrier = if ext { -1 } else { car as i32 };
                 }
                 let l = chan_alloc_len(b, r.p);
                 if l < 0 {

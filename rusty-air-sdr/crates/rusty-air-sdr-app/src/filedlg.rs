@@ -430,6 +430,12 @@ mod tests {
     }
 
     #[test]
+    fn a_notice_that_is_over_is_known() {
+        super::end_notice("recording 1 ended".into());
+        assert!(super::notice_is_over("recording 1 ended") && !super::notice_is_over("recording 2 ended"));
+    }
+
+    #[test]
     fn the_iq_list_has_no_audio_recordings() {
         let dir = std::env::temp_dir().join(format!("rasdr_iq_list_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -440,11 +446,5 @@ mod tests {
         names.sort();
         assert_eq!(names, ["SDRSharp_IQ.wav", "rusty_air_sdr_nfm_145.500MHz_2.4Msps_1.cs8", "tm.sigmf-meta"]);
         let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn a_notice_that_is_over_is_known() {
-        super::end_notice("recording 1 ended".into());
-        assert!(super::notice_is_over("recording 1 ended") && !super::notice_is_over("recording 2 ended"));
     }
 }

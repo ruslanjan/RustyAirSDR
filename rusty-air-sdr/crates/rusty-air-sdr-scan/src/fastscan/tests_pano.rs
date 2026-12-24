@@ -183,3 +183,106 @@ fn continuous_partitioning_moves_the_steps_and_keeps_the_tone_in_place() {
     let peak = (0..tr.bins()).max_by(|&a, &b| tr.cur[a].total_cmp(&tr.cur[b])).unwrap();
     assert!((tr.freq_of(peak) - 105.3e6).abs() <= tr.bin_hz * 1.5, "the tone at its frequency: {}", tr.freq_of(peak));
 }
+
+/// The radio as the engine drives it tuned `shift` Hz below the centre: a
+/// tone in its band shows at its frequency, one under the capture's lower
+/// end wraps to the upper end.
+fn capture_beside(n: usize, rate: f64, centre: f64, shift: f64, tones: &[f64]) -> Vec<Complex32> {
+    use std::f64::consts::TAU;
+    let mut seed = 9u32;
+    (0..n)
+        .map(|i| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            let r = seed as f32 / u32::MAX as f32 - 0.5;
+            let mut x = Complex32::new(r, -r) * 1e-4;
+            for &f in tones {
+                let d = f - (centre - shift);
+                if d.abs() < rate / 2.0 {
+                    x += Complex32::from_polar(0.05, ((TAU * d * i as f64 / rate) % TAU) as f32);
+                }
+            }
+            // mixed back by the shift
+            x * Complex32::from_polar(1.0, ((-TAU * shift * i as f64 / rate) % TAU) as f32)
+        })
+        .collect()
+}
+
+#[test]
+fn nothing_from_the_wrapped_edge_is_drawn_when_tuned_beside_the_dc_spike() {
+    for rate in [1.024e6, 2.4e6] {
+        for (shift, keep) in [(125e3, 0.75), (-125e3, 0.75), (89e3, 0.85)] {
+            let mut r = radio_profile("rtlsdr");
+            (r.rate_hz, r.usable_frac) = (rate, keep);
+            let p = crate::fastscan::ScanProfile { bands: "100-106".into(), step_khz: 2.0, ..Default::default() };
+            let mut s = FastScanner::new(&crate::fastscan::to_config(&p, false), &r).unwrap();
+            s.set_lo_shift(shift);
+            let (hop, bin) = (1, s.plan().bin_hz);
+            let h = s.plan().hops[hop];
+            let mut at = vec![s.tune_offset(hop)];
+            at.extend(s.tune_slack(hop).map_or(vec![], |(lo, hi)| vec![lo, (lo + hi) / 2, hi]));
+            for d in at {
+                let c = h.center_hz + d as f64 * bin;
+                // tones all over the part of the radio's band that wraps
+                let end = c - shift.signum() * rate / 2.0;
+                let tones: Vec<f64> = (1..12).map(|k| end - shift * f64::from(k) / 12.0).collect();
+                let x = capture_beside(s.plan().samples_per_hop, rate, c, shift, &tones);
+                s.reset_traces();
+                s.process_hop(hop, &x, c, 1.0);
+                let got = &s.traces().cur[h.first_bin..h.first_bin + h.n_bins];
+                let top = got.iter().copied().fold(NO_DB, f32::max);
+                assert!(top < -70.0, "{rate} {shift} {keep}, tuned {d} bins beside: {top:.0} dB");
+                // and the step is whole where it fits
+                if keep * rate + shift.abs() < 0.95 * rate {
+                    let w = s.hop_window(hop, c).unwrap();
+                    assert_eq!((w.0, w.1), (0, h.n_bins), "{rate} {shift} {keep} {d}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn continuous_partitioning_stays_off_the_roll_off() {
+    let mut s = scanner("100-120");
+    let n = s.plan().fft_size as i64;
+    for shift in [0.0, 125e3, -125e3] {
+        s.set_lo_shift(shift);
+        let sb = (shift / s.plan().bin_hz).round() as i64;
+        let (lo, hi) = s.tune_slack(1).expect("room");
+        assert!(hi - lo >= n / 40, "{shift}: {lo}..{hi}");
+        for d in [lo, hi] {
+            let c = s.plan().hops[1].center_hz + d as f64 * s.plan().bin_hz;
+            let (_, _, base) = s.hop_window(1, c).unwrap();
+            let top = base + s.plan().hops[1].n_bins as i64;
+            // in the radio's band, which lies `sb` bins below the capture's
+            assert!(base + sb >= n / 10 - 1 && top + sb <= n - n / 10 + 1, "{shift} {d}: {base}..{top} of {n}");
+        }
+    }
+}
+
+#[test]
+fn a_discrete_step_that_must_move_stays_off_the_roll_off() {
+    // 1.024 MS/s, tuned 125 kHz beside: a whole step does not fit at its centre
+    for (rate, shift, moves) in [(1.024e6, 125e3, true), (1.024e6, -125e3, true), (2.4e6, 125e3, false), (1.024e6, 0.0, false)] {
+        let mut r = radio_profile("rtlsdr");
+        r.rate_hz = rate;
+        let p = crate::fastscan::ScanProfile { bands: "440-460".into(), step_khz: 2.0, ..Default::default() };
+        let mut s = FastScanner::new(&crate::fastscan::to_config(&p, false), &r).unwrap();
+        s.set_lo_shift(shift);
+        let (n, bin) = (s.plan().fft_size as i64, s.plan().bin_hz);
+        let sb = (shift / bin).round() as i64;
+        assert!(s.plan().hops.len() >= 5);
+        for hop in 0..s.plan().hops.len() {
+            let h = s.plan().hops[hop];
+            let d = s.tune_offset(hop);
+            assert_eq!(d != 0, moves, "{rate} {shift} step {hop}: {d}");
+            if moves {
+                let (_, _, base) = s.hop_window(hop, h.center_hz + d as f64 * bin).unwrap();
+                let top = base + h.n_bins as i64;
+                assert!(base + sb >= n / 10 - 1 && top + sb <= n - n / 10 + 1, "{shift} step {hop}: {base}..{top} of {n}");
+            }
+        }
+    }
+}

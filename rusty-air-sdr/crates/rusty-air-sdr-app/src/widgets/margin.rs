@@ -3,7 +3,7 @@
 
 //! The decode margin readout: how many dB the signal has to spare over the
 //! point where the mode stops decoding (`Snapshot::margin` of the engine).
-//! The status bar shows the number; the Receiver tab says it in a sentence.
+//! The status bar shows the number; the Reception tab says it in a sentence.
 
 use egui::{Color32, RichText, Ui};
 use rusty_air_sdr_core::ModeId;
@@ -58,6 +58,12 @@ impl Grade {
     }
 }
 
+/// The margin to show. A receiver that is locked has a signal: "no signal" is then only the level beside its real
+/// carriers (AIS listens to two channels, 25 kHz off the centre), so there is no number.
+pub fn shown(snap: &rusty_air_sdr_engine::Snapshot) -> Option<&Margin> {
+    snap.margin.as_ref().filter(|m| !(m.below_noise && snap.receiver_status.locked))
+}
+
 /// "margin +14.5 dB" for the status bar.
 pub fn short_text(m: Option<&Margin>) -> String {
     match m {
@@ -78,7 +84,7 @@ fn width_text(hz: f64) -> String {
     }
 }
 
-/// What the number means, for the hover text and the Receiver tab.
+/// What the number means, for the hover text and the Reception tab.
 pub fn explain(m: Option<&Margin>, mode: ModeId) -> String {
     let name = registry::name(mode);
     let Some(m) = m else {
@@ -124,7 +130,7 @@ pub fn label(ui: &mut Ui, m: Option<&Margin>, mode: ModeId) {
     ui.label(text).on_hover_text(explain(m, mode));
 }
 
-/// The Receiver tab: the number and the explanation in full.
+/// The Reception tab: the number and the explanation in full.
 pub fn section(ui: &mut Ui, m: Option<&Margin>, mode: ModeId) {
     ui.horizontal(|ui| {
         ui.label("Decode margin:");
@@ -139,11 +145,11 @@ pub fn section(ui: &mut Ui, m: Option<&Margin>, mode: ModeId) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
-    fn m(margin_db: f32, source: SnrSource, below_noise: bool) -> Margin {
-        Margin { snr_db: 5.0 + margin_db, required_db: 5.0, margin_db, source, basis: Basis::Decodes, below_noise }
+    pub fn m(margin_db: f32, below_noise: bool) -> Margin {
+        Margin { snr_db: 5.0 + margin_db, required_db: 5.0, margin_db, source: SnrSource::Channel, basis: Basis::Decodes, below_noise }
     }
 
     #[test]
@@ -154,9 +160,9 @@ mod tests {
         assert_eq!(grade(0.0), Grade::Edge);
         assert_eq!(grade(-0.1), Grade::TooWeak);
         assert_eq!(short_text(None), "margin --");
-        assert_eq!(short_text(Some(&m(14.5, SnrSource::Channel, false))), "margin +14.5 dB");
-        assert_eq!(short_text(Some(&m(-2.0, SnrSource::Channel, false))), "margin -2.0 dB");
-        assert_eq!(short_text(Some(&m(-17.0, SnrSource::Channel, true))), "margin: no signal");
+        assert_eq!(short_text(Some(&m(14.5, false))), "margin +14.5 dB");
+        assert_eq!(short_text(Some(&m(-2.0, false))), "margin -2.0 dB");
+        assert_eq!(short_text(Some(&m(-17.0, true))), "margin: no signal");
         assert_eq!(width_text(25e3), "25 kHz");
         assert_eq!(width_text(12.5e3), "12.5 kHz");
         assert_eq!(width_text(7.61e6), "7.610 MHz");
@@ -166,11 +172,11 @@ mod tests {
     #[test]
     fn explains_each_case() {
         let mode = ModeId("fm");
-        let t = explain(Some(&m(1.5, SnrSource::Channel, false)), mode);
+        let t = explain(Some(&m(1.5, false)), mode);
         assert!(t.starts_with("Margin +1.5 dB (at the edge") && t.contains("6.5 dB SNR") && t.contains("needs 5 dB"), "{t}");
-        let t = explain(Some(&m(8.0, SnrSource::Receiver, false)), mode);
+        let t = explain(Some(&Margin { source: SnrSource::Receiver, ..m(8.0, false) }), mode);
         assert!(t.contains("receiver's own estimate"), "{t}");
-        let t = explain(Some(&m(-17.0, SnrSource::Channel, true)), mode);
+        let t = explain(Some(&m(-17.0, true)), mode);
         assert!(t.starts_with("Nothing to decode now") && t.contains("No signal above the noise"), "{t}");
         assert!(explain(None, ModeId("no such mode")).contains("not known"));
     }

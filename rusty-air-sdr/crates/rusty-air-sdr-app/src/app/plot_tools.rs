@@ -90,18 +90,12 @@ impl RustyAirSdrApp {
         }
     }
 
-    /// Running, stopped, or the sweep that retunes the radio and where it
-    /// goes back to, beside the frequencies of the header: the header's
+    /// The sweep that retunes the radio and where it goes back to, beside the frequencies of the header: the header's
     /// frequencies move with each step of a sweep.
     pub(super) fn run_state_label(&self, ui: &mut Ui) {
-        match self.extras.sweep {
-            Some(sw) => {
+        if let Some(sw) = self.extras.sweep {
                 ui.colored_label(SWEEP_COLOUR, format!("sweeping, back to {:.4} MHz at Stop", (sw.back_center + sw.back_offset) / 1e6))
                     .on_hover_text(format!("The Sweep range tab of the Scan page retunes the radio step by step (now {:.4} MHz). Stop it on the Scan page.", sw.now_hz / 1e6));
-            }
-            None => {
-                ui.weak(if self.snap.running { "running" } else { "stopped" });
-            }
         }
     }
 

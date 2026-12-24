@@ -8,6 +8,9 @@
 
 use super::*;
 
+/// The decode field that says the second mode made it: the antenna frequency of its channel, Hz.
+pub const FIELD_SECOND: &str = "second_freq_hz";
+
 /// What the user asked for (`Command::SetSecondMode`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SecondSpec {
@@ -203,7 +206,7 @@ impl Worker {
                 // slot, so the call recorder would file it under a call of the first mode with that slot
                 out.streams.clear();
                 for d in out.decodes.drain(..) {
-                    self.deliver_decode(d);
+                    self.deliver_decode(self.mark_second(d));
                 }
                 self.dirty = true;
                 if self.second_plays()
@@ -225,11 +228,18 @@ impl Worker {
         Flow::Go
     }
 
+    fn mark_second(&self, d: Decode) -> Decode {
+        match self.second_state.spec {
+            Some(s) => d.field(FIELD_SECOND, format!("{:.0}", s.freq)),
+            None => d,
+        }
+    }
+
     /// One output of the second receiver: its decodes, and its sound when it plays.
     fn second_output(&mut self, out: &mut RxOutput) {
         out.retune = None; // the second mode never moves the radio
         for d in out.decodes.drain(..) {
-            self.deliver_decode(d);
+            self.deliver_decode(self.mark_second(d));
         }
         if self.second_plays()
             && let Some(a) = out.audio.take()

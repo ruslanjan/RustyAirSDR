@@ -52,6 +52,8 @@ pub struct GenOptions {
     pub ppm: f64,
     pub offset_hz: f64,
     pub seed: u64,
+    /// No calls and no messages: idle and signalling bursts only (a rest channel, a control channel).
+    pub data_only: bool,
 }
 
 impl Default for GenOptions {
@@ -62,6 +64,7 @@ impl Default for GenOptions {
             ppm: 0.0,
             offset_hz: 0.0,
             seed: 1,
+            data_only: false,
         }
     }
 }
@@ -295,6 +298,10 @@ impl DmrGen {
     fn refill(&mut self, s: usize) {
         let step = self.slots[s].step;
         self.slots[s].step += 1;
+        if self.opt.data_only {
+            self.idle(s, 6);
+            return self.csbk(s, 0x04, 0, 0, CSBK_IDS.0, CSBK_IDS.1);
+        }
         if s == 0 || self.opt.direct {
             match step % 4 {
                 0 => self.idle(s, if self.opt.direct { 0 } else { 4 }),

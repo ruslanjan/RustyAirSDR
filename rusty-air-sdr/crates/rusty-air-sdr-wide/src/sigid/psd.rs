@@ -253,12 +253,15 @@ pub(super) fn psd(x: &[Complex32], fs: f64, want_bin: f64) -> Psd {
     // of the bins (the edges may be the roll-off of the radio's filter)
     let e = size / 25;
     let floor_db = quantile(&dbv[e..size - e], 0.10);
-    let band_floor_db = passband_floor(&dbv);
+    let (band_floor_db, passband) = passband_floor(&dbv);
+    let bin_hz = fs / size as f64;
+    let hz = |i: usize| (i as f64 - (size / 2) as f64) * bin_hz;
     Psd {
         db: dbv,
-        bin_hz: fs / size as f64,
+        bin_hz,
         floor_db,
         band_floor_db,
+        passband: passband.map(|(a, b)| (hz(a), hz(b))),
     }
 }
 
@@ -272,7 +275,8 @@ pub(super) fn psd(x: &[Complex32], fs: f64, want_bin: f64) -> Psd {
 /// 6 dB under the level of the middle half is roll-off, up to a quarter of
 /// the span on each side. (Not for the measurements of one signal: a test
 /// signal that fills its capture would lose its skirts from the floor.)
-fn passband_floor(dbv: &[f64]) -> f64 {
+/// With the first and last bin of the passband when both edges are roll-off.
+fn passband_floor(dbv: &[f64]) -> (f64, Option<(usize, usize)>) {
     let n = dbv.len();
     let e = n / 25;
     let bw = (n / 64).max(4);
@@ -286,14 +290,18 @@ fn passband_floor(dbv: &[f64]) -> f64 {
     let right = (0..nb / 4).map(|k| nb - 1 - k).take_while(low).count();
     let lo = (left * bw).max(e);
     let hi = (n - right * bw).min(n - e);
-    quantile(&dbv[lo..hi], 0.10)
+    let both = left > 0 && right > 0;
+    (
+        quantile(&dbv[lo..hi], 0.10),
+        both.then_some((left * bw, n - right * bw)),
+    )
 }
 
 impl Psd {
     pub(super) fn hz(&self, i: usize) -> f64 {
         (i as f64 - (self.db.len() / 2) as f64) * self.bin_hz
     }
-    fn index(&self, hz: f64) -> usize {
+    pub(super) fn index(&self, hz: f64) -> usize {
         ((hz / self.bin_hz).round() + (self.db.len() / 2) as f64)
             .clamp(0.0, (self.db.len() - 1) as f64) as usize
     }

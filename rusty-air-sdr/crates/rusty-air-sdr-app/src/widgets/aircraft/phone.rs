@@ -14,7 +14,7 @@ use egui::Ui;
 pub const PHONE_COLS: [Col; 5] = [Col::Name, Col::Alt, Col::Speed, Col::Dist, Col::Seen];
 
 impl AircraftPanel {
-    pub(super) fn phone_ui(&mut self, ui: &mut Ui, s: &mut AircraftSettings, station: Option<(f64, f64)>, now: f64) {
+    pub(super) fn phone_ui(&mut self, ui: &mut Ui, s: &mut AircraftSettings, station: Option<(f64, f64)>, now: f64, empty: &crate::widgets::empty::Empty) {
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.phone_view, AcView::Map, "Map");
             ui.selectable_value(&mut self.phone_view, AcView::Table, format!("List ({})", self.store.len()));
@@ -26,6 +26,9 @@ impl AircraftPanel {
             self.options_row(ui, s, station);
         }
         self.count_row(ui, station);
+        if self.store.is_empty() {
+            empty.show(ui);
+        }
         if self.selected.is_some() {
             egui::ScrollArea::vertical().id_salt("ac_phone_card").max_height(150.0).show(ui, |ui| {
                 self.detail(ui, s, station, now);

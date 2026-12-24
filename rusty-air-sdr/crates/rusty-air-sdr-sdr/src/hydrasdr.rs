@@ -22,7 +22,7 @@ use std::sync::Arc;
 
 /// The Radio list name of an RFOne on the app's own driver.
 pub fn picker_name(f: &Found) -> String {
-    let tail = &f.serial[f.serial.len().saturating_sub(4)..];
+    let tail = rusty_air_sdr_core::serial_tail(&f.serial);
     format!("HydraSDR RFOne {tail}").trim().to_owned()
 }
 

@@ -65,7 +65,7 @@ pub fn radio_of(addr: &str) -> Radio {
         ("", a) => (format!("addr={a}"), a.to_owned()),
         (s, _) => (
             format!("serial={s}"),
-            s[s.len().saturating_sub(4)..].to_owned(),
+            rusty_air_sdr_core::serial_tail(s).to_owned(),
         ),
     };
     Radio {

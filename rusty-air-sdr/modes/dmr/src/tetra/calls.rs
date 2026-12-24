@@ -16,6 +16,8 @@ struct Entry {
     /// The time from which the state of now is true (the first PDU of the call, or the PDU that changed the state
     /// to "clear"), and the time of the newest PDU of the call in this slot.
     since: f64,
+    /// The call was encrypted (or one message said so) before `since`.
+    was_enc: bool,
     t: f64,
     /// The group address of the call (GSSI) and the party that talks now (ISSI), when a clear PDU gave them.
     gssi: Option<u32>,
@@ -78,6 +80,7 @@ impl CallTracker {
                             if s.enc != 0 || s.enc_seen {
                                 // the state changes to "clear": it is not true for the bursts before this PDU
                                 s.since = now;
+                                s.was_enc = s.enc == 1 || s.enc_seen;
                             }
                             s.enc = 0;
                             s.enc_seen = false;
@@ -90,6 +93,7 @@ impl CallTracker {
                             enc: if e.enc == 0 { 0 } else { -1 },
                             enc_seen: e.enc == 1,
                             since: now,
+                            was_enc: false,
                             t: now,
                             gssi: None,
                             issi: None,
@@ -118,6 +122,17 @@ impl CallTracker {
     }
 
     pub fn slot_state(&self, tn: usize, now: f64) -> CallEncryption {
+        // the bursts before an encrypted call turned clear are encrypted: they must not wait for the "clear"
+        if self
+            .slot
+            .get(tn.wrapping_sub(1))
+            .is_some_and(|s| s.valid && s.was_enc && now < s.since)
+        {
+            return CallEncryption {
+                known: false,
+                enc: true,
+            };
+        }
         match self.fresh(tn, now) {
             Some(s) if s.enc >= 0 => CallEncryption {
                 known: true,

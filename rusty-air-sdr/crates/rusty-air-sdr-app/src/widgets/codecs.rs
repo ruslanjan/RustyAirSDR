@@ -2,9 +2,10 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 //! Help > Voice codecs (as the C++ app): the status of every speech codec
-//! plug-in, the folders searched, the extra folder of the settings, "Open
+//! file, the folders searched, the extra folder of the settings, "Open
 //! codecs folder", "Rescan" and the command line of the build helper.
-//! RustyAirSDR ships no patented codec: the user builds the plug-ins.
+//! RustyAirSDR ships no patented codec: the user builds the files. The
+//! window calls them "codec files": a plugin is another thing (Tools > Plugins).
 
 use egui::{Context, Grid, Id, RichText, ScrollArea};
 use rusty_air_sdr_codecs::{Codecs, IDS, Status};
@@ -58,7 +59,7 @@ pub fn reveal(ctx: &egui::Context, p: &Path) {
 }
 
 /// What the Build column means.
-const BUILD_HOVER: &str = "Rust: the Rust plug-in (rusty-air-sdr-codecs), its version and commit. C: a plug-in built from C \
+const BUILD_HOVER: &str = "Rust: the Rust codec file (rusty-air-sdr-codecs), its version and commit. C: a codec file built from C \
 (mbelib-neo). The build helper switches between them: --use c or --use rust (Windows: -Use c / -Use rust), see docs/CODECS.md.";
 
 /// The status text of one id for the table (also tested).
@@ -74,12 +75,23 @@ pub fn status_text(s: &Status) -> String {
 
 impl CodecsWindow {
     /// Shows the window. `extra` is the extra folder of the settings; it
-    /// changes when the user sets another one (the codecs are searched again).
-    pub fn show(&mut self, ctx: &Context, codecs: &Codecs, extra: &mut String) {
+    /// changes when the user sets another one (the codecs are searched again). `area`: the part of the
+    /// desktop below the menu bar and the page tabs, which the window does not cover.
+    pub fn show(&mut self, ctx: &Context, area: egui::Rect, codecs: &Codecs, extra: &mut String) {
         let mut open = self.open;
-        let window = egui::Window::new("Voice codecs").id(Id::unique("voice-codecs-window")).open(&mut open).default_width(720.0);
+        // on the desktop not higher than that part: what does not fit is reached with the scroll bar
+        let max = (area.height() - 60.0).max(200.0);
+        let window = egui::Window::new("Voice codecs").id(Id::unique("voice-codecs-window")).open(&mut open).default_size([720.0, max.min(640.0)])
+            .default_pos([(area.center().x - 360.0).max(area.left()), area.top() + 8.0])
+            .constrain_to(area);
         super::sheet::sheet(ctx, window)
-            .show(ctx, |ui| self.body(ui, codecs, extra));
+            .show(ctx, |ui| {
+                if super::sheet::area(ctx).is_some() {
+                    self.body(ui, codecs, extra);
+                } else {
+                    ScrollArea::vertical().id_salt("codecs-body").max_height(max).show(ui, |ui| self.body(ui, codecs, extra));
+                }
+            });
         self.open = open;
     }
 
@@ -90,8 +102,8 @@ impl CodecsWindow {
             ui.set_max_width(ui.available_width());
         }
         ui.label(
-            "The digital voice modes play sound through speech codec plug-ins that you build yourself \
-             (rusty-air-sdr-codec-<id>, the same files as the C++ OnAir). OnAir does not include, download or ship them.",
+            "The digital voice modes play sound through codec files that you build yourself (rusty-air-sdr-codec-<id>). \
+             RustyAirSDR does not include, download or ship them.",
         );
         if cfg!(target_os = "android") {
             ui.label("On this phone: import libmbe-neo.so, libmbe.so or rusty-air-sdr-codec-<id>.so files that were built for Android (arm64-v8a), or a .zip of them. The app checks each file before it installs it.");
@@ -142,7 +154,8 @@ impl CodecsWindow {
             });
         };
         if !phone {
-            ScrollArea::vertical().max_height(260.0).show(ui, table);
+            // the File column can be wider than the window
+            ScrollArea::both().max_height(260.0).show(ui, table);
         }
         for st in &states {
             if !matches!(st.status, Status::Working | Status::Missing) {
@@ -158,7 +171,7 @@ impl CodecsWindow {
         ui.separator();
         ui.label(RichText::new("Folders searched (the first that has the file wins)").strong());
         for d in codecs.dirs() {
-            row(ui, phone, |ui| {
+            row(ui, |ui| {
                 ui.monospace(d.path.display().to_string());
                 ui.weak(format!("({}{})", d.source, if d.path.is_dir() { "" } else { ", not there" }));
             });
@@ -167,7 +180,7 @@ impl CodecsWindow {
             "In each folder RustyAirSDR also looks in the subfolder \"{}\"; the environment variable RUSTYAIRSDR_CODEC_DIR adds a folder. The codecs folder of OnAir SDR is only read.",
             rusty_air_sdr_codecs::paths::os_subfolder()
         ));
-        row(ui, phone, |ui| {
+        row(ui, |ui| {
             ui.label("Extra folder:");
             let t = self.dir_text.get_or_insert_with(|| extra.clone());
             let width = if phone { (ui.available_width() - 8.0).clamp(80.0, 360.0) } else { 360.0 };
@@ -204,13 +217,13 @@ impl CodecsWindow {
             ui.label(m);
         }
         ui.separator();
-        ui.label(RichText::new("Install helper: build the plug-ins on your computer (outside RustyAirSDR)").strong());
+        ui.label(RichText::new("Install helper: build the codec files on your computer (outside RustyAirSDR)").strong());
         ui.label(
             "Run this in the RustyAirSDR source folder, with git, cmake and a C compiler (Windows: MSYS2 with gcc, cmake and ninja). \
              The helper shows a notice and asks before it downloads the codec source.",
         );
         for (os, cmd) in rusty_air_sdr_codecs::BUILD_COMMANDS {
-            row(ui, phone, |ui| {
+            row(ui, |ui| {
                 ui.label(format!("{os}:"));
                 ui.monospace(*cmd);
                 if ui.small_button("Copy").clicked() {
@@ -220,22 +233,18 @@ impl CodecsWindow {
         }
         ui.label(
             "Read the notice, type yes, then press Rescan. The files go to the first folder above; add -Out <folder> (Windows) \
-             or --out <folder> for another one. Do not commit the plug-in files to a repository.",
+             or --out <folder> for another one. Do not commit the codec files to a repository.",
         );
         ui.add_space(4.0);
         ui.label(RichText::new(rusty_air_sdr_codecs::NOTICE).italics());
         ui.separator();
-        super::plugins::section(ui, &mut self.message);
+        super::plugins::section(ui);
     }
 }
 
-/// One row of controls: on a phone the row wraps in the width of the sheet.
-fn row(ui: &mut egui::Ui, phone: bool, f: impl FnOnce(&mut egui::Ui)) {
-    if phone {
-        ui.horizontal_wrapped(f);
-    } else {
-        ui.horizontal(f);
-    }
+/// One row of controls. It wraps in the width of the window: the paths of some computers are longer than the screen.
+fn row(ui: &mut egui::Ui, f: impl FnOnce(&mut egui::Ui)) {
+    ui.horizontal_wrapped(f);
 }
 
 #[cfg(test)]

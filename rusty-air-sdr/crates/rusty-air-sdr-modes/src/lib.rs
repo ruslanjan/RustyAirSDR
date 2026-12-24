@@ -23,6 +23,7 @@
 
 mod extra;
 pub mod margin;
+pub mod outputs;
 pub mod registry;
 
 pub mod acars;

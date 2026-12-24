@@ -218,6 +218,7 @@ impl NxdnRx {
                 ),
             )
             .field("type", "short_data")
+            .field("kind", "data")
             .field("src", m.src)
             .field("dst", m.dst)
             .field("text", text)
@@ -292,6 +293,7 @@ impl NxdnRx {
                     ),
                 )
                 .field("type", "status")
+                .field("kind", "data")
                 .field("src", m.src)
                 .field("dst", m.dst)
                 .field("status", m.status)

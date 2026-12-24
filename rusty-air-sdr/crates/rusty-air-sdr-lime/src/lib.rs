@@ -58,7 +58,7 @@ pub fn radios(infos: &[(bool, String)]) -> Vec<Radio> {
     let mut v = Vec::new();
     for ((ng, _), b) in infos.iter().zip(&boards) {
         let same = boards.iter().filter(|o| o.model == b.model).count();
-        let tail = &b.serial[b.serial.len().saturating_sub(4)..];
+        let tail = rusty_air_sdr_core::serial_tail(&b.serial);
         let name = if same > 1 && !tail.is_empty() { format!("{} {tail}", b.model) } else { b.model.clone() };
         let mut args = if b.serial.is_empty() { String::new() } else { format!("serial={}", b.serial) };
         if *ng {

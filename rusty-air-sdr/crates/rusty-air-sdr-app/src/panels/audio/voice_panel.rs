@@ -111,7 +111,7 @@ impl VoicePanel {
                 let s = m.settings();
                 let held = !tok.is_empty() && s.hold.trim().eq_ignore_ascii_case(tok.trim());
                 let muted = s.mute.split(',').any(|t| t.trim().eq_ignore_ascii_case(tok.trim()));
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if crate::widgets::act_button(ui, "Hold this talkgroup", !held, "This talkgroup is held").clicked() {
                         m.hold_current();
                     }
@@ -132,13 +132,17 @@ impl VoicePanel {
         }
         let (n, lost) = self.link.stats();
         ui.label(format!("{n} call updates, {lost} lost"));
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let name_lbl = ui.label("Find:");
             ui.text_edit_singleline(&mut self.query).labelled_by(name_lbl.id);
             if crate::widgets::act_button(ui, "Clear history", !m.history("", 1).is_empty(), crate::widgets::NOTHING_YET).clicked() {
                 m.clear_history();
             }
         });
+        if crate::widgets::sheet::area(ui.ctx()).is_some() {
+            phone_calls(ui, &m.history(&self.query, 200));
+            return;
+        }
         egui::ScrollArea::vertical()
             .max_height(300.0)
             .show(ui, |ui| {
@@ -187,7 +191,7 @@ impl VoicePanel {
         ] {
             ui.label(label);
             ch |= ui
-                .add(egui::TextEdit::multiline(t).desired_rows(2))
+                .add(egui::TextEdit::multiline(t).desired_rows(2).desired_width(280.0_f32.min(ui.available_width())))
                 .changed();
         }
         ch |= ui
@@ -206,7 +210,7 @@ impl VoicePanel {
 
     pub(super) fn clips_ui(&mut self, ui: &mut Ui) {
         ui.label("Keeps the last audio in memory, so you can save a clip of what you just heard.");
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let mut on = self.ring.enabled();
             if ui.checkbox(&mut on, "On").changed()
                 || ui
@@ -219,6 +223,7 @@ impl VoicePanel {
             {
                 self.ring
                     .configure(if on { self.s.clip_seconds } else { 0.0 });
+                self.msg.clear();
             }
             ui.label(format!("{:.0} s ready", self.ring.available_seconds()));
         });
@@ -228,7 +233,7 @@ impl VoicePanel {
             self.clips.scan_folder(Path::new(&folder_or(&self.s.clip_dir, "Clips")), "audio_clip_");
         }
         folder_row(ui, "Folder:", &mut self.s.clip_dir, &default_dir("Clips"));
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             for secs in [10.0, 30.0, 60.0] {
                 if ui.button(format!("Save last {secs:.0} s")).clicked() {
                     let ready = ready_dir(&mut self.s.clip_dir, "Clips");
@@ -255,6 +260,10 @@ impl VoicePanel {
                 }
             }
         });
+        // beside the buttons that it is about, not on the other tabs
+        if !self.msg.is_empty() {
+            ui.colored_label(ui.visuals().error_fg_color, &self.msg);
+        }
         ui.label(format!(
             "{} clips, {}",
             self.clips.len(),
@@ -265,17 +274,13 @@ impl VoicePanel {
             .max_height(250.0)
             .show(ui, |ui| {
                 for c in self.clips.clips().iter().rev() {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         let mut p = c.pinned;
                         if ui.checkbox(&mut p, "keep").changed() {
                             pin = Some((c.path.clone(), p));
                         }
-                        ui.label(format!(
-                            "{}  {:.0} s  {}",
-                            Utc::from_unix(c.wall_start).text(),
-                            c.seconds,
-                            c.path.display()
-                        ));
+                        let name = c.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                        ui.label(format!("{}  {:.0} s  {name}", Utc::from_unix(c.wall_start).text(), c.seconds)).on_hover_text(c.path.to_string_lossy());
                     });
                 }
             });
@@ -283,6 +288,20 @@ impl VoicePanel {
             self.clips.set_pinned(&p, on);
             self.s.clip_pins = self.clips.save_pins();
         }
+    }
+}
+
+/// The phone: two lines for each call, not a table that runs off the screen.
+fn phone_calls(ui: &mut Ui, calls: &[rusty_air_sdr_voice::monitor::CallEntry]) {
+    for c in calls {
+        let file = c.file.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+        ui.label(format!("{} from {}", c.label, c.src_label));
+        let mut second = format!("{} UTC, {:.0} s, {}", Utc::from_unix(c.wall_start).text(), c.seconds(), c.verdict.text());
+        if !file.is_empty() {
+            second += &format!(", {file}");
+        }
+        ui.add(egui::Label::new(egui::RichText::new(second).small().weak()).wrap());
+        ui.separator();
     }
 }
 
@@ -301,7 +320,8 @@ impl Panel for VoicePanel {
         engine.add_tap(self.ring.tap());
     }
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
-        ui.horizontal(|ui| {
+        crate::widgets::sheet::phone(ui);
+        ui.horizontal_wrapped(|ui| {
             for (t, n) in [
                 (VoiceTab::Calls, "Calls"),
                 (VoiceTab::Settings, "Monitor settings"),
@@ -318,9 +338,6 @@ impl Panel for VoicePanel {
             VoiceTab::Calls => self.calls_ui(ui),
             VoiceTab::Settings => self.settings_ui(ui),
             VoiceTab::Clips => self.clips_ui(ui),
-        }
-        if !self.msg.is_empty() {
-            ui.colored_label(egui::Color32::LIGHT_RED, &self.msg);
         }
     }
     fn save(&self) -> Option<String> {

@@ -11,12 +11,14 @@ pub mod lock;
 pub mod quality;
 pub mod radio;
 pub mod rawhex;
+mod serial;
 pub use radio::{
     CONVERTER_PRESETS, Converter, ConverterMode, ConverterPreset, DirectSampling, RadioSettings,
     SourceControls,
 };
 
 pub use num_complex::Complex32;
+pub use serial::serial_tail;
 
 use serde::{Deserialize, Serialize};
 use std::time::SystemTime;

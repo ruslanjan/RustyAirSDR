@@ -191,10 +191,13 @@ impl DpmrRx {
         let (s, snr) = self.soft(first, nsym);
         (block_decode_soft(&s, nw, info), snr)
     }
+    /// The colour code field. It has no check: a new code counts only when every symbol is on an outer level
+    /// (one in 4096 by chance), else a faded frame changed the code and the next frames did not fit it.
     fn cc_at(&self, first: f64) -> Option<i32> {
         let v: Vec<f32> = (0..CC_SYM).map(|k| self.x(first, k)).collect();
         let (cc, sc) = cc_decode(&v);
-        (sc > 0.6).then_some(cc)
+        let outer = v.iter().all(|x| x.abs() > 2.0);
+        (outer || (sc > 0.6 && cc == self.cc)).then_some(cc)
     }
     fn good(&mut self, snr: f32) {
         self.pol = self.g.signum();

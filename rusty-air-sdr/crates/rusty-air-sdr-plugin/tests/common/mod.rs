@@ -120,8 +120,9 @@ pub fn dmr_plugin() -> Option<&'static Path> {
         .as_deref()
 }
 
-/// Builds the plugin `rusty-air-sdr/plugins/<source>` and makes its plugin folder `<id>`.
-fn rust_plugin(source: &str, id: &str) -> Option<PathBuf> {
+/// Builds the Rust plugin in the folder `src` for WebAssembly. False when the WebAssembly target of
+/// Rust is not installed; with `RUSTYAIRSDR_REQUIRE_WASM=1` that is an error.
+pub fn build_wasm(src: &Path, target: &Path) -> bool {
     if !wasm_target_installed() {
         assert!(
             std::env::var_os("RUSTYAIRSDR_REQUIRE_WASM").is_none(),
@@ -130,12 +131,8 @@ fn rust_plugin(source: &str, id: &str) -> Option<PathBuf> {
         eprintln!(
             "note: no wasm32-unknown-unknown target; the tests of the example plugins do not run"
         );
-        return None;
+        return false;
     }
-    let src = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../plugins")
-        .join(source);
-    let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/plugins");
     let st = Command::new(env!("CARGO"))
         .args([
             "build",
@@ -146,13 +143,25 @@ fn rust_plugin(source: &str, id: &str) -> Option<PathBuf> {
         ])
         .arg(src.join("Cargo.toml"))
         .arg("--target-dir")
-        .arg(&target)
+        .arg(target)
         // the settings of the test run are not those of the plugin build
         .env_remove("RUSTFLAGS")
         .env_remove("CARGO_ENCODED_RUSTFLAGS")
         .status()
         .expect("cargo runs");
-    assert!(st.success(), "the plugin {source} did not build");
+    assert!(st.success(), "the plugin in {} did not build", src.display());
+    true
+}
+
+/// Builds the plugin `rusty-air-sdr/plugins/<source>` and makes its plugin folder `<id>`.
+fn rust_plugin(source: &str, id: &str) -> Option<PathBuf> {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../plugins")
+        .join(source);
+    let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/plugins");
+    if !build_wasm(&src, &target) {
+        return None;
+    }
     let dir = std::env::temp_dir()
         .join(format!("rusty-air-sdr-plugin-{source}-{}", std::process::id()))
         .join(id);

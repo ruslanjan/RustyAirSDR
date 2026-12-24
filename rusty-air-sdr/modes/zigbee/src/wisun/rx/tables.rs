@@ -268,6 +268,7 @@ impl Receiver for WisunReceiver {
     }
 
     fn reset(&mut self) {
+        self.lock_hold.reset();
         self.log.clear();
         self.pans.clear();
         self.nodes.clear();

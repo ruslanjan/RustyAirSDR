@@ -161,6 +161,16 @@ fn mirrored_spectrum() {
         let (_, rx) = run(GenOptions::default(), 7.0, snr, 4096);
         assert!(!rx.inverted(), "turned over at {snr} dB");
     }
+    // a channel with data bursts only: mirrored, each one reads as a voice sync
+    for mirror in [true, false] {
+        let opt = GenOptions {
+            data_only: true,
+            ..GenOptions::default()
+        };
+        let (d, rx) = run_with(opt, 5.0, 25.0, 4096, mirror);
+        assert_eq!(rx.inverted(), mirror);
+        assert!(has(&d, "CSBK unit to unit voice request"), "{mirror}: {d:?}");
+    }
 }
 
 #[test]

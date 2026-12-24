@@ -7,6 +7,7 @@
 //! volume with mute and the Audio cleanup button. It edits the settings and reports what the app must act
 //! on; it never talks to the engine itself.
 
+use super::rx_state::RxState;
 use crate::tour::{self, Anchor};
 use crate::format::{FREQ_DIGITS, first_significant, format_offset, freq_digits, step_digit};
 use crate::settings::{Settings, TUNE_STEPS, Workspace};
@@ -15,7 +16,7 @@ use crate::widgets::freq_entry;
 use crate::widgets::icons::{Icon, icon_button};
 use crate::widgets::mode_picker::{mode_tree, tune_toggle};
 use egui::{Align2, Color32, CornerRadius, FontId, Id, Rect, RichText, Sense, Ui, pos2, vec2};
-use rusty_air_sdr_core::{Hz, RxStatus};
+use rusty_air_sdr_core::Hz;
 use rusty_air_sdr_engine::CleanupStats;
 use rusty_air_sdr_modes::registry;
 
@@ -45,7 +46,8 @@ pub struct ToolbarOut {
 pub struct ToolbarState<'a> {
     pub running: bool,
     pub engine_ok: bool,
-    pub status: &'a RxStatus,
+    /// What the receiver of the tuned channel does.
+    pub state: RxState,
     /// A panel records now (the rec light).
     pub recording: bool,
     /// Peak level of the radio's samples in dBFS (None: no samples).
@@ -197,16 +199,7 @@ pub fn toolbar(ui: &mut Ui, s: &mut Settings, st: &ToolbarState<'_>, text: &mut 
         ui.vertical(|ui| {
             ui.label(RichText::new(registry::name(s.mode)).strong().size(15.0))
                 .on_hover_text(registry::info(s.mode).map_or("", |i| i.blurb));
-            let ok = Color32::from_rgb(110, 200, 120);
-            if st.running {
-                if st.status.locked {
-                    ui.colored_label(ok, "locked");
-                } else {
-                    ui.weak("searching");
-                }
-            } else {
-                ui.weak("stopped");
-            }
+            st.state.label(ui);
         });
         ui.separator();
         recording_and_memory(ui, st.recording, &mut out);
@@ -234,8 +227,6 @@ fn recording_and_memory(ui: &mut Ui, recording: bool, out: &mut ToolbarOut) {
     let red = Color32::from_rgb(220, 60, 50);
     if recording {
         ui.colored_label(red, RichText::new("REC").strong()).on_hover_text("A recording is on (see the Record section)");
-    } else {
-        ui.weak("rec").on_hover_text("No recording");
     }
     let memory = ui.button("Memory").on_hover_text("The memories (stored frequencies)");
     tour::mark(ui.ctx(), Anchor::Memory, memory.rect);

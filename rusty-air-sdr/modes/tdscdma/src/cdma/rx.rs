@@ -309,6 +309,7 @@ impl Receiver for CdmaReceiver {
     }
 
     fn reset(&mut self) {
+        self.lock_hold.reset();
         self.buf.clear();
         self.skip = 0;
     }

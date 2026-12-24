@@ -467,7 +467,7 @@ pub fn report(c: &Codecs) -> String {
         }
     }
     s.push_str(&format!(
-        "Build the plug-ins yourself, outside RustyAirSDR: {}\n",
+        "Build the codec files yourself, outside RustyAirSDR: {}\n",
         build_command()
     ));
     s

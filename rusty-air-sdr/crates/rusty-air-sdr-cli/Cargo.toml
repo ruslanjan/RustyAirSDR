@@ -43,6 +43,7 @@ tools = ["rusty-air-sdr-modes/tools"]
 custom = ["rusty-air-sdr-modes/custom"]
 
 [dev-dependencies]
+wat.workspace = true
 rusty-air-sdr-dsp.workspace = true
 serde_json.workspace = true
 

@@ -11,7 +11,8 @@ license = "GPL-3.0-or-later"
 crate-type = ["cdylib"]
 
 [dependencies]
-rusty-air-sdr-plugin-sdk = { path = "../sdk/rust" }
+# the feature "std": the user sees the message of a panic
+rusty-air-sdr-plugin-sdk = { path = "../sdk/rust", features = ["std"] }
 # The receiver code. A plugin of your own has its own decoder here.
 rusty-air-sdr-core = { path = "../../crates/rusty-air-sdr-core" }
 rusty-air-sdr-mode-dmr = { path = "../../modes/dmr" }

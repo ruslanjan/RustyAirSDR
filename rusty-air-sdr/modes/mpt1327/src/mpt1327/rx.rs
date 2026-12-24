@@ -6,8 +6,8 @@
 //! the channel table, the system identity. GTC channels get their frequency when the channel plan is set.
 
 use super::ID;
-use super::decoder::{Decoder, SyncMode};
-use super::proto::Message;
+use super::decoder::{Decoder, Event, SyncMode};
+use super::proto::Address;
 use crate::common::{CLp, Disc, clean};
 use rusty_air_sdr_core::{
     Complex32, Decode, Error, Hz, Param, Receiver, Result, RxOutput, RxStatus, TableOut,
@@ -16,6 +16,8 @@ use std::collections::BTreeMap;
 
 pub const RATE: f64 = 24_000.0;
 const MAX_CHANNELS: usize = 1024;
+/// The same GTC within this time confirms one that may be wrong, s.
+const GTC_REPEAT_S: f64 = 10.0;
 
 #[derive(Clone, Debug, Default)]
 struct ChanRow {
@@ -40,6 +42,8 @@ pub struct MptRx {
     spacing: f64,
     center: Hz,
     offset: Hz,
+    /// The newest GTC (who to, channel) and its time.
+    last_gtc: Option<((Address, i32), f64)>,
 }
 
 impl Default for MptRx {
@@ -72,6 +76,7 @@ impl MptRx {
             spacing: 12_500.0,
             center: 0.0,
             offset: 0.0,
+            last_gtc: None,
         }
     }
 
@@ -91,7 +96,8 @@ impl MptRx {
         (f > 0.0).then_some(f)
     }
 
-    fn message(&mut self, t: f64, m: &Message, out: &mut RxOutput) {
+    fn message(&mut self, e: &Event, out: &mut RxOutput) {
+        let (t, m) = (e.t, &e.msg);
         let called = m.called.text();
         let caller = if m.caller.ident >= 0 {
             m.caller.text()
@@ -118,11 +124,28 @@ impl MptRx {
             d = d.field("sys", m.sys);
         }
         if m.kind == "GTC" {
-            // the trunking follower takes a speech GTC as a voice grant
+            // the trunking follower takes a speech GTC as a voice grant; one that may be wrong only at its second time
+            let key = (m.called, m.channel);
+            let again = self
+                .last_gtc
+                .is_some_and(|(k, at)| k == key && t - at <= GTC_REPEAT_S);
+            self.last_gtc = Some((key, t));
             d = d.field("data", if m.data { "yes" } else { "no" });
+            if m.data {
+                d = d.field("kind", "data");
+            } else if !e.sure && !again {
+                d = d.field("kind", "control").field("doubtful", "yes");
+            }
+            // the address as a number: the text of an all-call is a name
+            if m.called.pfix >= 0 && m.called.ident >= 0 {
+                d = d.field("called_id", m.called.pfix * 10_000 + m.called.ident);
+            }
             if let Some(f) = self.chan_freq(m.channel) {
                 d = d.field("freq_hz", format!("{f:.0}"));
             }
+        } else {
+            // it names units, but is no call (the Calls tab)
+            d = d.field("kind", "control");
         }
         out.decodes.push(d);
         self.decodes += 1;
@@ -187,12 +210,12 @@ impl Receiver for MptRx {
                     self.level_db = l;
                 }
                 for e in self.dec.take_events() {
-                    self.message(e.t, &e.msg, out);
+                    self.message(&e, out);
                 }
             }
         }
         for e in self.dec.take_events() {
-            self.message(e.t, &e.msg, out);
+            self.message(&e, out);
         }
         if self.table_dirty && self.n - self.last_table_n >= 24_000 {
             self.last_table_n = self.n;

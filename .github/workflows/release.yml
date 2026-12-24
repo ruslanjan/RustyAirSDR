@@ -37,10 +37,25 @@ env:
   CARGO_NET_RETRY: "10"
 
 jobs:
+  # A new tag is v0.0.0 with single digits and above every other tag. The update check and Android compare the parts as
+  # numbers: v0.2.6 came out after v0.2.48 and counted as older. (A manual run builds an old tag again: not checked.)
+  version:
+    name: Check the version number
+    runs-on: ubuntu-24.04
+    steps:
+      - if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]\.[0-9]\.[0-9]$ ]] || { echo "::error::$TAG is not v0.0.0 with single digits (after v0.3.9 comes v0.4.0)"; exit 1; }
+          top=$(gh api --paginate "repos/$GITHUB_REPOSITORY/tags" --jq '.[].name' | sed -nE 's/^[vV]([0-9]+(\.[0-9]+)*)$/\1/p' | sort -V | tail -1)
+          [ "v$top" = "$TAG" ] || { echo "::error::$TAG is not above v$top"; exit 1; }
+
   # The tests of the tagged code on each system of the release. They do not hold the files (see "publish"). The 32-bit ARM
   # archive is a cross build: its programs do not run on the runner, so its code is tested on the other
   # Linux runners only.
   test:
+    needs: version
     name: Test ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 150
@@ -77,6 +92,7 @@ jobs:
         run: cargo test --workspace --locked 2>&1 | ../tools/test_summary.sh "Protocol crates (rust/), ${{ matrix.os }}"
 
   build:
+    needs: version
     name: Build ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 150
@@ -155,6 +171,7 @@ jobs:
           if-no-files-found: error
 
   android:
+    needs: version
     name: Build the Android APK
     runs-on: ubuntu-24.04
     timeout-minutes: 120

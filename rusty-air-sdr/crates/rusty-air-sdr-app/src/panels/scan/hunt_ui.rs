@@ -97,49 +97,51 @@ impl ScannerPanel {
         let h = &mut self.saved.hunt;
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("Ranges").weak());
+            // not a scope of its own: the controls in one would wrap inside it, off the line of the others
+            if running {
+                ui.disable();
+            }
             let mut del = None;
             for (i, (lo, hi)) in h.ranges.iter().enumerate() {
-                ui.add_enabled_ui(!running, |ui| {
-                    ui.label(range_text(*lo, *hi));
-                    if ui.small_button("x").on_hover_text("Remove this range").clicked() {
-                        del = Some(i);
-                    }
-                });
+                ui.label(range_text(*lo, *hi));
+                if ui.small_button("x").on_hover_text("Remove this range").clicked() {
+                    del = Some(i);
+                }
             }
             if let Some(i) = del {
                 h.ranges.remove(i);
             }
-            ui.add_enabled_ui(!running, |ui| {
-                let r = ui.add(egui::TextEdit::singleline(&mut self.run.range_text).hint_text("118-137 (MHz)").desired_width(110.0));
-                let ok = parse_range(&self.run.range_text);
-                let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                if (ui.add_enabled(ok.is_some(), egui::Button::new("+ Range")).clicked() || enter)
-                    && let Some(x) = ok
-                {
-                    h.ranges.push(x);
-                    self.run.range_text.clear();
-                }
-                ui.label(RichText::new("Look for").weak());
-                egui::ComboBox::from_id_salt("hunt-look-for").selected_text(look_for_label(&h.look_for)).width(170.0).show_ui(ui, |ui| {
-                    for (id, label) in LOOK_FOR {
-                        ui.selectable_value(&mut h.look_for, (*id).to_owned(), *label);
-                    }
-                });
-                ui.label(RichText::new("Width").weak());
-                let w = |k: f64| if k > 0.0 { format!("{k} kHz") } else { "Auto".into() };
-                egui::ComboBox::from_id_salt("hunt-width").selected_text(w(h.width_khz)).width(90.0).show_ui(ui, |ui| {
-                    for k in WIDTHS {
-                        ui.selectable_value(&mut h.width_khz, k, w(k));
-                    }
-                });
-                ui.checkbox(&mut h.with_list, "and the list");
-                ui.checkbox(&mut h.proof_filter, "proven only").on_hover_text(
-                    "The proof filter: leave a signal that gives no proof (no decode, no receiver lock) after the time here. Use it with a mode in Look for.",
-                );
-                if h.proof_filter {
-                    ui.add(egui::DragValue::new(&mut h.proof_wait_s).range(0.2..=60.0).speed(0.1).suffix(" s"));
+            let r = ui.add(egui::TextEdit::singleline(&mut self.run.range_text).hint_text("118-137 (MHz)").desired_width(110.0));
+            let ok = parse_range(&self.run.range_text);
+            let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if (ui.add_enabled(ok.is_some(), egui::Button::new("+ Range")).clicked() || enter)
+                && let Some(x) = ok
+            {
+                h.ranges.push(x);
+                self.run.range_text.clear();
+            }
+            crate::widgets::phone_bar::keep_together(ui, 250.0);
+            ui.label(RichText::new("Look for").weak());
+            egui::ComboBox::from_id_salt("hunt-look-for").selected_text(look_for_label(&h.look_for)).width(170.0).show_ui(ui, |ui| {
+                for (id, label) in LOOK_FOR {
+                    ui.selectable_value(&mut h.look_for, (*id).to_owned(), *label);
                 }
             });
+            crate::widgets::phone_bar::keep_together(ui, 150.0);
+            ui.label(RichText::new("Width").weak());
+            let w = |k: f64| if k > 0.0 { format!("{k} kHz") } else { "Auto".into() };
+            egui::ComboBox::from_id_salt("hunt-width").selected_text(w(h.width_khz)).width(90.0).show_ui(ui, |ui| {
+                for k in WIDTHS {
+                    ui.selectable_value(&mut h.width_khz, k, w(k));
+                }
+            });
+            ui.checkbox(&mut h.with_list, "and the list");
+            ui.checkbox(&mut h.proof_filter, "proven only").on_hover_text(
+                "The proof filter: leave a signal that gives no proof (no decode, no receiver lock) after the time here. Use it with a mode in Look for.",
+            );
+            if h.proof_filter {
+                ui.add(egui::DragValue::new(&mut h.proof_wait_s).range(0.2..=60.0).speed(0.1).suffix(" s"));
+            }
         });
     }
 
@@ -304,7 +306,7 @@ impl ScannerPanel {
     pub(super) fn found_ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
         let now = self.run.now();
         let h = &mut self.saved.hunt;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(format!("Found {}", h.book.rows().len())).strong());
             for f in Filter::ALL {
                 let n = count(h.book.rows(), f);
@@ -327,7 +329,7 @@ impl ScannerPanel {
             return;
         }
         let mut act: Option<(f64, &'static str, String)> = None;
-        egui::ScrollArea::vertical().id_salt("hunt-found").max_height(260.0).show(ui, |ui| {
+        egui::ScrollArea::both().id_salt("hunt-found").max_height(260.0).show(ui, |ui| {
             egui::Grid::new("hunt-found-grid").striped(true).num_columns(7).spacing([12.0, 2.0]).show(ui, |ui| {
                 for t in ["", "Frequency", "Mode", "Proof", "Hits", "Last", "Tags"] {
                     ui.label(RichText::new(t).strong());

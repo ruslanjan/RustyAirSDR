@@ -1,0 +1,419 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+#
+# What each mode gives besides sound, for the tabs of the right panel: id, a tab character, then any of
+# decodes calls text images tables ("-": nothing but sound or a signal level).
+# Measured with the test signals (test tab_survey of rusty-air-sdr-app), except:
+# - "calls" is set by hand: the voice modes that say who talks to whom;
+# - ft8 ft4 ft2 wspr jt65 jt9 q65 fst4 msk144 jt4 follow the clock, so they decode only in real time;
+# - plugins gives what the loaded plugin gives;
+# - iptv needs a network stream; it gives what the other television modes give.
+3g_ale	decodes text tables
+acars	decodes
+ads_l	decodes tables
+adsb	decodes
+aeromacs	decodes tables
+afsk_tuner	text tables
+airband	decodes tables
+ais	decodes
+am	-
+ammon	text tables
+analog_tv	decodes text images tables
+ant_sensors	decodes tables
+aprs	decodes
+ardop	decodes text tables
+argos	decodes tables
+arktika_m_ggak	decodes
+arktika_m_rdas	images
+arq_e	decodes text
+arq_n	decodes text
+asterix	tables
+atis_inland_waterways	decodes tables
+atsc	decodes text images tables
+atsc_3_0	decodes tables
+auracast	decodes tables
+aurora_es_tep_beacons	decodes images tables
+autospec	decodes text
+aws_l_band	images
+ax100_mode_5	decodes tables
+ax100_mode_6	decodes tables
+beacon_prop	text tables
+beesat_mobitex	decodes tables
+birdie	text tables
+ble_tracker_detector	decodes tables
+bluetooth_classic	decodes tables
+bluetooth_le	decodes tables
+burst_finder	text tables
+cats	decodes
+cb_radio	decodes tables
+cdma2000_cells	decodes tables
+cdr	decodes text tables
+cis_128	decodes tables
+cis_12_ms5	decodes text tables
+cis_14	decodes text tables
+cis_3000	decodes tables
+cis_36_mfsk	decodes tables
+cis_bee	decodes text tables
+cis_ofdm_hdr	decodes tables
+cmmb	decodes text images tables
+codar_hf_ocean_radar	decodes text images tables
+contestia	decodes text
+coquelet_8	decodes text
+cospas_sarsat_406_mhz	decodes tables
+cp16	decodes text images
+cquam	decodes tables
+crowd36	decodes tables
+cubesat_telemetry	decodes tables
+cv2x	decodes tables
+cw	decodes text tables
+cw_keying	text tables
+d_star	decodes calls
+dab	decodes text images tables
+darc	decodes tables
+datawell_buoy_hf_link	decodes tables
+dcr	decodes tables
+dect_cordless_phones	decodes tables
+dect_nr	decodes tables
+dfcw_grabber	text images tables
+dgps_beacon	decodes tables
+digital_voice_auto	decodes calls tables
+dji_drones	decodes tables
+dme	decodes tables
+dmr	decodes calls tables
+dmsp_rtd	images tables
+dominoex	decodes text
+doppler_log	text tables
+dpmr_pmr446	decodes calls
+drm	decodes text images tables
+drone_remote_id	decodes tables
+dsc	decodes tables
+dsrc_toll	decodes tables
+dtmb	decodes text images tables
+dvb	decodes text images tables
+dvb_c	decodes text images tables
+dvb_c2	decodes text images tables
+dvb_sh	decodes text images tables
+dvbnip	decodes images tables
+dvbs	decodes text images tables
+e_callisto_solar_bursts	decodes images tables
+e_czas_225_khz_poland	decodes tables
+ebicab	decodes tables
+edacs_trunking	decodes calls tables
+efr_teleswitch	decodes text
+elektro_l	decodes text images
+elektro_l_rdas	images
+eloran	decodes images tables
+elt_121_5_mhz	decodes
+em4100	decodes tables
+eos_db_aqua_aura	decodes images tables
+eos_db_terra	decodes images tables
+eot	decodes tables
+ermes	decodes tables
+erminaz	decodes tables
+esp_now	decodes tables
+expresslrs	decodes tables
+fading	text tables
+fanet	decodes tables
+flarm	decodes tables
+fleet_broadcast_uhf_satcom	decodes text tables
+flex	decodes
+flipper_chat	decodes text tables
+flysky_rc_afhds_2a	decodes tables
+fm	decodes
+fmmon	text tables
+fpv_video_analog	decodes images tables
+freedv	decodes text
+freq_acc	text tables
+frs_gmrs	decodes tables
+frsky_rc_d8_d16	decodes tables
+fsk200_1000	decodes tables
+fsk200_500	decodes tables
+fsk441	decodes
+fsk_analyser	text tables
+fsk_modem	decodes tables
+fsq	decodes text
+fst4	decodes text tables
+ft2	decodes text tables
+ft4	decodes text tables
+ft8	decodes text tables
+futaba_rc_s_fhss	decodes tables
+fy_2_s_vissr	images
+fy_3_ahrpt	decodes images tables
+fy_3_mpt	decodes images tables
+fy_4_lrit	decodes text images tables
+fy_4a_hrit_ii_iii	decodes text images tables
+g_tor	decodes text
+gbas_vdb	decodes tables
+gcom_c1	decodes images tables
+gcom_w1	decodes images tables
+geonetcast	-
+geoscan	decodes tables
+gk_2a_cdas	decodes tables
+gk_2a_hrit	decodes text images
+gk_2a_lrit	decodes text images
+gk_2a_uhrit	decodes tables
+glitch	text tables
+globalstar	decodes images tables
+gnss	decodes images tables
+gnss_jam	text tables
+goes_cda	decodes tables
+goes_dcs	decodes tables
+goes_grb	decodes images tables
+goes_gvar	decodes images tables
+goes_hrit	decodes text images
+goes_mdl	decodes tables
+gonets	decodes text tables
+graves	text tables
+gsc	decodes tables
+gsmr	decodes tables
+gw_fsk	decodes tables
+ham_fm_repeaters	decodes tables
+hamdrm	decodes text images
+hd_radio	decodes text images tables
+hellschreiber	images
+hf_ale	decodes text tables
+hf_beacons	decodes tables
+hf_packet_300_bd	decodes
+hf_waveform_id	decodes images tables
+hfdl	decodes tables
+hfgcs_hf_voice	decodes tables
+himawaricast	-
+hop_analyser	text tables
+horus_balloons	decodes tables
+hrpt_ahrpt	decodes images tables
+ifkp	decodes text
+ils	decodes tables
+ils_marker	decodes tables
+inmarsat_aero	decodes tables
+inmarsat_all_carriers	decodes tables
+inmarsat_bgan	decodes tables
+inmarsat_c	decodes tables
+input_health	text tables
+intermod	text tables
+ionospheric_sounders	decodes images tables
+iptv	decodes text images tables
+iridium	decodes tables
+iscat	decodes
+isdb_s_bs	decodes text tables
+isdb_t	decodes text images tables
+isdb_tsb	decodes text images tables
+ism_sensors	decodes tables
+its_g5	decodes tables
+jove_bursts	text tables
+jpss_hrd_noaa_21	decodes images tables
+jpss_hrd_npp_noaa_20	decodes images tables
+js8call	decodes text tables
+jt4	decodes text tables
+jt65	decodes text tables
+jt6m	decodes text
+jt9	decodes text tables
+kaal	decodes
+kaft	decodes text tables
+kait	decodes images
+kanopus_v	images tables
+kapp	decodes images tables
+kavb	decodes images tables
+kaws	decodes tables
+kenwood_fleetsync	decodes tables
+klw	decodes tables
+landsat_8_9_s_band	decodes images tables
+landsat_8_9_x_band	decodes images tables
+lbj	decodes tables
+ldacs	decodes tables
+lightning_position_network	decodes tables
+link_11_clew	decodes text tables
+lora_aprs	decodes tables
+lora_raw	decodes tables
+lora_satellites	decodes tables
+lorawan	decodes tables
+lorawan_all_channels	decodes tables
+lr_fhss	decodes tables
+lsb	-
+lte	decodes tables
+ltr_trunking	decodes calls tables
+lucky_7	decodes tables
+m17	decodes calls
+mac	decodes images tables
+marine_radar	decodes tables
+marine_vhf	decodes tables
+mavlink_sik_radio	decodes tables
+mdc_1200	decodes tables
+mer	text images tables
+meshcom	decodes tables
+meshcore	decodes tables
+meshtastic	decodes tables
+meteor_hrpt	images
+meteor_m_lrpt	images
+meteor_scatter	decodes images tables
+meteosat_hrdcp	decodes tables
+metop_sg_ddb	decodes images tables
+metop_x_band_dump	decodes images tables
+mfsk	decodes text images
+mil_std_188_110_serial	decodes text
+mioty	decodes tables
+mobitex	decodes tables
+mode_a_c	decodes tables
+mode_builder	decodes tables
+mode_s_uplink	decodes text tables
+moon_echo_eme_test	decodes images tables
+motorola_type_ii	decodes calls tables
+mpt1327_trunking	decodes calls tables
+msg_raw_data	images
+msk144	decodes text tables
+mt63	decodes text
+multitone_paging	decodes tables
+muse	decodes images tables
+navtex	decodes text tables
+nbiot	decodes tables
+ndb	decodes tables
+new_packet_radio_npr_70	decodes tables
+nfc_rfid_13_56_mhz	decodes tables
+nfm	-
+nfm_dev	text tables
+ngham	decodes tables
+noaa_apt	images
+noaa_dsb	images
+noaa_gac	images
+noaa_hrpt	images
+noaa_weather_radio_same	decodes tables
+noise_floor	images tables
+nr	decodes tables
+nrf24	decodes tables
+nxdn	decodes calls
+occ_bw	text images tables
+occupancy	text images tables
+oceansat_2_db	images tables
+oceansat_3_l_band	decodes images tables
+oceansat_3_x_band_dump	decodes images tables
+ogn_tracker	decodes tables
+olivia	decodes text
+oneweb_detector	decodes text tables
+ook_pulse	decodes tables
+opensky_identifier	decodes tables
+orbcomm	decodes text tables
+p25	decodes calls tables
+p25_phase_2	decodes calls tables
+pactor_i	decodes text tables
+pactor_ii	decodes tables
+pactor_iii	decodes tables
+pactor_iv	decodes tables
+papr	text images tables
+passband	text tables
+phase_noise	text tables
+pi4	decodes
+piccolo_mk_vi	decodes text
+pilotaware_p3i	decodes tables
+plnoise	text tables
+plugins	decodes
+pmr446_analog	decodes tables
+pocsag	decodes
+proba_s_band_dump	decodes images tables
+proba_v_x_band_dump	decodes images tables
+psk31	decodes text tables
+psk_demodulator_experimental	decodes tables
+ptt_log	text tables
+pulsar_folding	decodes images tables
+q65	decodes text tables
+qi	decodes tables
+qo_100	decodes tables
+qrss_grabber	text images tables
+radar_pulse	text tables
+radio_astronomy	decodes images tables
+radio_jove	decodes images tables
+radiosonde	decodes tables
+rc_ppm	decodes tables
+reticulum_rnode	decodes tables
+riometer	images tables
+ros_hf	decodes
+rpr	decodes tables
+rtk	decodes tables
+rtty	decodes text
+s_band_ccsds	decodes tables
+saral_l_band	decodes images tables
+saral_x_band_dump	decodes images tables
+satbeacon	decodes tables
+sbas	decodes tables
+scada	decodes tables
+schumann_resonance_monitor	images tables
+selcal	decodes tables
+sferics_lightning	decodes images tables
+shortwave	tables
+sidewalk	decodes tables
+sigfox	decodes images tables
+signal_workbench	images tables
+simplex_fm	decodes
+sinad	text tables
+sitor	decodes text
+space_station	decodes text tables
+spec_kurt	text images tables
+spectrum_analyser	images tables
+spectrum_explorer	images tables
+spektrum_rc_dsm2_dsmx	decodes tables
+spino	decodes tables
+spread	decodes text
+spur_finder	text tables
+ssb_test	text tables
+ssdv_pictures	decodes images tables
+ssr_int	text tables
+sstv	decodes images
+stanag_4285	decodes text
+stanag_4481_fsk	decodes text tables
+stanag_4539	decodes text tables
+starlink_detector	decodes text tables
+stereo_high_rate	decodes images tables
+stl	text tables
+sub_ghz_sensors	decodes tables
+supersid_vlf	images tables
+tbs_crossfire	decodes tables
+td_scdma_cells	decodes tables
+tdcs	decodes tables
+tdrs_carriers	decodes text tables
+tetra	decodes calls tables
+tetra_dmo	decodes calls tables
+tetrapol	decodes calls tables
+thor	decodes text
+thread	decodes tables
+throb	text
+thuraya_gmr_1_channels	decodes text tables
+tiangong_shenzhou_carriers	decodes text tables
+tiantong_signalling	decodes text tables
+time_signals	decodes
+tones	decodes text tables
+tsikada_parus	decodes text tables
+tv_auto	decodes text images tables
+tx_stability	text tables
+u482c	decodes tables
+uat	decodes tables
+uhf_rfid	decodes tables
+uhf_satcom_skimmer	decodes text tables
+umts	decodes tables
+usb	-
+usp	decodes tables
+uvb76	text tables
+vdes	decodes tables
+vdl2	decodes tables
+vdl3	decodes tables
+vdl4	decodes tables
+vlf_msk	text tables
+voice_inversion_scrambler	decodes
+vor	decodes tables
+weather_fax	decodes images
+weather_radar	decodes tables
+wfb_ng_openhd	decodes tables
+whart	decodes tables
+what_satellite_is_this	decodes text tables
+whistler_and_tweek_detector	decodes images tables
+wi_fi_halow_802_11ah	decodes tables
+wi_fi_networks	decodes tables
+winmor	decodes tables
+wireless_m_bus_meters	decodes tables
+wireless_mic_finder	decodes tables
+wisun	decodes tables
+wspr	decodes text tables
+xpa	decodes tables
+xpa2	decodes tables
+yaesu_fusion	decodes calls
+yfactor	text tables
+z_wave	decodes tables
+zigbee	decodes tables
+zombie_satellites	decodes text tables

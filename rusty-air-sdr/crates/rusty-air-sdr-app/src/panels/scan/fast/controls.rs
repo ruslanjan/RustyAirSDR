@@ -51,13 +51,15 @@ impl FastPanel {
                 self.run_buttons(ui, cx, run);
                 ui.add_enabled(!run, egui::TextEdit::singleline(&mut self.saved.profile.bands).desired_width(220.0)).on_hover_text(BANDS_HELP);
                 ui.label("range MHz");
+                // on a line of its own when the rest of this one is too short (a phone held sideways)
+                crate::widgets::phone_bar::keep_together(ui, 270.0);
                 self.preset_combo(ui, run, 240.0);
                 self.identify_switch(ui, run);
             });
         }
         egui::CollapsingHeader::new("Advanced").id_salt("fs-advanced").show(ui, |ui| {
             self.engine_ui(ui);
-            self.advanced_ui(ui, run);
+            self.advanced_ui(ui, run, super::fw::hackrf_args(cx.source).is_some());
         });
         if !self.msg.is_empty() {
             ui.colored_label(AMBER, &self.msg);
@@ -94,6 +96,19 @@ impl FastPanel {
             self.saved.profile = s.profile.clone();
             self.start(cx, s);
         }
+        ui.add_enabled_ui(!self.snap.channels.is_empty(), |ui| self.channels_menu(ui))
+            .response
+            .on_disabled_hover_text("No channels yet: a sweep fills the list below");
+        ui.menu_button("?", |ui| {
+            ui.set_max_width(460.0);
+            for l in HELP {
+                ui.label(format!("- {l}"));
+            }
+        });
+    }
+
+    /// What to do with the channels that the sweep found.
+    fn channels_menu(&mut self, ui: &mut Ui) {
         ui.menu_button("Channels…", |ui| {
             if ui.button("Hunt the channels found").on_hover_text("The channels of the list become the hunt list, and the hunt starts").clicked() {
                 self.send_to_hunt(true);
@@ -106,12 +121,6 @@ impl FastPanel {
             if ui.button("Clear the channel list").clicked() {
                 self.command(FastScanCmd::ClearChannels);
                 ui.close();
-            }
-        });
-        ui.menu_button("?", |ui| {
-            ui.set_max_width(460.0);
-            for l in HELP {
-                ui.label(format!("- {l}"));
             }
         });
     }
@@ -141,42 +150,37 @@ impl FastPanel {
         }
     }
 
-    fn advanced_ui(&mut self, ui: &mut Ui, run: bool) {
+    fn advanced_ui(&mut self, ui: &mut Ui, run: bool, hackrf: bool) {
         let p = &mut self.saved.profile;
         ui.add_enabled_ui(!run, |ui| {
-            ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut p.exclusions).desired_width(220.0))
+            use egui::{DragValue, TextEdit};
+            ui.horizontal_wrapped(|ui| {
+                let w = 220.0_f32.min(ui.max_rect().width());
+                named(ui, "exclude MHz", w, TextEdit::singleline(&mut p.exclusions).desired_width(w))
                     .on_hover_text("Known interferers and FM broadcast: steps wholly inside are skipped, bins inside never report.");
-                let name_lbl = ui.label("exclude MHz");
-                ui.add(egui::TextEdit::singleline(&mut p.priority_bands).desired_width(140.0)).on_hover_text("Ranges visited more often.").labelled_by(name_lbl.id);
-                ui.label("priority MHz");
+                named(ui, "priority MHz", 140.0, TextEdit::singleline(&mut p.priority_bands).desired_width(140.0)).on_hover_text("Ranges visited more often.");
             });
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.checkbox(&mut self.saved.auto_params, "automatic step and dwell")
                     .on_hover_text("Wide spans (over 150 MHz) get wider bins and a short dwell that suit the radio; narrow bands keep the values below.");
                 ui.checkbox(&mut self.saved.normal_speed, "full dwell").on_hover_text("Use the dwell below (more averages: weak signals show). Off: the radio's shortest dwell.");
             });
-            ui.horizontal(|ui| {
-                ui.add(egui::DragValue::new(&mut p.step_khz).range(0.5..=1000.0).speed(0.1).max_decimals(2));
-                let name_lbl = ui.label("step kHz");
-                ui.add(egui::DragValue::new(&mut p.dwell_ms).range(0.5..=1000.0).speed(0.1).max_decimals(1)).labelled_by(name_lbl.id);
-                ui.label("dwell ms");
-                ui.add(egui::DragValue::new(&mut p.channel_khz).range(0.0..=1000.0).speed(0.1).max_decimals(2))
+            ui.horizontal_wrapped(|ui| {
+                named(ui, "step kHz", NUM_W, DragValue::new(&mut p.step_khz).range(0.5..=1000.0).speed(0.1).max_decimals(2));
+                named(ui, "dwell ms", NUM_W, DragValue::new(&mut p.dwell_ms).range(0.5..=1000.0).speed(0.1).max_decimals(1));
+                named(ui, "channel kHz", NUM_W, DragValue::new(&mut p.channel_khz).range(0.0..=1000.0).speed(0.1).max_decimals(2))
                     .on_hover_text("0: hits are free frequencies. A channel width snaps hits to that raster (25, 12.5, 8.33 ...).");
-                ui.label("channel kHz");
-                ui.add(egui::DragValue::new(&mut self.saved.settle_ms).range(0.0..=500.0).speed(0.1).max_decimals(1))
+                named(ui, "settle ms", NUM_W, DragValue::new(&mut self.saved.settle_ms).range(0.0..=500.0).speed(0.1).max_decimals(1))
                     .on_hover_text("Time after a retune before the samples count. 0: the radio's own value.");
-                ui.label("settle ms");
             });
-            ui.horizontal(|ui| {
-                ui.add(egui::Slider::new(&mut p.threshold_db, 3.0..=30.0).text("floor + dB")).on_hover_text("A hit starts this far above the noise floor of its own bin.");
-                ui.add(egui::DragValue::new(&mut p.min_dur_s).range(0.0..=60.0).speed(0.01).max_decimals(2));
-                let name_lbl = ui.label("min s");
-                ui.add(egui::DragValue::new(&mut p.hang_s).range(0.0..=600.0).speed(0.1).max_decimals(1)).labelled_by(name_lbl.id);
-                ui.label("hang s");
+            ui.horizontal_wrapped(|ui| {
+                named(ui, "floor + dB", ui.spacing().slider_width + NUM_W, egui::Slider::new(&mut p.threshold_db, 3.0..=30.0))
+                    .on_hover_text("A hit starts this far above the noise floor of its own bin.");
+                named(ui, "min s", NUM_W, DragValue::new(&mut p.min_dur_s).range(0.0..=60.0).speed(0.01).max_decimals(2)).on_hover_text("Shorter signals are no hit.");
+                named(ui, "hang s", NUM_W, DragValue::new(&mut p.hang_s).range(0.0..=600.0).speed(0.1).max_decimals(1)).on_hover_text("A hit ends when its signal is away this long.");
             });
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.checkbox(&mut self.saved.reliable_only, "confirmed channels only")
                 .on_hover_text("Hides signals seen in one sweep only, steady spurs and images of strong signals. Untick to see every raw hit, flagged.");
             ui.add_enabled(!run, egui::Checkbox::new(&mut self.saved.record_hits, "record hits")).on_hover_text(
@@ -185,14 +189,14 @@ impl FastPanel {
             if self.saved.record_hits {
                 ui.add_enabled(!run, egui::DragValue::new(&mut self.saved.record_khz).range(2.0..=500.0).speed(0.5).suffix(" kHz"));
             }
-            self.fw_sweep_ui(ui, run);
+            self.fw_sweep_ui(ui, run, hackrf);
         });
         if self.extras.recording() > 0 || !self.extras.saved.is_empty() || !self.extras.note.is_empty() {
             let last = self.extras.saved.last().map(|p| format!(", last: {}", p.display())).unwrap_or_default();
             let note = if self.extras.note.is_empty() { String::new() } else { format!("; {}", self.extras.note) };
             ui.label(RichText::new(format!("recording {} hits, {} saved{last}{note}", self.extras.recording(), self.extras.saved.len())).weak());
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.add(egui::TextEdit::singleline(&mut self.preset_name).desired_width(160.0).hint_text("preset name"));
             if ui.add_enabled(!self.preset_name.trim().is_empty(), egui::Button::new("Save preset")).clicked() {
                 let mut q = self.saved.profile.clone();
@@ -209,7 +213,7 @@ impl FastPanel {
                 self.saved.presets.remove(i);
             }
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.checkbox(&mut self.saved.show_cur, "current");
             ui.checkbox(&mut self.saved.show_avg, "average");
             ui.checkbox(&mut self.saved.show_max, "max-hold");
@@ -253,6 +257,17 @@ impl FastPanel {
             ui.label(RichText::new(l).weak());
         }
     }
+}
+
+/// Width of a number that is dragged, points.
+const NUM_W: f32 = 48.0;
+
+/// In a wrapping row: a name and its control, on one line together.
+fn named(ui: &mut Ui, name: &str, width: f32, w: impl egui::Widget) -> egui::Response {
+    let text = egui::WidgetText::from(name).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::FontSelection::Default).size().x;
+    crate::widgets::phone_bar::keep_together(ui, text + ui.spacing().item_spacing.x + width);
+    let label = ui.label(name);
+    ui.add(w).labelled_by(label.id)
 }
 
 /// The lines of [`FastPanel::engine_ui`]; none while no sweep runs.

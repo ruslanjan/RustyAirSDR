@@ -144,6 +144,7 @@ fn run(o: &Opts, snr_db: Option<f32>, seed: u64) -> Got {
         ppm: o.ppm,
         offset_hz: o.offset,
         seed: 1,
+        data_only: false,
     });
     let mut rx = DmrReceiver::new();
     let mut rng = Rng::new(1000 + seed);

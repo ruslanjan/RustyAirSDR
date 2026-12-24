@@ -476,6 +476,7 @@ impl Receiver for NrReceiver {
     }
 
     fn reset(&mut self) {
+        self.lock_hold.reset();
         self.buf.clear();
         self.skip = 0;
     }
@@ -490,6 +491,7 @@ impl Receiver for NrReceiver {
         if (t - self.dial_hz).abs() > 1.0 {
             self.buf.clear();
             self.skip = 0;
+            self.lock_hold.reset();
             self.blind.clear();
             self.idle = 0;
         }

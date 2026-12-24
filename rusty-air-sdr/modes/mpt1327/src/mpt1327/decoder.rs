@@ -32,6 +32,9 @@ pub struct Event {
     /// Seconds of audio since reset.
     pub t: f64,
     pub msg: Message,
+    /// The codeword came whole after its sync: not repaired, not found by the tolerant framing. The others are
+    /// wrong now and then.
+    pub sure: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -189,8 +192,10 @@ impl Decoder {
         self.collecting = false;
         let t = self.sample as f64 / FS;
         // one wrong bit is repaired (Appendix 2); the tolerant framing never guesses
+        let mut sure = !self.tol_active;
         if !self.tol_active && !valid(cw) && correct(&mut cw) {
             self.st.corrected += 1;
+            sure = false;
         }
         // the all-ones word is a codeword too: a constant carrier after a sync is not taken as a message (the C++ took it)
         let constant = cw == 0 || cw == u64::MAX;
@@ -211,7 +216,7 @@ impl Decoder {
             if let Some(m) = decode_address(cw) {
                 self.st.messages += 1;
                 if self.events.len() < MAX_EVENTS {
-                    self.events.push(Event { t, msg: m });
+                    self.events.push(Event { t, msg: m, sure });
                 }
             }
         } else {

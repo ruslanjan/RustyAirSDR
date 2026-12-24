@@ -196,18 +196,16 @@ fn walk_strategy_and_partitioning_reach_the_scan() {
 }
 
 #[test]
-fn readouts_show_the_marker_the_width_and_the_frames() {
+fn readouts_show_the_width_and_the_steps() {
     let mut p = panel();
-    assert_eq!(p.readouts(), ("--".to_owned(), "--".to_owned(), 0));
+    assert_eq!(p.readouts(), ("--".to_owned(), 0));
     p.snap.traces = Some(traces(1, -90.0));
     p.snap.stats.steps = 237;
-    p.marker = Some(430.5e6);
-    let (sel, bw, frames) = p.readouts();
-    assert_eq!(sel, "430.5000 MHz");
+    let (bw, steps) = p.readouts();
     assert_eq!(bw, "9.99000 MHz", "the whole range when not zoomed");
-    assert_eq!(frames, 237);
+    assert_eq!(steps, 237);
     p.view = Some((431.0, 432.05));
-    assert_eq!(p.readouts().1, "1.05000 MHz", "the width on the screen");
+    assert_eq!(p.readouts().0, "1.05000 MHz", "the width on the screen");
 }
 
 #[test]
@@ -244,4 +242,23 @@ fn the_band_plan_bands_of_the_view() {
     let mut p = panel();
     p.set_plans(plans.to_vec());
     assert_eq!(p.plans().len(), plans.len());
+}
+
+#[test]
+fn a_relative_bw_over_the_radios_own_says_what_it_does() {
+    use crate::panels::scan::harness::{Rig, harness};
+    use egui_kittest::kittest::Queryable;
+    let mut s = Saved::default();
+    let rtl = SourceKind::RtlUsb { index: 0 };
+    for (keep, own) in [(0.0, None), (30.0, None), (75.0, None), (80.0, Some(75.0)), (90.0, Some(75.0))] {
+        s.keep_pct = keep;
+        assert_eq!(s.keep_over_own(Some(&rtl), ModeId("nfm")), own, "{keep} %");
+    }
+    for (keep, shown) in [(0.0, false), (60.0, false), (90.0, true)] {
+        let mut p = panel();
+        p.saved.keep_pct = keep;
+        let mut h = harness(Rig::new(Box::new(p)));
+        h.run();
+        assert_eq!(h.query_by_label_contains("dark stripes can show").is_some(), shown, "{keep} %");
+    }
 }

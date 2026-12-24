@@ -89,6 +89,8 @@ path = "src/main.rs"
 
 [dev-dependencies]
 egui_kittest = "0.38.0"
+# a small plugin for the test of the Plugins window
+wat.workspace = true
 rusty-air-sdr-dsp.workspace = true
 
 # Android (crates/rusty-air-sdr-android makes the library of the APK; tools/android/build-apk.sh).

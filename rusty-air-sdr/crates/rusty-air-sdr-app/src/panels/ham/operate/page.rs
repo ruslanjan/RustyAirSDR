@@ -53,14 +53,21 @@ impl OperatePanel {
         }
         ui.separator();
         let w = ui.available_width();
+        if w < 600.0 {
+            // a phone: one under the other
+            self.qso_box(ui, now);
+            ui.separator();
+            self.decode_list(ui, cx, now);
+            return;
+        }
         let right = (w * 0.4).min(380.0);
         ui.horizontal_top(|ui| {
             ui.allocate_ui(egui::vec2(w - right - 8.0, ui.available_height()), |ui| {
                 ui.set_min_width(w - right - 8.0);
-                self.decode_list(ui, cx, now);
+                ui.vertical(|ui| self.decode_list(ui, cx, now));
             });
             ui.separator();
-            ui.allocate_ui(egui::vec2(right, ui.available_height()), |ui| self.qso_box(ui, now));
+            ui.allocate_ui(egui::vec2(right, ui.available_height()), |ui| ui.vertical(|ui| self.qso_box(ui, now)));
         });
     }
 

@@ -111,7 +111,7 @@ impl DmoRx {
         }
         if fresh {
             let enc = self.ai_state != 0 || (m.setup_known && m.e2e_encrypted);
-            let d = Decode::new(ID, format!("TETRA DMO {}", describe(m)))
+            let mut d = Decode::new(ID, format!("TETRA DMO {}", describe(m)))
                 .field("type", dm_name(t))
                 .field("burst", burst)
                 .field("src", m.src)
@@ -122,6 +122,12 @@ impl DmoRx {
                 .field("comm", comm_name(self.comm_type))
                 .field("encrypted", enc)
                 .field("cfo_hz", format!("{:.0}", self.cfo_hz));
+            // short data and the timing, turn and pre-emption messages name two ends and start no call
+            d = match t {
+                1 | 22..=24 => d.field("kind", "data"),
+                2 | 3 | 16..=21 => d.field("kind", "control"),
+                _ => d,
+            };
             self.emit(d);
         }
         let setup = t == DM_SETUP || t == DM_SETUP_PRES;

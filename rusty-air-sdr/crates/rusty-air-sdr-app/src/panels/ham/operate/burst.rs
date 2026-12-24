@@ -14,7 +14,7 @@ use rusty_air_sdr_mode_wsjt::signal::add_transmission;
 use rusty_air_sdr_mode_wsjt::wave::{Mode, spec_cfg};
 use rusty_air_sdr_tx::safety::{SafetyConfig, Target, TxPlan};
 use rusty_air_sdr_tx::sink::{DummyLoad, FileFormat, IqFileSink};
-use rusty_air_sdr_tx::{Begun, Payload, SessionConfig, TxSession};
+use rusty_air_sdr_tx::{Payload, SessionConfig, StopToken, TxSession};
 
 /// The encoder mode of a slot mode.
 pub(crate) fn wsjt_mode(m: SlotMode) -> Mode {
@@ -141,6 +141,27 @@ impl Burst {
     }
 }
 
+/// The transmission that runs.
+pub(super) struct Running {
+    pub session: Option<TxSession>,
+    pub starting: Option<Receiver<Result<TxSession, String>>>,
+    pub slot: f64,
+    pub msg: String,
+    /// "FT8 to dummy load", as it was at the start.
+    pub to: String,
+    pub token: StopToken,
+    pub beacon: bool,
+    /// A message the operator chose (the engine does not count it).
+    pub chosen: bool,
+}
+
+/// A receiver that is closed while its burst starts.
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.token.cancel();
+    }
+}
+
 fn open_sink(out: &TxOut, b: &Burst) -> Result<Box<dyn Sink>, String> {
     Ok(match out.target {
         Target::DummyLoad => Box::new(DummyLoad::new(SINK_RATE, true)),
@@ -163,17 +184,17 @@ fn open_sink(out: &TxOut, b: &Burst) -> Result<Box<dyn Sink>, String> {
 }
 
 /// Check, open the sink and start. A refusal opens no sink.
-pub(crate) fn start(out: &TxOut, b: &Burst, audit: Option<Arc<rusty_air_sdr_tx::safety::AuditLog>>, begun: Begun) -> Result<TxSession, String> {
+pub(crate) fn start(out: &TxOut, b: &Burst, audit: Option<Arc<rusty_air_sdr_tx::safety::AuditLog>>, token: StopToken) -> Result<TxSession, String> {
     let buf = b.samples(out.level)?;
     let secs = buf.len() as f64 / AUDIO_RATE;
     let plan = b.plan(out, secs);
     rusty_air_sdr_tx::safety::check(&out.safety, &plan, &[], 0.0).map_err(|e| e.to_string())?;
-    if begun.stopped() {
-        return Err("stopped".into());
-    }
+    // opening a radio can already key it
+    token.check()?;
     let sink = open_sink(out, b)?;
+    token.check()?;
     let what = format!("{} \"{}\" at {:.0} Hz", b.mode.name(), b.msg, b.audio_hz);
     let cfg =
-        SessionConfig { target: out.target, label: plan.label.clone(), time_limit_s: Some(secs + 1.0), audit, begun: Some(begun), ..SessionConfig::default() };
+        SessionConfig { target: out.target, label: plan.label.clone(), time_limit_s: Some(secs + 1.0), audit, token, ..SessionConfig::default() };
     rusty_air_sdr_tx::start_checked(&out.safety, &plan, sink, Box::new(BurstPayload { buf, pos: 0, what }), cfg).map_err(|e| e.to_string())
 }

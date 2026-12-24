@@ -15,6 +15,9 @@ mod hunt_rec;
 mod hunt_ui;
 use hunt_ui::{HuntRun, HuntSaved};
 
+/// Below this width two columns of a Scan page go one over the other (the phone).
+pub(super) const SIDE_BY_SIDE: f32 = 560.0;
+
 
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
@@ -211,7 +214,7 @@ impl Panel for ScannerPanel {
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
         let st = self.handle.as_ref().map(|h| h.status()).unwrap_or_default();
         self.setup_ui(ui, st.running);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if !st.running {
                 if ui.button("Start").clicked() {
                     self.start();
@@ -260,13 +263,19 @@ impl Panel for ScannerPanel {
         if !self.note.is_empty() {
             ui.label(&self.note);
         }
-        ui.horizontal_top(|ui| {
-            ui.vertical(|ui| {
-                ui.set_max_width((ui.available_width() - 360.0).max(300.0));
-                self.found_ui(ui, cx);
+        if ui.available_width() < SIDE_BY_SIDE {
+            // the phone: the list first, the numbers of the hunt under it
+            self.found_ui(ui, cx);
+            self.catch_ui(ui, cx, &st);
+        } else {
+            ui.horizontal_top(|ui| {
+                ui.vertical(|ui| {
+                    ui.set_max_width((ui.available_width() - 360.0).max(300.0));
+                    self.found_ui(ui, cx);
+                });
+                ui.vertical(|ui| self.catch_ui(ui, cx, &st));
             });
-            ui.vertical(|ui| self.catch_ui(ui, cx, &st));
-        });
+        }
         egui::CollapsingHeader::new("Settings").show(ui, |ui| {
             let s = &mut self.saved.settings;
             let mut changed = false;

@@ -55,6 +55,9 @@ fn define_module(l: &mut Linker<State>, m: &str) -> Result<(), Error> {
         |mut c: Ctx<'_>, level: i32, p: i32, n: i32| -> Result<(), Error> {
             let line = clean(&text(&mut c, p, n, MAX_CELL)?, MAX_CELL);
             let h = &mut c.data_mut().host;
+            if level == 0 {
+                h.last_error = line.trim().to_owned();
+            }
             if h.out.log_ok() {
                 let level = match level {
                     0 => log::Level::Error,
@@ -62,7 +65,7 @@ fn define_module(l: &mut Linker<State>, m: &str) -> Result<(), Error> {
                     2 => log::Level::Info,
                     _ => log::Level::Debug,
                 };
-                log::log!(level, "plugin {}: {line}", h.name);
+                log::log!(target: crate::LOG_TARGET, level, "plugin {}: {line}", h.name);
             }
             Ok(())
         },
@@ -71,7 +74,7 @@ fn define_module(l: &mut Linker<State>, m: &str) -> Result<(), Error> {
         m,
         "status",
         |mut c: Ctx<'_>, p: i32, n: i32, locked: i32, snr_db: f32| -> Result<(), Error> {
-            let t = clean(&text(&mut c, p, n, 200)?, 200);
+            let t = crate::output::status_text(&text(&mut c, p, n, 200)?);
             let o = &mut c.data_mut().host.out;
             o.status = t;
             o.locked = locked != 0;
@@ -164,7 +167,10 @@ fn define_module(l: &mut Linker<State>, m: &str) -> Result<(), Error> {
                 text(&mut c, kp, kn, MAX_KEY)?,
                 text(&mut c, p, n, 16 << 10)?,
             );
-            c.data_mut().host.out.table_row(&k, &cells);
+            let h = &mut c.data_mut().host;
+            if let Some(why) = h.out.table_row(&k, &cells) {
+                log::warn!(target: crate::LOG_TARGET, "plugin {}: {why}", h.name);
+            }
             Ok(())
         },
     )?;

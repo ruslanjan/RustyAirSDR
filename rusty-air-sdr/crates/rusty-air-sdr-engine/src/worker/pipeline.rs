@@ -172,6 +172,8 @@ impl Worker {
             audio_ctl: AudioCtl::new(),
             audio: None,
             audio_error: None,
+            source_failed: false,
+            opened: false,
             audio_tried: false,
             audio_device: cfg.audio_device.clone(),
             audio_frames: Vec::new(),
@@ -252,6 +254,7 @@ impl Worker {
                 && self.source.is_none()
                 && self.retry_at.is_none_or(|t| Instant::now() >= t)
             {
+                self.publish(); // the open can block for seconds
                 self.open();
             }
             if self.running && self.source.is_some() {

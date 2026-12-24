@@ -8,7 +8,12 @@ publish = false
 license = "GPL-3.0-or-later"
 
 [features]
-# For a plugin with #![no_std]: the SDK gives the panic handler (a panic stops the plugin with a trap).
+# The message of a panic goes to the log and to the status of the mode. For each plugin that uses the standard library.
+# It is not on by default: the standard library has a panic handler, so a plugin with #![no_std] and a handler of its
+# own, made before this feature, would not build any more.
+std = []
+# For a plugin with #![no_std]: the SDK gives the panic handler. It reports the message too, then the plugin stops
+# with a trap. This feature wins over `std`.
 panic-handler = []
 
 # This crate is not a member of the workspace of the program: a plugin is built for wasm32-unknown-unknown.

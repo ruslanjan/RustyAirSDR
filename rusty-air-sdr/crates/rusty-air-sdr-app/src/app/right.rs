@@ -1,40 +1,40 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-//! The right panel of the mode, as in the C++ app: the state line with
-//! Start, "Reset this mode", the mode's settings as widgets (with the Simple /
-//! Advanced view when the mode has more settings than Simple shows), its
-//! outputs (decodes, text, images, tables) and "Save results".
+//! The right panel: what the mode is, then a tab for each kind of result it gives (`right_tabs`), its reception and
+//! its settings. The mode's main tab opens when the mode is picked.
 
+use crate::widgets::rx_state::RxState;
 use super::RustyAirSdrApp;
-use crate::widgets::aircraft;
 use crate::widgets::band_scan::{self, Action, Input, UiAction};
 use crate::widgets::outputs::tables_csv;
 use crate::widgets::receiver::{self, ReceiverCtx};
 use rusty_air_sdr_core::TableOut;
 use rusty_air_sdr_core::quality::QUALITY_KEY;
-use egui::{Color32, RichText, Ui};
-use rusty_air_sdr_modes::registry;
+use egui::{RichText, Ui};
+use rusty_air_sdr_modes::{outputs::Outputs, registry};
 use std::sync::Arc;
 
 #[path = "right_tabs.rs"]
 pub(super) mod right_tabs;
 
-/// The tabs of the right panel.
+/// The tabs of the right panel, in their order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum Tab {
-    #[default]
-    Params,
-    Calls,
-    Receiver,
-    Decodes,
-    Text,
-    Images,
-    Tables,
     /// The aircraft of the aviation modes: table and map.
     Aircraft,
     /// DAB and DVB-T: step through the channels of a band and list the multiplexes.
     BandScan,
+    Calls,
+    Decodes,
+    Text,
+    Images,
+    Tables,
+    /// How good the reception is, and why.
+    Reception,
+    /// The settings of the mode.
+    #[default]
+    Params,
 }
 
 /// Settings shown in the Simple view.
@@ -50,8 +50,9 @@ impl RustyAirSdrApp {
         self.text.clear();
     }
 
-    /// `--show settings:<mode>`, `calls:<mode>`, `receiver:<mode>`, `bandscan:<mode>`, `aircraft:<mode>` or `aircraft-window:<mode>` (for
-    /// screenshots): open that tab of the right panel in that mode.
+    /// `--show <tab>:<mode>` (for screenshots): open that tab of the right panel in that mode. The tabs: settings,
+    /// calls, reception, decodes, text, images, tables, aircraft, bandscan, main (the mode's main tab); and
+    /// aircraft-window.
     pub(super) fn show_tab(&mut self, show: Option<&str>) {
         let Some((tab, mode)) = show.and_then(|s| s.split_once(':')) else {
             return;
@@ -59,7 +60,12 @@ impl RustyAirSdrApp {
         self.tab = match tab {
             "settings" => Tab::Params,
             "calls" => Tab::Calls,
-            "receiver" => Tab::Receiver,
+            "reception" | "receiver" => Tab::Reception,
+            "decodes" => Tab::Decodes,
+            "text" => Tab::Text,
+            "images" => Tab::Images,
+            "tables" => Tab::Tables,
+            "main" => registry::lookup(mode).map_or(Tab::Decodes, |d| right_tabs::main_tab(d.info.id)),
             "aircraft" => Tab::Aircraft,
             "bandscan" => Tab::BandScan,
             "aircraft-window" => {
@@ -68,8 +74,8 @@ impl RustyAirSdrApp {
             }
             _ => return,
         };
-        // on a phone the right panel is the Decodes tab
-        self.mobile.tab = crate::widgets::phone_bar::PhoneTab::Decodes;
+        // on a phone the right panel is the Results tab
+        self.mobile.tab = crate::widgets::phone_bar::PhoneTab::Results;
         if let Some(def) = registry::lookup(mode) {
             self.s.mode = def.info.id;
             self.s.center = def.info.default_frequency;
@@ -77,13 +83,9 @@ impl RustyAirSdrApp {
         }
     }
 
-    /// Save the decodes (JSON lines) or the tables (CSV) to a file.
+    /// Save the tables (CSV) to a file.
     fn save_tables(&mut self) {
         let tables: Vec<Arc<TableOut>> = self.snap.tables.iter().filter(|t| t.key != QUALITY_KEY).cloned().collect();
-        if tables.is_empty() {
-            self.save_message = Some(("No tables to save".to_owned(), true));
-            return;
-        }
         let Some(path) = crate::filedlg::FileDialog::new()
             .set_title("Save the tables")
             .set_file_name(format!("rusty-air-sdr-{}-tables.csv", self.s.mode))
@@ -104,10 +106,14 @@ impl RustyAirSdrApp {
             return;
         }
         let mut open = true;
+        let empty = self.empty_text(Tab::Aircraft, self.snap.mode.unwrap_or(self.s.mode));
         let station = self.s.station.position;
         egui::Window::new("Aircraft").open(&mut open).default_size([1000.0, 700.0]).resizable(true).show(ctx, |ui| {
-            self.aircraft.ui(ui, &mut self.s.aircraft, station, true);
+            self.aircraft.ui(ui, &mut self.s.aircraft, station, true, &empty);
         });
+        if empty.start.get() {
+            self.start_again();
+        }
         if std::mem::take(&mut self.aircraft.want_station) {
             self.station_open = true;
         }
@@ -118,140 +124,80 @@ impl RustyAirSdrApp {
 
     pub(super) fn right_panel(&mut self, ui: &mut Ui) {
         let snap = Arc::clone(&self.snap);
-        // the state line and Start
-        ui.horizontal(|ui| {
-            let ok = Color32::from_rgb(110, 200, 120);
-            if snap.running {
-                ui.colored_label(ok, "ON");
-                // `status` has the lock of the whole-span bank too: say whose lock it is
-                ui.label(match (snap.receiver_status.locked, snap.status.locked) {
-                    (true, _) => "Receiving. Locked.",
-                    (false, true) => "Receiving. Locked on another channel of the whole span.",
-                    (false, false) => "Receiving. Looking for a signal.",
-                });
-                if ui.button("Stop").clicked() {
-                    self.stop();
-                }
-            } else {
-                ui.weak("OFF");
-                ui.label("Stopped. Press Start to listen.");
-                if ui.button("Start").clicked() {
-                    self.start();
-                }
-            }
-        });
-        ui.horizontal(|ui| {
-            if ui
-                .button("Reset this mode")
-                .on_hover_text("Put the settings of this mode back to their defaults and start its receiver again")
-                .clicked()
-            {
-                self.reset_mode();
-            }
-        });
+        self.stopped_plugin_line(ui);
         let mode = snap.mode.unwrap_or(self.s.mode);
-        if let Some(info) = registry::info(mode) {
+        // a phone on its side has no height for it: the mode is in the top bar
+        let low = self.mobile.on && ui.available_height() < 400.0;
+        if let Some(info) = registry::info(mode).filter(|_| !low) {
             ui.label(RichText::new(info.name).strong()).on_hover_text(format!("id: {}", info.id));
             ui.add(egui::Label::new(RichText::new(info.blurb).weak().small()).wrap());
         }
-        // the quality table belongs to the Receiver tab, not to the tables
+        // the quality table belongs to the Reception tab, not to the tables
         let quality = if snap.mode == Some(mode) { receiver::quality_of(&snap.tables) } else { None };
         let tables: Vec<Arc<TableOut>> = snap.tables.iter().filter(|t| t.key != QUALITY_KEY).cloned().collect();
         let voice = receiver::voice_codec(mode).is_some() || quality.is_some();
         if voice {
             self.calls.tick(std::time::SystemTime::now());
             let enc = self.calls.active_encrypted().map(|c| c.name());
-            receiver::badges(ui, mode, snap.running, &snap.status, enc.as_deref());
+            receiver::badges(ui, mode, enc.as_deref());
         }
         ui.separator();
 
-        let count = |n: usize| if n > 0 { format!(" ({n})") } else { String::new() };
-        // the aviation modes have the Aircraft tab, and open on it (as the C++ app opens on the mode's own tab)
-        let aviation = aircraft::is_aviation(mode.0);
-        if self.tab_mode != Some(mode) {
-            if aviation {
-                self.tab = Tab::Aircraft;
-            }
-            self.tab_mode = Some(mode);
-        }
-        if !aviation && self.tab == Tab::Aircraft {
-            self.tab = Tab::Decodes;
-        }
-        let scan = band_scan::supports(mode.0);
-        if !scan && self.tab == Tab::BandScan {
-            self.tab = Tab::Decodes;
-        }
-        // only the tabs that the mode fills (finding 9 of the review): the others would stay empty
         let here = snap.mode == Some(mode);
-        let has = self.extras.right_tabs.tabs(
-            mode,
-            right_tabs::Outputs {
-                calls: self.calls.calls().any(|c| c.mode == mode),
-                text: !self.text.is_empty(),
-                images: here && !snap.images.is_empty(),
-                tables: here && !tables.is_empty(),
-            },
-        );
-        let shown = |t: Tab| match t {
-            Tab::Calls => has.calls,
-            Tab::Text => has.text,
-            Tab::Images => has.images,
-            Tab::Tables => has.tables,
-            Tab::Aircraft => aviation,
-            Tab::BandScan => scan,
-            Tab::Params | Tab::Receiver | Tab::Decodes => true,
+        let now = Outputs {
+            decodes: self.decodes.log.count_in(mode) > 0,
+            calls: self.calls.calls().any(|c| c.heard_in == mode),
+            text: !self.text.is_empty(),
+            images: here && !snap.images.is_empty(),
+            tables: here && !tables.is_empty(),
         };
-        if !shown(self.tab) {
-            self.tab = Tab::Decodes;
-        }
+        let has = self.extras.right_tabs.tabs(mode, now);
+        self.decodes.show_mode(mode);
+        self.calls.show_mode(mode);
+        let scan = band_scan::supports(mode.0);
+        let shown = right_tabs::shown(mode, has);
+        // a mode that the app itself changed to (a followed call) may not have the user's tab: that tab comes back
+        // with the mode that has it
+        let mut tab = if shown.contains(&self.tab) { self.tab } else { right_tabs::main_tab(mode) };
+        let name = |t: Tab, app: &mut Self| {
+            let count = |n: usize| if n > 0 { format!(" ({n})") } else { String::new() };
+            match t {
+                Tab::Aircraft => format!("Aircraft{}", count(app.aircraft.store.len())),
+                Tab::BandScan => {
+                    let n = {
+                        let source = source_key(&app.s.source);
+                        app.extras.band_scan.results(mode.0, &source)
+                    }.map_or(0, <[_]>::len);
+                    format!("Band scan{}{}", count(n), if app.extras.band_scan.running() { " *" } else { "" })
+                }
+                Tab::Calls => format!("Calls{}", count(app.calls.count())),
+                Tab::Decodes => format!("Decodes{}", count(app.decodes.count())),
+                Tab::Text => "Text".to_owned(),
+                Tab::Images => format!("Images{}", count(if here { snap.images.len() } else { 0 })),
+                Tab::Tables => format!("Tables{}", count(if here { tables.len() } else { 0 })),
+                Tab::Reception => "Reception".to_owned(),
+                Tab::Params => "Settings".to_owned(),
+            }
+        };
         ui.horizontal_wrapped(|ui| {
-            if aviation {
-                ui.selectable_value(&mut self.tab, Tab::Aircraft, format!("Aircraft{}", count(self.aircraft.store.len())));
-            }
-            if scan {
-                let source = source_key(&self.s.source);
-                let n = self.extras.band_scan.results(mode.0, &source).map_or(0, <[_]>::len);
-                let running = if self.extras.band_scan.running() { " *" } else { "" };
-                ui.selectable_value(&mut self.tab, Tab::BandScan, format!("Band scan{}{running}", count(n)))
-                    .on_hover_text("Band scan: step through the channels of the band to find the multiplexes");
-            }
-            let tabs = [
-                (Tab::Params, format!("Settings{}", count(snap.params.len()))),
-                (Tab::Calls, format!("Calls{}", count(self.calls.len()))),
-                (Tab::Receiver, "Receiver".to_owned()),
-                (Tab::Decodes, format!("Decodes{}", count(self.decodes.log.len()))),
-                (Tab::Text, format!("Text{}", if self.text.is_empty() { "" } else { " *" })),
-                (Tab::Images, format!("Images{}", count(snap.images.len()))),
-                (Tab::Tables, format!("Tables{}", count(tables.len()))),
-            ];
-            for (t, label) in tabs.into_iter().filter(|(t, _)| shown(*t)) {
-                ui.selectable_value(&mut self.tab, t, label);
-            }
-        });
-        ui.horizontal(|ui| {
-            ui.menu_button("Save results…", |ui| {
-                if ui.button("Decodes (JSON lines)…").clicked() {
-                    ui.close();
-                    self.decodes.export();
-                    self.save_message = self.decodes.message.clone();
-                }
-                if ui.button("Tables (CSV)…").clicked() {
-                    ui.close();
-                    self.save_tables();
-                }
-            });
-            if let Some((m, err)) = &self.save_message {
-                if *err {
-                    ui.colored_label(ui.visuals().error_fg_color, m);
-                } else {
-                    ui.weak(m);
+            for t in shown {
+                let on = tab == t;
+                if ui.selectable_label(on, name(t, self)).on_hover_text(t.tip()).clicked() {
+                    (self.tab, tab) = (t, t);
                 }
             }
         });
+        if let Some((m, err)) = &self.save_message {
+            ui.colored_label(if *err { ui.visuals().error_fg_color } else { ui.visuals().weak_text_color() }, m);
+        }
         ui.separator();
-        match self.tab {
+        let empty = self.empty_text(tab, mode);
+        match tab {
             Tab::Decodes => {
-                self.decodes.ui(ui);
+                if self.mobile.on {
+                    crate::widgets::phone_bar::touch_sized(ui);
+                }
+                self.decodes.ui(ui, &empty);
                 if std::mem::take(&mut self.decodes.open_history) {
                     self.open_panel("store_history");
                 }
@@ -265,29 +211,47 @@ impl RustyAirSdrApp {
                 {
                     self.tab = Tab::BandScan;
                 }
-                // Simple / Advanced: only where the choice changes what is shown
-                if snap.params.len() > SIMPLE_PARAMS {
-                    ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
+                    // Simple / Advanced: only where the choice changes what is shown
+                    if snap.params.len() > SIMPLE_PARAMS {
                         if ui.selectable_label(self.s.simple, "Simple").on_hover_text("Show only the main settings").clicked() {
                             self.s.simple = true;
                         }
                         if ui.selectable_label(!self.s.simple, "Advanced").on_hover_text("Show all the settings of the mode").clicked() {
                             self.s.simple = false;
                         }
-                    });
-                }
+                    }
+                    if ui
+                        .button("Reset this mode")
+                        .on_hover_text("Put the settings of this mode back to their defaults and start its receiver again")
+                        .clicked()
+                    {
+                        self.reset_mode();
+                    }
+                });
                 let limit = self.s.simple.then_some(SIMPLE_PARAMS);
-                for (k, v) in self.params.ui(ui, mode, &snap.params, limit) {
+                let known = here && snap.running && !snap.starting && !snap.failed;
+                if snap.params.is_empty() && !known {
+                    // the engine reports the settings of a receiver it has built
+                    empty.show(ui);
+                } else if empty.rx == RxState::Error {
+                    empty.show_why(ui);
+                }
+                for (k, v) in self.params.ui(ui, mode, &snap.params, known, limit) {
                     self.set_param(k, v);
                 }
             }
-            Tab::Text => self.text.ui(ui),
-            Tab::Images => self.images.ui(ui, &snap.images),
-            Tab::Tables => self.tables.ui(ui, &tables),
+            Tab::Text => self.text.ui(ui, &empty),
+            Tab::Images => self.images.ui(ui, if here { &snap.images } else { &[] }, &empty),
+            Tab::Tables => {
+                if self.tables.ui(ui, if here { &tables } else { &[] }, &empty) {
+                    self.save_tables();
+                }
+            }
             Tab::Aircraft => {
                 let station = self.s.station.position;
                 self.aircraft.phone = self.mobile.on;
-                self.aircraft.ui(ui, &mut self.s.aircraft, station, false);
+                self.aircraft.ui(ui, &mut self.s.aircraft, station, false, &empty);
                 if std::mem::take(&mut self.aircraft.want_station) {
                     self.station_open = true;
                 }
@@ -302,11 +266,17 @@ impl RustyAirSdrApp {
             }
             Tab::Calls => {
                 let caps = crate::widgets::calls::ListenCaps::from_params(snap.mode.filter(|_| snap.running), &snap.params);
-                self.calls.ui(ui, &caps);
+                if self.mobile.on {
+                    crate::widgets::phone_bar::touch_sized(ui);
+                }
+                self.calls.ui(ui, &caps, &empty);
             }
-            Tab::Receiver => {
-                if snap.running {
-                    crate::widgets::margin::section(ui, snap.margin.as_ref(), mode);
+            Tab::Reception => {
+                if matches!(empty.rx, RxState::Stopped | RxState::Starting | RxState::EndOfFile | RxState::Error) {
+                    empty.show_why(ui);
+                    ui.separator();
+                } else {
+                    crate::widgets::margin::section(ui, crate::widgets::margin::shown(&snap), mode);
                 }
                 let band = self.band();
                 let (lo, hi) = self.channel_band();
@@ -317,14 +287,18 @@ impl RustyAirSdrApp {
                     rate: band.rate,
                     channel: band.center + self.s.offset + 0.5 * (lo + hi),
                     channel_width: hi - lo,
-                    running: snap.running,
-                    status: &snap.status,
+                    running: snap.running && !snap.starting && !snap.failed,
+                    state: empty.rx,
+                    status: &snap.receiver_status,
                     quality,
                 };
                 if let Some(f) = self.receiver.ui(ui, &cx) {
                     self.set_offset(f - band.center);
                 }
             }
+        }
+        if empty.start.get() {
+            self.start_again();
         }
         // the Calls tab's Listen / Hold picks (and the end of a Listen, which comes on any tab)
         for p in self.calls.take_params() {
@@ -352,7 +326,7 @@ impl RustyAirSdrApp {
                 }
                 let (source, tuning) = (source_key(&self.s.source), (self.s.center, self.s.offset));
                 let a = self.extras.band_scan.start(mode, &source, tuning, band_scan::clock());
-                if !self.snap.running {
+                if !self.runs() {
                     self.start();
                 }
                 self.band_scan_tune(a);

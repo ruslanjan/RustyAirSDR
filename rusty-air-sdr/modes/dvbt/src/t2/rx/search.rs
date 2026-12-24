@@ -139,6 +139,16 @@ impl T2Demod {
         self.buf.extend_from_slice(x);
         self.p1_budget =
             (self.p1_budget + NARROW_P1_TRIES * x.len() as f64 / self.fs).min(NARROW_P1_TRIES);
+        // partial band: no P1 for 2 s (a T2 frame is at most 250 ms), the signal is gone and DVB-T is looked for again
+        if self.narrow.is_some()
+            && self.p1_count > 0
+            && self.last_p1_pos.is_some_and(|l| (self.end() - l) as f64 > 2.0 * self.fs)
+        {
+            self.p1_count = 0;
+            self.cp_frames = 0;
+            self.last_p1_pos = None;
+            self.lose("no signal");
+        }
         let mut guard = 0;
         while self.step() {
             guard += 1;

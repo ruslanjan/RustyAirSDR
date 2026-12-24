@@ -191,3 +191,39 @@ fn a_stop_during_the_start_sends_nothing() {
     assert_eq!(p.message, "stopped");
     assert!(p.session.as_ref().is_none_or(|s| s.stats().samples == 0));
 }
+
+/// No microphone is needed: without one nothing is sent, and the button stays held all the same.
+#[test]
+fn push_to_talk_holds_for_seconds() {
+    let mut p = TxPanel::default();
+    p.s.what = What::Voice;
+    p.s.audio = AudioIn::Microphone;
+    let mut h = harness(p, 390.0);
+    h.run_steps(2);
+    let at = h.get_by_label("PUSH TO TALK (hold)").rect().center();
+    h.hover_at(at);
+    h.drag_at(at);
+    h.run_steps(300);
+    assert!(h.state().ptt_down, "still held");
+    assert!(h.state().transmit_state().is_none(), "no bar that moves the button");
+    h.drop_at(at);
+    h.run_steps(2);
+    assert!(!h.state().ptt_down);
+}
+
+#[test]
+fn halt_stops_a_transmission_that_is_still_starting() {
+    let mut p = TxPanel::default();
+    let (tx, rx) = channel::<Started>();
+    (p.starting, p.on_air) = (Some(rx), (Target::DummyLoad, 145.5));
+    // the form does not change what is on the air
+    p.s.center_mhz = 7.0;
+    assert_eq!(p.transmit_state().as_deref(), Some("SENDING (no RF): 145.500000 MHz (TX page)"));
+    p.transmit_halt();
+    assert!(p.transmit_state().is_none() && p.sending(), "busy until the worker let the radio go");
+    let token = p.cancel.clone();
+    assert!(token.check().is_err(), "the worker opens no radio");
+    tx.send(Err("stopped".into())).unwrap();
+    p.poll_session();
+    assert!(!p.sending() && p.message == "stopped", "{}", p.message);
+}

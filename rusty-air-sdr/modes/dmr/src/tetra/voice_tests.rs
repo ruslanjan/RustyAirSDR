@@ -88,6 +88,10 @@ fn tracker_gates_by_set_up() {
     t.on_event(&setup(9, 0, 0b0010), 3.5);
     assert_eq!(verdict(t.slot_state(3, 3.6), true), Verdict::Passed);
     assert_ne!(verdict(t.slot_state(3, 3.3), false), Verdict::Passed);
+    assert!(
+        t.slot_state(3, 3.3).enc,
+        "and do not wait for a clear one to be played with it"
+    );
     // a state that is too old does not come back with a repeat: it starts again at the repeat
     t.on_event(&setup(9, 0, 0b0010), 40.0);
     assert_eq!(verdict(t.slot_state(3, 39.0), false), Verdict::Unknown);

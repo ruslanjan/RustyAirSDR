@@ -24,7 +24,7 @@ fn unknown_mode_is_a_usage_error() {
         .unwrap();
     assert_eq!(o.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&o.stderr).contains("unknown mode"));
-    // a bad setting is reported, not fatal
+    // a setting that the mode refuses stops the run: the decodes would be those of other settings
     let o = cli()
         .args([
             "--mode",
@@ -38,11 +38,8 @@ fn unknown_mode_is_a_usage_error() {
         .output()
         .unwrap();
     let err = String::from_utf8_lossy(&o.stderr);
-    assert!(o.status.success(), "{err}");
-    assert!(
-        err.contains("ADS-B") && err.contains("setting nope"),
-        "{err}"
-    );
+    assert_eq!((o.status.code(), o.stdout.len()), (Some(2), 0), "{err}");
+    assert!(err.contains("--param nope=1 is refused") && err.contains("The settings of the mode: "), "{err}");
 }
 
 #[test]

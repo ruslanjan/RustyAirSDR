@@ -15,6 +15,18 @@ impl Ring {
         let v = self.data[(pos % self.cap()) as usize].load(Ordering::Relaxed);
         [v as u8, (v >> 8) as u8]
     }
+    /// Samples before this position are overwritten, or can be at this moment.
+    /// Call it after the samples are read, to know which of them are good.
+    pub(super) fn oldest(&self) -> u64 {
+        fence(Ordering::Acquire);
+        self.filling.load(Ordering::Relaxed).saturating_sub(self.cap())
+    }
+    /// The time at which the sample at `pos` came.
+    fn time_of(&self, pos: u64) -> SystemTime {
+        let head = self.head.load(Ordering::Acquire);
+        let at = UNIX_EPOCH + Duration::from_millis(self.head_ms.load(Ordering::Relaxed));
+        at - Duration::from_secs_f64(head.saturating_sub(pos) as f64 / self.rate)
+    }
 }
 
 pub(super) fn q8(v: f32) -> i8 {
@@ -46,6 +58,8 @@ impl TimeMachineTap {
         self.refresh();
         let Some(r) = &self.ring else { return };
         let mut h = r.head.load(Ordering::Relaxed);
+        r.filling.store(h + (x.len() as u64 + u64::from(self.acc_n)) / u64::from(r.decim), Ordering::Relaxed);
+        fence(Ordering::Release);
         if r.decim == 1 {
             for s in x {
                 r.put(h, q8(s.re), q8(s.im));
@@ -69,6 +83,8 @@ impl TimeMachineTap {
                 }
             }
         }
+        let ms = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+        r.head_ms.store(ms, Ordering::Relaxed);
         r.head.store(h, Ordering::Release);
     }
 
@@ -185,6 +201,8 @@ impl TimeMachine {
             decim: d,
             rate,
             head: AtomicU64::new(0),
+            filling: AtomicU64::new(0),
+            head_ms: AtomicU64::new(0),
             base: AtomicU64::new(0),
             cancel: AtomicBool::new(false),
             enough: AtomicBool::new(false),
@@ -343,9 +361,9 @@ fn save(
     center: Hz,
     sigmf: bool,
 ) {
-    let when = Utc::now().iso();
+    let mut when = r.time_of(start);
     let mut err = String::new();
-    let (mut written, mut missing) = (0u64, 0u64);
+    let (mut written, mut missing, mut gap) = (0u64, 0u64, 0u64);
     match std::fs::File::create(&path) {
         Err(e) => err = crate::storage::cannot_create(&path, &e),
         Ok(f) => {
@@ -376,19 +394,27 @@ fn save(
                 for p in pos..pos + n {
                     blk.extend_from_slice(&r.get(p));
                 }
-                // overwritten while we copied? (the producer went a whole ring ahead)
-                if r.head.load(Ordering::Acquire) - pos > r.cap() {
-                    missing += n;
-                    if written == 0 {
-                        pos += n; // nothing written yet: the file starts later
+                // the first samples can be overwritten while we copied: with a full ring the oldest ones always go
+                let lost = r.oldest().saturating_sub(pos).min(n);
+                missing += lost;
+                if written == 0 {
+                    // the file starts later
+                    pos += lost;
+                    blk.drain(..2 * lost as usize);
+                    if blk.is_empty() {
                         continue;
                     }
-                    blk.fill(0); // keep the timing of what follows
+                    when = r.time_of(pos);
+                } else {
+                    // keep the timing of what follows
+                    gap += lost;
+                    blk[..2 * lost as usize].fill(0);
                 }
                 if let Err(e) = f.write_all(&blk) {
                     err = format!("cannot write {} (disk full?): {e}", path.display());
                     break;
                 }
+                let n = blk.len() as u64 / 2;
                 written += n;
                 pos += n;
                 sh.save_pos.store(pos - start, Ordering::Relaxed);
@@ -414,7 +440,7 @@ fn save(
             format: Some(IqFormat::Cs8),
             rate: r.rate,
             center,
-            datetime: when,
+            datetime: Utc::from_system(when).iso(),
             samples: written,
             description: "RustyAirSDR time machine: the samples around a trigger".into(),
             ..Default::default()
@@ -423,6 +449,10 @@ fn save(
             // the samples are good: the name has the rate and the frequency
             err = format!("saved without its SigMF file: {e}");
         }
+    }
+    if ok && gap > 0 && err.is_empty() {
+        let s = gap as f64 / r.rate;
+        err = format!("the clip is saved, but {s:.3} s inside it are empty: the storage was too slow");
     }
     let mut res = sh.results.lock().unwrap_or_else(|e| e.into_inner());
     if ok {

@@ -57,8 +57,12 @@ pub(super) fn choose(
         && let Some(c) = r.cands.first()
     {
         let text = format!("{} ({:.0} %)", c.name, c.confidence * 100.0);
-        if let Some(m) = c.mode {
-            return (Some(m), text);
+        match c.mode.map(|m| m.0) {
+            // speech and music: by the modulation, below. A sideband receiver needs its dial beside the signal, and
+            // the side is not known: none is started.
+            None | Some("am" | "nfm") => {}
+            Some("usb" | "lsb") => return (None, text),
+            Some(_) => return (c.mode, text),
         }
         if cfg.analogue {
             match r.f.module {
@@ -80,4 +84,27 @@ pub(super) fn choose(
         }
     }
     (None, r.headline.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_voice_gets_a_receiver_only_when_the_switch_is_on() {
+        let result = |mode: &'static str, module| {
+            let mut r = sigid::IdResult { verdict: sigid::Verdict::Likely, ..Default::default() };
+            r.f.module = module;
+            r.cands.push(sigid::Candidate { name: "voice".into(), mode: Some(ModeId(mode)), ..Default::default() });
+            r
+        };
+        let on = AutoConfig::default();
+        let off = AutoConfig { analogue: false, ..AutoConfig::default() };
+        let pick = |r: &sigid::IdResult, cfg: &AutoConfig| choose(r, 446e6, 10e3, cfg).0.map(|m| m.0);
+        let fm = result("nfm", sigid::Mod::Fm);
+        assert_eq!((pick(&fm, &on), pick(&fm, &off)), (Some("nfm"), None));
+        // the side of a sideband voice is not known
+        assert_eq!(pick(&result("usb", sigid::Mod::Unknown), &on), None);
+        assert_eq!(pick(&result("dmr", sigid::Mod::Fsk4), &off), Some("dmr"));
+    }
 }

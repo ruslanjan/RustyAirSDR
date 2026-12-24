@@ -39,6 +39,8 @@ pub struct UmtsReceiver {
     skip: usize,
     rows: Vec<Row>,
     scans: u64,
+    /// Scans since the last [`Receiver::reset`] (a retune): the first ones search wider.
+    since_reset: u64,
     decodes: u64,
     /// Where the carrier was found beside the dial (Hz); every block is moved by it before the search.
     offset: f64,
@@ -61,6 +63,7 @@ impl UmtsReceiver {
             skip: 0,
             rows: Vec::new(),
             scans: 0,
+            since_reset: 0,
             decodes: 0,
             offset: 0.0,
             misses: 0,
@@ -83,6 +86,22 @@ impl UmtsReceiver {
                 self.offset += off;
             }
         }
+        // a cell at the edge of that search shows, but its broadcast channel cannot be read there (a carrier 10 to
+        // 17 kHz beside the dial): the wide search is taken when it reads it
+        if !found.is_empty()
+            && found.iter().all(|c| c.bch_blocks == 0)
+            && (self.since_reset < 3 || self.since_reset.is_multiple_of(5))
+            && let Some(off) = carrier_offset(&self.buf)
+            && off.abs() > 5000.0
+        {
+            let mut moved = self.buf.clone();
+            mix_down(&mut moved, off, UMTS_RATE, 0.0);
+            let better = cell_search(&moved, 7500.0, 8);
+            if better.iter().any(|c| c.bch_blocks > 0) {
+                found = better;
+                self.offset += off;
+            }
+        }
         if found.is_empty() {
             self.misses += 1;
             if self.misses == 3 {
@@ -93,6 +112,7 @@ impl UmtsReceiver {
         }
         self.lock_hold.step(!found.is_empty(), 1.0);
         self.scans += 1;
+        self.since_reset += 1;
         for c in found {
             let idx = self.rows.iter().position(|r| r.psc == c.psc);
             let is_new = idx.is_none();
@@ -159,7 +179,7 @@ impl UmtsReceiver {
         }
         let mut d = Decode::new(UMTS, s)
             .field("psc", r.psc)
-            .field("group", r.group)
+            .field("code_group", r.group)
             .field("ec_io_db", format!("{:.1}", r.ec_io))
             .field("rscp_dbfs", format!("{:.1}", r.rscp))
             .field("cfo_hz", format!("{:.0}", r.cfo))
@@ -261,9 +281,11 @@ impl Receiver for UmtsReceiver {
     }
 
     fn reset(&mut self) {
+        self.lock_hold.reset();
         self.buf.clear();
         self.skip = 0;
         self.offset = 0.0;
         self.misses = 0;
+        self.since_reset = 0;
     }
 }

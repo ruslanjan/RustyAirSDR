@@ -73,7 +73,7 @@ impl Panel for LogPanel {
         let mut modes: Vec<String> = sh.log.iter().map(|r| r.mode.clone()).collect();
         modes.sort();
         modes.dedup();
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search frequency, mode, tag").desired_width(240.0));
             egui::ComboBox::from_id_salt("scan-log-mode").selected_text(if self.mode.is_empty() { "All modes" } else { self.mode.as_str() }).show_ui(ui, |ui| {
                 ui.selectable_value(&mut self.mode, String::new(), "All modes");
@@ -86,7 +86,7 @@ impl Panel for LogPanel {
                     ui.selectable_value(&mut self.sort, s, format!("{s:?}"));
                 }
             });
-            ui.toggle_value(&mut self.desc, "Desc");
+            ui.toggle_value(&mut self.desc, "Descending").on_hover_text("The newest, the highest or the longest first");
             if ui.button("Open hit log…").on_hover_text("Read a hit log file of the hunt (JSON lines)").clicked()
                 && let Some(p) = crate::filedlg::FileDialog::new().set_title("Open hit log").pick_file()
             {
@@ -117,21 +117,23 @@ impl Panel for LogPanel {
             ui.label(RichText::new("No hits yet. The Sweep adds a row when a channel goes quiet; the Hunt adds a row for each hit.").weak());
             return;
         }
-        egui::Grid::new("scan-log-rows").striped(true).num_columns(7).spacing([18.0, 3.0]).show(ui, |ui| {
-            for h in ["Time", "Frequency", "Mode", "Proof", "Duration", "Radio", "Tags"] {
-                ui.label(RichText::new(h).strong());
-            }
-            ui.end_row();
-            for r in rows.iter().take(2000) {
-                ui.label(RichText::new(rusty_air_sdr_scan::util::iso_utc_ms(r.at_ms).replace('T', " ").trim_end_matches('Z').to_owned()).monospace());
-                ui.label(format!("{:.4}", r.freq_hz / 1e6));
-                ui.label(&r.mode);
-                ui.label(RichText::new(&r.proof).monospace());
-                ui.label(format!("{:.1} s", r.duration_ms as f64 / 1000.0));
-                ui.label(if r.radio >= 0 { format!("R{}", r.radio) } else { "-".into() });
-                ui.label(r.tags.join(", "));
+        egui::ScrollArea::both().id_salt("scan-log-scroll").auto_shrink([false, true]).show(ui, |ui| {
+            egui::Grid::new("scan-log-rows").striped(true).num_columns(7).spacing([18.0, 3.0]).show(ui, |ui| {
+                for h in ["Time", "Frequency", "Mode", "Proof", "Duration", "Radio", "Tags"] {
+                    ui.label(RichText::new(h).strong());
+                }
                 ui.end_row();
-            }
+                for r in rows.iter().take(2000) {
+                    ui.label(RichText::new(rusty_air_sdr_scan::util::iso_utc_ms(r.at_ms).replace('T', " ").trim_end_matches('Z').to_owned()).monospace());
+                    ui.label(format!("{:.4}", r.freq_hz / 1e6));
+                    ui.label(&r.mode);
+                    ui.label(RichText::new(&r.proof).monospace());
+                    ui.label(format!("{:.1} s", r.duration_ms as f64 / 1000.0));
+                    ui.label(if r.radio >= 0 { format!("R{}", r.radio) } else { "-".into() });
+                    ui.label(r.tags.join(", "));
+                    ui.end_row();
+                }
+            });
         });
     }
 }

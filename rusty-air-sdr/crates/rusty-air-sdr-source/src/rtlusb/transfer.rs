@@ -197,10 +197,34 @@ impl NusbStream {
             self.ep.submit(b);
         }
     }
+
+    /// Takes the queued transfers back.
+    fn cancel(&mut self) {
+        self.ep.cancel_all();
+        let until = Instant::now() + Duration::from_secs(1);
+        while self.ep.pending() > 0 && Instant::now() < until {
+            let _ = self.ep.wait_next_complete(Duration::from_millis(100));
+        }
+    }
+
+    /// Clears a halt of the endpoint. A halt stays when the program that
+    /// caused it is gone: the dongle opened as usual and gave no samples.
+    pub(super) fn clear_halt(&mut self) -> std::result::Result<(), nusb::Error> {
+        use nusb::MaybeFuture;
+        self.cancel();
+        self.ep.clear_halt().wait()
+    }
 }
 
 impl ByteStream for NusbStream {
     fn next_block(&mut self, sink: &mut dyn FnMut(&[u8])) -> std::result::Result<(), String> {
+        if !self.started {
+            self.started = true;
+            // a halt left by an earlier program, or by the reset of the FIFO
+            if let Err(e) = self.clear_halt() {
+                log::debug!("RTL-SDR: clear halt: {e}");
+            }
+        }
         self.fill();
         let Some(c) = self.ep.wait_next_complete(Duration::from_millis(100)) else {
             return Ok(());
@@ -210,11 +234,17 @@ impl ByteStream for NusbStream {
         }
         match c.status {
             Ok(()) => {
+                self.stalled = false;
                 self.ep.submit(c.buffer);
                 Ok(())
             }
             Err(nusb::transfer::TransferError::Disconnected) => {
                 Err("the RTL-SDR was unplugged".to_owned())
+            }
+            Err(nusb::transfer::TransferError::Stall) if !self.stalled => {
+                log::warn!("RTL-SDR: the endpoint stalled, starting it again");
+                self.stalled = true;
+                self.clear_halt().map_err(|e| format!("USB endpoint stalled: {e}"))
             }
             Err(e) => Err(format!("USB transfer failed: {e}")),
         }
@@ -223,11 +253,7 @@ impl ByteStream for NusbStream {
 
 impl Drop for NusbStream {
     fn drop(&mut self) {
-        self.ep.cancel_all();
-        let until = Instant::now() + Duration::from_secs(1);
-        while self.ep.pending() > 0 && Instant::now() < until {
-            let _ = self.ep.wait_next_complete(Duration::from_millis(100));
-        }
+        self.cancel();
     }
 }
 
@@ -326,7 +352,10 @@ pub(super) fn retry_once(
 
 pub(super) fn apply_gain(dev: &mut Dev, db: Option<f32>) -> Result<()> {
     match db {
-        None => retry_once(dev, "automatic gain", |d| d.set_tuner_gain_mode(0)).map(|_| ()),
+        None => {
+            retry_once(dev, "automatic gain", |d| d.set_tuner_gain_mode(0))?;
+            retry_once(dev, "automatic gain", |d| d.settle_vga_gain()).map(|_| ())
+        }
         Some(db) => {
             let n = dev.get_tuner_gains(None).max(0) as usize;
             let mut gains = vec![0i32; n];

@@ -1,12 +1,13 @@
 //! Tuning of the R820T / R828D: LNA, mixer and VGA gain, the IF bandwidth and the frequency.
 
-use super::{Chip, FILT_HP_BW1, FILT_HP_BW2, HF, IF_LOW_PASS_BW_TABLE, LNA_GAIN_STEPS, MIXER_GAIN_STEPS, UHF, VHF};
+use super::{Chip, FIXED_VGA, FILT_HP_BW1, FILT_HP_BW2, HF, IF_LOW_PASS_BW_TABLE, LNA_GAIN_STEPS, MIXER_GAIN_STEPS, UHF, VHF};
 use crate::rtl::RtlSdr;
 use crate::transfer::UsbTransfer;
 
 impl<T: UsbTransfer> RtlSdr<T> {
     /// Manual gain (`set_manual_gain`) with `gain` in tenths of a dB, or automatic gain (`r82xx_set_gain`).
     pub(crate) fn r82_set_gain(&mut self, set_manual_gain: bool, gain: i32) -> i32 {
+        self.r82.vga = FIXED_VGA;
         if set_manual_gain {
             let mut total_gain = 0i32;
             let mut mix_index = 0usize;
@@ -84,6 +85,7 @@ impl<T: UsbTransfer> RtlSdr<T> {
                 return rc;
             }
         }
+        self.r82.vga = vga.min(15);
         0
     }
 
@@ -93,9 +95,10 @@ impl<T: UsbTransfer> RtlSdr<T> {
         (reg(0x05), reg(0x07), reg(0x0c))
     }
 
-    /// Fixed VGA gain (16.3 dB) (`r82xx_set_vga_gain`).
-    fn r82_set_vga_gain(&mut self) -> i32 {
-        self.r82_write_reg_mask(0x0c, 0x08, 0x9f)
+    /// The VGA gain (`r82xx_set_vga_gain`): fixed at 16.3 dB, or the step that was set by hand, which librtlsdr does not
+    /// have. (Every tune writes it: a hand-set VGA was lost with the first retune.)
+    pub(crate) fn r82_set_vga_gain(&mut self) -> i32 {
+        self.r82_write_reg_mask(0x0c, self.r82.vga, 0x9f)
     }
 
     /// IF filter bandwidth; returns the IF frequency in Hz the demodulator must use, or a negative error (`r82xx_set_bandwidth`).

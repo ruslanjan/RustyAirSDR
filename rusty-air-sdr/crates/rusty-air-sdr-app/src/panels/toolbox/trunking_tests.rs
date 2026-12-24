@@ -270,3 +270,23 @@ fn follow_calls_above_the_spectrum_on_p25_and_nxdn() {
     assert!(matches!(r.commands.as_slice(), [Command::SetSecondMode(Some(s))] if s.mode.0 == "nxdn" && s.freq == home), "{:?}", r.commands);
     draw(&mut p, &Station::default());
 }
+
+/// A TETRA call on the control channel's own carrier plays in the main receiver, so it is not in the call log. The
+/// panel says so, inside the screen of a phone too, and only when there was one.
+#[test]
+fn a_call_on_the_own_carrier_is_explained() {
+    use egui_kittest::kittest::Queryable;
+    for width in [390.0, 1000.0] {
+        for own in [false, true] {
+            let mut p = TrunkingPanel::new(temp_dir("trunking-own"));
+            p.f.own_carrier = u64::from(own);
+            let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(width, 800.0)).build_ui(move |ui| {
+                with_snap(&Snapshot::default(), &[], &Station::default(), 390e6, |cx| p.ui(ui, cx));
+            });
+            h.run_steps(3);
+            let note = h.query_by_label_contains("own carrier is left to the main receiver").map(|n| n.rect());
+            assert_eq!(note.is_some(), own);
+            assert!(note.is_none_or(|r| r.right() <= width), "{note:?}");
+        }
+    }
+}

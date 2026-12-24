@@ -206,6 +206,23 @@ impl<T: UsbTransfer> RtlSdr<T> {
         r
     }
 
+    /// Gives the VGA of an R820T / R828D the step that every tune gives it. librtlsdr sets it 10 dB higher with the
+    /// automatic gain, until the first tune: the level fell with that one.
+    pub fn settle_vga_gain(&mut self) -> i32 {
+        if !self.has_tuner_stage_gains() {
+            return 0;
+        }
+        self.set_i2c_repeater(true);
+        let r = self.r82_set_vga_gain();
+        self.set_i2c_repeater(false);
+        r
+    }
+
+    /// False when the PLL of an R820T / R828D did not lock at the last tune: librtlsdr prints that and reports success.
+    pub fn tuner_locked(&self) -> bool {
+        !self.has_tuner_stage_gains() || self.r82.has_lock
+    }
+
     /// (lna, mixer, vga) steps as last written to an R820T / R828D.
     pub fn get_tuner_stage_gains(&self) -> Option<(u8, u8, u8)> {
         self.has_tuner_stage_gains().then(|| self.r82_stage_gains())

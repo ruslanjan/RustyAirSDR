@@ -39,7 +39,7 @@ impl TxPanel {
     }
 
     pub(super) fn presets_ui(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.add(egui::TextEdit::singleline(&mut self.preset_name).hint_text("preset name").desired_width(140.0));
             if ui.add_enabled(!self.preset_name.trim().is_empty(), egui::Button::new("Save")).clicked() {
                 let n = self.preset_name.clone();
@@ -53,7 +53,7 @@ impl TxPanel {
         }
         let mut action = None;
         for (i, p) in self.s.presets.iter().enumerate() {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if ui.button(&p.name).on_hover_text("Use this preset").clicked() {
                     action = Some((i, false));
                 }

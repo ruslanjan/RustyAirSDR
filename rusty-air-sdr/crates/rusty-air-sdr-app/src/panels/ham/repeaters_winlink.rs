@@ -80,7 +80,7 @@ impl Panel for RepeaterPanel {
             }
             ui.label(&self.status);
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let name_lbl = ui.label("Mode");
             ui.add(
                 egui::TextEdit::singleline(&mut self.s.mode)
@@ -247,7 +247,7 @@ impl Panel for WinlinkPanel {
             return;
         }
         let mb = Mailbox::new(&self.s.mailbox);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             for f in Folder::ALL {
                 ui.selectable_value(&mut self.folder, f, f.name());
             }

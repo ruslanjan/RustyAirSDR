@@ -16,16 +16,17 @@ impl RustyAirSdrApp {
             }
             // a tab of the phone layout: --tab phone/radio
             if w.eq_ignore_ascii_case("phone")
-                && let Some(t) = crate::widgets::phone_bar::PhoneTab::ALL.into_iter().find(|x| x.name().eq_ignore_ascii_case(sub))
+                && let Some(t) = crate::widgets::phone_bar::PhoneTab::ALL.into_iter().find(|x| x.name().eq_ignore_ascii_case(if sub.eq_ignore_ascii_case("decodes") { "results" } else { sub }))
             {
                 self.mobile.tab = t;
             }
             // the first word is enough: --tab scan/sweep is "Sweep range"
             let pick = |tabs: &[pages::SubTab]| tabs.iter().find(|x| x.0.eq_ignore_ascii_case(sub) || x.0.split(' ').next().is_some_and(|w| w.eq_ignore_ascii_case(sub))).map(|x| x.0.to_owned());
-            if let Some(n) = pick(pages::SCAN_TABS) {
-                self.s.scan_tab = n;
-            } else if let Some(n) = pick(pages::HAM_TABS) {
-                self.s.ham_tab = n;
+            // both pages have a Log
+            match self.s.workspace {
+                Workspace::Ham => self.s.ham_tab = pick(pages::HAM_TABS).unwrap_or_default(),
+                Workspace::Scan => self.s.scan_tab = pick(pages::SCAN_TABS).unwrap_or_default(),
+                _ => {}
             }
         }
         if opts.device.as_deref() == Some("rtlusb") {
@@ -51,7 +52,7 @@ impl RustyAirSdrApp {
         self.apply_show(opts.show.as_deref().unwrap_or(""));
         let phone_tab = self.mobile.tab;
         self.show_tab(opts.show.as_deref());
-        // --tab phone/spectrum wins over the Decodes tab of --show receiver:<mode> (a mode on another phone tab)
+        // --tab phone/spectrum wins over the Results tab of --show receiver:<mode> (a mode on another phone tab)
         if opts.tab.as_deref().is_some_and(|t| t.to_ascii_lowercase().starts_with("phone/")) {
             self.mobile.tab = phone_tab;
         }

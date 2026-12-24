@@ -184,6 +184,11 @@ pub trait Panel {
     fn recording(&self) -> bool {
         false
     }
+    /// What the panel has armed or sends now: every page then shows it with a button that calls [`Panel::transmit_halt`].
+    fn transmit_state(&self) -> Option<String> {
+        None
+    }
+    fn transmit_halt(&mut self) {}
     /// The panel's own settings as text (JSON), saved with the app settings.
     fn save(&self) -> Option<String> {
         None

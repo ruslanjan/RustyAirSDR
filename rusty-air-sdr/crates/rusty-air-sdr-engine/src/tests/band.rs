@@ -122,3 +122,13 @@ fn an_offset_outside_the_band_gives_silence_and_an_error() {
     let err = s.error.as_deref().unwrap_or_default();
     assert!(err.starts_with(OUT_OF_BAND), "{err}");
 }
+
+#[test]
+fn a_channel_outside_the_band_is_no_lost_source_after_stop() {
+    let e = Engine::spawn_with(cfg(ModeId("nfm"), 40_000.0 + RATE, true), true, peak_factories(40_000.0));
+    let s = wait_for(&e, 5.0, |s| s.error.is_some());
+    assert!(!s.failed);
+    assert!(e.send(Command::Stop));
+    let s = wait_for(&e, 5.0, |s| !s.running);
+    assert!(s.error.is_some() && !s.failed, "{:?}", s.error);
+}

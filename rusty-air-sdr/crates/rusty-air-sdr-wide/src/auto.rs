@@ -25,6 +25,7 @@ use crate::channel::{ChannelPath, Source};
 use crate::sigid;
 use rusty_air_sdr_core::{Complex32, Hz, ModeId};
 
+mod by_hand;
 mod ident;
 mod pick;
 
@@ -162,6 +163,9 @@ pub struct Auto {
 /// Entries of the learned list at most.
 const MAX_LEARNED: usize = 64;
 
+/// A carrier this near a learned one is the same, Hz.
+const LEARNED_NEAR: f64 = 3_000.0;
+
 /// Identifications that run at the same time at most (each keeps a buffer).
 const MAX_IDENT: usize = 4;
 
@@ -227,7 +231,7 @@ impl Auto {
     fn learned_mode(&self, abs: Hz) -> Option<ModeId> {
         self.learned
             .iter()
-            .find(|k| (k.0 - abs).abs() <= 3_000.0)
+            .find(|k| (k.0 - abs).abs() <= LEARNED_NEAR)
             .map(|k| k.1)
     }
 
@@ -249,43 +253,6 @@ impl Auto {
             }
         }
         self.finder.reset();
-    }
-
-    /// Switch an entry off or on.
-    pub fn set_enabled(&mut self, id: u32, on: bool, bank: &mut Bank) {
-        let Some(e) = self.entries.iter_mut().find(|e| e.id == id) else {
-            return;
-        };
-        if !on {
-            if let AutoState::Running(c) = e.state {
-                bank.remove(c);
-            }
-            e.state = AutoState::Off;
-            e.path = None;
-            e.buf = Vec::new();
-        } else if e.state == AutoState::Off {
-            e.state = AutoState::Identifying;
-            e.tries = 0;
-        }
-    }
-
-    /// Give an entry a mode by hand (None: identify it again).
-    pub fn set_mode(&mut self, id: u32, mode: Option<ModeId>, bank: &mut Bank) {
-        let Some(e) = self.entries.iter_mut().find(|e| e.id == id) else {
-            return;
-        };
-        if let AutoState::Running(c) = e.state {
-            bank.remove(c);
-        }
-        e.manual = mode.is_some();
-        e.mode = mode;
-        e.tries = 0;
-        e.path = None;
-        e.buf = Vec::new();
-        e.state = AutoState::Identifying;
-        if mode.is_some() {
-            e.identity = "set by hand".into();
-        }
     }
 
     /// The list, lowest frequency first.
@@ -458,8 +425,7 @@ impl Auto {
                             self.learned.push((abs, m));
                         }
                     }
-                    None if r.verdict == sigid::Verdict::Likely
-                        && r.cands.first().is_some_and(|c| c.mode.is_none()) =>
+                    None if r.verdict == sigid::Verdict::Likely =>
                     {
                         e.state = AutoState::NoDecoder;
                         continue;

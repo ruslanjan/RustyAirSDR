@@ -132,6 +132,10 @@ struct NusbStream {
     ep: nusb::Endpoint<nusb::transfer::Bulk, nusb::transfer::In>,
     transfers: usize,
     size: usize,
+    /// The first transfers were queued.
+    started: bool,
+    /// The last transfer that ended was a stall that was cleared: a second one in a row is an error.
+    stalled: bool,
 }
 
 /// Settings of an RTL-SDR on USB.

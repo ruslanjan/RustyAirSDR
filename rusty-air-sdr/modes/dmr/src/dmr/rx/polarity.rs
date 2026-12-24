@@ -14,6 +14,8 @@ use super::*;
 /// it was (a channel that decoded is not turned over by a short run of bursts that are hard to read).
 const HUNT: u32 = 4;
 const HOLD: u32 = 48;
+/// The same while a message is read (at most 127 blocks).
+const MESSAGE_HOLD: u32 = 140;
 /// A sync counts when all its 24 symbols are right and the SNR of its fit is at least this (dB): far above the
 /// decoding limit, where a burst in the right reading passes its checks.
 const STRONG_SNR_DB: f32 = 15.0;
@@ -28,7 +30,10 @@ impl DmrReceiver {
     /// A sync whose burst may confirm the reading (`bad`: wrong sync symbols, `snr`: of its fit). True when the
     /// levels were turned over and the sync is no longer valid.
     pub(super) fn note_sync(&mut self, bad: usize, snr: f32) -> bool {
-        if bad > 0 || snr < STRONG_SNR_DB {
+        // the blocks of a message have no check of their own, only its header (which passed) and its end
+        let message = self.pol_sure && self.slots.iter().any(|s| s.msg.is_some());
+        self.message_syncs = if message { self.message_syncs + 1 } else { 0 };
+        if bad > 0 || snr < STRONG_SNR_DB || (message && self.message_syncs <= MESSAGE_HOLD) {
             return false;
         }
         self.unchecked += 1;
@@ -40,6 +45,9 @@ impl DmrReceiver {
     }
 
     fn flip_polarity(&mut self) {
+        for slot in 0..self.slots.len() {
+            self.end_call(slot, false);
+        }
         self.inverted = !self.inverted;
         self.unchecked = 0;
         self.pol_sure = false;

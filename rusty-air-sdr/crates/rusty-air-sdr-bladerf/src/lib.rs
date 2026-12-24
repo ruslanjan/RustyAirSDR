@@ -84,7 +84,7 @@ pub fn entries(serial: &str, product: &str) -> Vec<Radio> {
     } else {
         product
     };
-    let tail = &serial[serial.len().saturating_sub(4)..];
+    let tail = rusty_air_sdr_core::serial_tail(serial);
     let name = if tail.is_empty() {
         base.to_owned()
     } else {

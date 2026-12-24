@@ -74,7 +74,7 @@ impl T2Demod {
             match self.detect_gi(anchor) {
                 None => return false,
                 Some(false) => {
-                    self.note = "no guard interval found".into();
+                    self.lose("no guard interval found");
                     self.cp_frames = 0;
                     self.gi_checked = Some(anchor);
                     self.phase = Phase::Search;

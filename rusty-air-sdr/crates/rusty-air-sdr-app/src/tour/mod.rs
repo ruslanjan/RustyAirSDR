@@ -77,9 +77,9 @@ pub const FIRST_RUN: &[Step] = &[
     step(
         Anchor::Spectrum,
         "Spectrum and waterfall",
-        "Click a signal to listen there. Hold Ctrl and scroll to zoom. Peak hold in the View menu keeps the strongest level seen on each frequency.",
+        "Click a signal to listen there. Hold Ctrl and scroll to zoom. Peak hold (the Spectrum button above the plot) keeps the strongest level seen on each frequency.",
     ),
-    step(Anchor::Panel, "Mode panel", "Each mode has its own settings and outputs: decodes, text, images and tables. They change with the selected mode."),
+    step(Anchor::Panel, "Mode panel", "Each mode has its own tabs for what it receives: calls, decodes, text, images, tables. Reception says how good the signal is, Settings has the options of the mode."),
     step(Anchor::Memory, "Memory", "Memory opens the list of the stored frequencies. The star after the frequency stores the tuned frequency with its mode."),
     step(Anchor::Receivers, "Receivers", "Each receiver pairs a radio with a mode. This strip switches between them and chooses which one plays sound."),
     step(Anchor::Audio, "Audio", "Mute and the volume are here. The button after the volume opens the audio cleanup."),
@@ -119,7 +119,7 @@ pub const TOURS: &[Tour] = &[
         title: "Recording",
         steps: &[
             step(Anchor::Source, "Record the samples", "The Record part saves the raw signal to a file for later playback."),
-            step(Anchor::Panel, "Save the results", "Save results writes the decodes or the tables of the mode to a file."),
+            step(Anchor::Panel, "Save the results", "Decodes, Calls and Tables have an Export button that writes what the tab shows to a file. History keeps every decode."),
         ],
     },
     Tour {
@@ -134,7 +134,7 @@ pub const TOURS: &[Tour] = &[
             step(
                 Anchor::Spectrum,
                 "Peak hold",
-                "Peak hold in the View menu keeps the strongest level seen on each frequency, so short bursts stay visible while scanning.",
+                "Peak hold (the Spectrum button above the plot) keeps the strongest level seen on each frequency, so short bursts stay visible while scanning.",
             ),
         ],
     },

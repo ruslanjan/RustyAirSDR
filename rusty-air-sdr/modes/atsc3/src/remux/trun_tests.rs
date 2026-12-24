@@ -452,3 +452,14 @@ fn damaged_fragments_give_only_real_media() {
         check(&d);
     }
 }
+
+#[test]
+fn the_same_bytes_again_and_again_are_not_read() {
+    // 200 runs that all point at the same 1000 bytes: at most the size of the segment comes out
+    let runs = (0..200).map(|_| Run::defaults(At::Mdat(0), 1)).collect();
+    let seg = Seg::new(runs, 1000);
+    let len = seg.bytes().0.len();
+    let s = seg.parse(&track(10, 1000, 0));
+    let bytes: usize = s.iter().map(|x| x.data.len()).sum();
+    assert!(!s.is_empty() && bytes <= len, "{bytes} of {len}");
+}

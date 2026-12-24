@@ -108,11 +108,11 @@ pub(crate) fn load_library(path: &Path) -> Result<Library, String> {
     r.map_err(|e| {
         let t = e.to_string();
         let hint = if t.contains("(os error 126)") {
-            " (a DLL the plug-in needs is missing: put it in the same folder)"
+            " (a DLL the codec file needs is missing: put it in the same folder)"
         } else if t.contains("(os error 193)") {
-            " (wrong bit width: use a 64-bit plug-in)"
+            " (wrong bit width: use a 64-bit codec file)"
         } else if t.contains("incompatible architecture") || t.contains("wrong ELF class") {
-            " (the plug-in was built for another processor)"
+            " (the codec file was built for another processor)"
         } else {
             ""
         };

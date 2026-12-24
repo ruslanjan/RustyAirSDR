@@ -22,6 +22,8 @@ mod radio;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_end;
+#[cfg(test)]
 mod tests_learn;
 #[cfg(test)]
 mod tests_p25_nxdn;
@@ -32,9 +34,9 @@ pub use grant::{grant_from_decode, grants_from_decode, is_trunk_mode, proto_of_m
 pub use learn::{ChannelLearner, Learnt};
 pub use radio::{Away, SliceRadio, SliceView};
 
-use crate::trunkpool::{PoolConfig, TrunkPool};
+use crate::trunkpool::{PoolConfig, Proto, TrunkPool};
 use rusty_air_sdr_core::Decode;
-use rusty_air_sdr_engine::{Command, Snapshot};
+use rusty_air_sdr_engine::{Command, FIELD_SECOND, Snapshot};
 use std::sync::{Arc, Mutex};
 
 /// The learnt channels belong to the control channel within this distance; farther away is another network, Hz.
@@ -46,6 +48,8 @@ pub struct Follower {
     view: Arc<Mutex<SliceView>>,
     /// Grants read from the decodes since the start.
     pub grants_seen: u64,
+    /// Those of them for a call on the main receiver's own carrier (TETRA): it plays there, not through the follower.
+    pub own_carrier: u64,
     /// The channels of a DMR Tier III or NXDN network learnt while listening (learn.rs).
     pub learner: ChannelLearner,
     /// The last channel learnt, for the panel.
@@ -70,6 +74,11 @@ fn tier3_control(d: &Decode) -> bool {
         && (f("opcode") == Some("0x19") || f("type") == Some("grant"))
 }
 
+/// The control channel in use keeps its place against another one in the capture for this long, s.
+const CONTROL_HOLD_S: f64 = 10.0;
+/// Two carriers closer than this are the same one, Hz.
+const SAME_CARRIER_HZ: f64 = 2000.0;
+
 /// A control channel heard this long ago still counts, s.
 const CONTROL_SEEN_S: f64 = 30.0;
 
@@ -82,6 +91,7 @@ impl Follower {
             pool,
             view,
             grants_seen: 0,
+            own_carrier: 0,
             learner: ChannelLearner::default(),
             last_learnt: None,
             waiting: Default::default(),
@@ -129,7 +139,7 @@ impl Follower {
     /// One frame: the radio state from the snapshot, the decodes to the pool,
     /// the time step. Returns the engine commands of the radio.
     pub fn step(&mut self, snap: &Snapshot, decodes: &[Decode], now: f64) -> Vec<Command> {
-        radio::update_view(&self.view, snap);
+        radio::update_view(&self.view, snap, now);
         let second_active = snap.second.active;
         if self.pool.control_device().is_none() {
             // The radio just started: it takes the control channel before the
@@ -158,12 +168,23 @@ impl Follower {
                     .find(|(k, _)| k == "wide_freq_hz")
                     .and_then(|(_, v)| v.parse::<f64>().ok());
                 // the main receiver's own control channel wins over one a whole-span receiver hears
-                let main_lately = self
-                    .control_seen
-                    .is_some_and(|(h, t)| h.is_none() && now - t <= 2.0);
-                if wide.is_none() || !main_lately {
-                    self.control_seen = Some((wide, now));
+                // (or over another one of them): an unchanged control block is told every 3 s only
+                let other = wide.is_some()
+                    && self.control_seen.is_some_and(|(h, t)| {
+                        now - t <= CONTROL_HOLD_S
+                            && match (h, wide) {
+                                (Some(h), Some(w)) => (h - w).abs() > SAME_CARRIER_HZ,
+                                _ => true,
+                            }
+                    });
+                if other {
+                    // the channel numbers and calls of another control channel are not ours
+                    continue;
                 }
+                self.control_seen = Some((wide, now));
+            }
+            if d.mode.0 == "tetra" && !self.tetra_decode(d, now) {
+                continue;
             }
             // a phase 2 voice channel's own MAC grant (the second receiver on the followed call) is not the control
             // channel's: it has no slot and would end the call as "moved"
@@ -175,7 +196,13 @@ impl Follower {
                 // a channel the plan does not have: learnt from the network, or waiting for its voice to be heard
                 if g.freq_hz <= 0.0 && learn::learns(g.proto) && g.channel >= 0 {
                     match self.learner.freq(g.channel) {
-                        Some((hz, _)) => g.freq_hz = hz,
+                        Some((hz, how)) => {
+                            g.freq_hz = hz;
+                            // an estimate can be wrong and a match by chance happens: keep listening
+                            if how != Learnt::Announced {
+                                self.learner.note_grant(now, &g);
+                            }
+                        }
                         None => {
                             self.learner.note_grant(now, &g);
                             *self.waiting.entry(g.channel).or_default() += 1;
@@ -187,6 +214,32 @@ impl Follower {
         }
         self.pool.tick(now);
         radio::take_commands(&self.view)
+    }
+
+    /// A TETRA decode: the voice and the release of the call that is followed. False when its grant is not for the
+    /// follower: the main receiver plays a call on its own carrier already.
+    fn tetra_decode(&mut self, d: &Decode, now: f64) -> bool {
+        let f = |k: &str| {
+            d.fields
+                .iter()
+                .find(|(n, _)| n == k)
+                .map(|(_, v)| v.as_str())
+        };
+        let second = f(FIELD_SECOND).is_some();
+        if f("released") == Some("yes")
+            && let Some(id) = f("call_id").and_then(|v| v.parse().ok())
+        {
+            self.pool.call_released(Proto::Tetra, id, now);
+        }
+        if second && let Some(a) = f("audio") {
+            radio::note_voice(&self.view, a == "start", now);
+        }
+        let own = f("this_carrier") == Some("yes") && f("wide_freq_hz").is_none();
+        if own {
+            self.grants_seen += 1;
+            self.own_carrier += 1;
+        }
+        !own
     }
 
     /// Stop following: the call ends and the second mode goes off (and the

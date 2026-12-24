@@ -42,6 +42,36 @@ fn jt65_one_strong_station() {
 }
 
 #[test]
+fn jt65_two_stations_a_few_tones_apart() {
+    // the second one 3 dB weaker, 0.3 s later, 8 and 14 Hz above the first (3 and 5 tones)
+    for beside in [8.0, 14.0] {
+        let sp = spec_cfg(Mode::Jt65, 0, 0.0);
+        let mut c = vec![Complex32::default(); ((sp.period + 6.0) * AUDIO_RATE) as usize];
+        let sent = ["W9XYZ K1ABC RRR", "CQ DL7ACA JO40"];
+        for (msg, hz, amp, dt) in [
+            (sent[0], 1276.0, 0.5, 0.0),
+            (sent[1], 1276.0 + beside, 0.354, 0.3),
+        ] {
+            assert!(add_transmission(
+                Mode::Jt65,
+                msg,
+                hz,
+                amp,
+                AUDIO_RATE,
+                3.0 + sp.t0 + dt,
+                0,
+                sp.period,
+                &mut c
+            ));
+        }
+        let (mut nz, sig) = (Noise::new(5), sigma_for(0.5, -12.0));
+        let x = c.iter().map(|v| v.re + (sig * nz.gauss()) as f32).collect();
+        let d = decode_slot(&Slot::new(Mode::Jt65, x, -3.0), &mut DecState::default());
+        assert_eq!(msgs(&d), sent.map(String::from).into(), "{beside} Hz");
+    }
+}
+
+#[test]
 fn fst4_near_the_limit() {
     // the 0 dB station at -23 dB in 2500 Hz (FST4-60); the others are 3 dB and more below it
     check(Make::new(Mode::Fst4, -23.0), -0.5);

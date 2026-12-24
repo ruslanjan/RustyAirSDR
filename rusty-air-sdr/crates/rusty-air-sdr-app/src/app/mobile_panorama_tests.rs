@@ -60,3 +60,24 @@ fn panorama_fits_a_phone_with_finger_sized_controls() {
         assert!(r.right() <= PHONE.x + 0.5 && r.height() >= 44.0, "combo box finger sized and inside: {r:?}");
     }
 }
+
+#[test]
+fn the_note_on_a_wide_relative_bw_fits_a_phone() {
+    let mut app = new_app();
+    app.s.workspace = Workspace::Scan;
+    app.s.scan_tab = "Panorama".into();
+    let mut h = harness(app, PHONE);
+    h.run();
+    h.get_by_label("Options").click();
+    h.run();
+    assert!(h.query_by_label_contains("dark stripes can show").is_none(), "not at the radio's own part");
+    let slider = h.get_all_by_role(egui::accesskit::Role::Slider).find(|n| n.rect().height() > 0.0 && n.accesskit_node().numeric_value() == Some(25.0));
+    slider.expect("the Relative BW slider").focus();
+    h.run();
+    for _ in 0..13 {
+        h.key_press(egui::Key::ArrowRight);
+        h.run();
+    }
+    let r = h.get_by_label_contains("dark stripes can show").rect();
+    assert!(r.left() >= 0.0 && r.right() <= PHONE.x + 0.5 && r.width() > 150.0, "inside the screen, not squeezed: {r:?}");
+}

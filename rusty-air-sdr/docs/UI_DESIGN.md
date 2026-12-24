@@ -140,10 +140,10 @@ In this order. "Main tab" is the one that opens when the user picks the mode.
 | Images | Pictures, also while they come in | TV, weather satellites, SSTV, fax | Those modes |
 | Tables | Lists that the mode keeps up to date: cells, services, stations | Modes that make one | Modes that make only lists |
 | Reception | Why it decodes well or badly: margin, carriers, errors | Every mode | Modes that give nothing else |
-| Settings | The options of this mode | Modes that have options | Analogue voice and broadcast |
+| Settings | The options of this mode | Modes that have options | Analogue voice and broadcast without messages |
 
 - If a mode makes one table, the tab has the name of that table ("Cells", "Services") instead of "Tables".
-- "Reception" is the tab that is called "Receiver" today. "Receiver" is also the word for RX 1 to RX 4 and for the
+- "Reception" is the tab that was called "Receiver". "Receiver" is also the word for RX 1 to RX 4 and for the
   whole app, and the tab answers "how good is the reception?".
 - Above the tabs: the mode name and one line on what the mode is. "Reset this mode" is in the Settings tab, because
   it resets those settings.
@@ -169,12 +169,12 @@ Each tab must answer a question that the others do not.
 | Automate | Do something by itself when X is heard or at time T | A rule or job is added |
 | Trunking | Follow the calls that a control channel announces | A control channel is received |
 
-"Automate" is called "Learn" today, but it holds watchlists, rules, triggers and the scheduler: nothing in it
+"Automate" was called "Learn", but it holds watchlists, rules, triggers and the scheduler: nothing in it
 learns, and nothing in it teaches.
 
 ### The Ham page
 
-Every tab works on the user's own station, log or contacts. "Heard" (called "Spots" today) lists the stations that
+Every tab works on the user's own station, log or contacts. "Heard" (once called "Spots") lists the stations that
 the user's own decoders heard. "Cluster" lists the spots that other people sent. In amateur radio "spots" means the
 second one, so the word must not name the first.
 
@@ -242,10 +242,11 @@ One function decides the state, and every place shows the same word for it:
 | Word | When | Colour |
 |---|---|---|
 | Stopped | The receiver does not run | weak text |
+| Starting | The source is being opened; a radio can take seconds. The button is Stop | weak text |
 | Searching | It runs, and this channel has no signal of this mode | weak text |
 | Receiving | It runs, and this channel is locked, or the mode has no lock and there is a signal | good |
 | End of file | The recording was played to its end | weak text |
-| Error | The source, the radio or the engine failed | error, with the reason and "Retry" |
+| Error | The source, the radio, the engine or the plugin of the mode failed | error, with the reason and "Retry" |
 
 If only another channel of the span is locked, the word is "Searching", and "another channel is active" is said
 beside it. The detail (frame sync, "mono") is in the Reception tab.
@@ -363,7 +364,7 @@ finished while it is missing there.
 | Results | The tabs of the right panel | Right panel |
 | More | TX, Ham, Scan, windows, settings | Page tabs and menus |
 
-"Results" is called "Decodes" today. It also holds calls, text, pictures and settings, and "Decodes" is the name of
+"Results" was called "Decodes". It also holds calls, text, pictures and settings, and "Decodes" is the name of
 one tab inside it.
 
 - **P1.** A control is at least 44 points high, with space around it (`touch_sized`, `TOUCH_H`).
@@ -413,23 +414,8 @@ the running app (Windows, simulated radio, 1400 x 860, 1024 x 700 and 390 x 800)
 
 | # | Today | Rule | Found |
 |---|---|---|---|
-| G1 | The Decodes tab and its number hold the decodes of every mode since the start, so FM shows "Decodes (120)" from an earlier DMR session. The number of Calls is the same (`app/right.rs`) | T3, T4 | Code |
-| G2 | Text of the previous mode stays (only "Reset this mode" and "Clear all" empty it). The new mode then gets a Text tab for the rest of the session, also when it never makes text (`app/right.rs`, `app/right_tabs.rs`) | T2, T3 | Code |
-| G3 | Modes do not declare their outputs. The Images tab is guessed from the group and id of the mode, and Text and Tables come up only after the first output (`app/right_tabs.rs`) | T2 | Code |
-| G4 | Settings is the first tab and has a number, the count of options. Picking a mode opens the tab that was open before, except in the aviation modes | T4, T5, T6 | Code, seen |
-| G5 | "Receiver" is the name of the tab about reception quality, of RX 1 to RX 4 and of the app | T1 | Code |
-| G6 | Scan > Learn holds watchlists, rules, triggers and the scheduler | T1 | Code, seen |
-| G7 | Ham > Spots shows the stations heard, and Ham > Cluster shows the spots | T1 | Code, seen |
-| G8 | The phone tab "Decodes" holds the whole right panel | T1 | Code, seen |
-| G9 | "No decodes yet." does not say why or what to do. The Calls, Text, Images and Tables texts name other modes and not the reason | T7 | Code, seen |
-| G10 | "Save results…" above the tabs has the same decode export as the Export button in the Decodes tab, and offers tables when the mode has none | C1, one place | Code |
-| G11 | The status bar has "receiver stages: --", which never gets a value (`app/status.rs`) | Greyed or hidden | Code |
-| G12 | The state has different words at the same time: "searching" (top bar), "looking for a signal" or the receiver's own text such as "mono" (state line), "Receiving. Looking for a signal." (right panel), "Receiving" (status bar) | The state of reception | Code, seen |
-| G13 | "locked" in the top bar and on the phone can mean another channel of the span; only the right panel says so | Principle 2 | Code |
-| G14 | Three buttons start and stop the receiver on one screen: top bar, right panel, File menu | Principle 1 | Code |
 | G15 | "Hear this channel" is Mute the other way round (`app/side.rs`) | C2 | Code |
-| G16 | "rec" in the top bar looks like a button and does nothing; the tuning step looks like a caption and is a button (`widgets/toolbar.rs`) | C7 | Code |
-| G17 | "raw hex" in the Decodes tab changes only the export, not the list | C4 | Code |
+| G16 | The tuning step in the top bar looks like a caption and is a button (`widgets/toolbar.rs`) | C7 | Code |
 | G18 | Settings > Units > "Clock and time stamps" changes only the clock of the status bar. The lists of decodes and calls stay in UTC | C1 | Code |
 | G19 | Settings > Recording has one row that only says to go to another window | C1 | Code |
 | G20 | "FFT size" is in Settings twice (Spectrum, Performance). "Click on the spectrum" is under Radio, and the wheel is under Spectrum | Principle 1 | Code |
@@ -439,16 +425,11 @@ the running app (Windows, simulated radio, 1400 x 860, 1024 x 700 and 390 x 800)
 | G24 | State colours are written by hand in the panels, in several greens, ambers and reds. The usual green and amber cannot be read on the light theme (contrast 1.9 to 1) | Colour | Code |
 | G25 | The buttons above the spectrum are 34 points high on the phone (`PHONE_HEADER_H`), and the More tab has the desktop menu bar in a row that scrolls sideways | P1, P3 | Code |
 | G26 | Reasons for greyed controls are hover text on the phone too | P6 | Code |
-| G27 | The Settings tab of a stopped receiver says "This mode has no settings.", also for FM, which has three (`widgets/outputs.rs`) | T7, Principle 2 | Code, seen |
-| G28 | The Aircraft tab says "Start the receiver on an aviation mode." while ADS-B is receiving (`widgets/aircraft/table.rs`) | T7, Principle 2 | Code, seen |
-| G29 | The top bar says "searching" while the status bar shows a margin of +56 dB and the receiver reports "mono, RDS" (FM, simulated test tones) | The state of reception | Seen |
-| G30 | Lists with headers and no text when empty: Ham > Spots, Scan > Trunking ("Now talking", "Call log"), the carriers in the Receiver tab. Ham > Cluster and Data > History have no text on what comes there | T7 | Seen |
-| G31 | Scan > Radios at 1400 x 860: the second radio card runs off the right edge, and its text and buttons are drawn over each other | Desktop sizes | Seen |
-| G32 | RX at 1024 x 700: the spectrum is about 130 points wide between the side panels, its two labels overlap, and its buttons take three or four rows | Desktop sizes | Seen |
-| G33 | The first visit to the Ham page opens "Station setup" over the page; on a phone it covers nearly all of it | Principle 5 | Seen |
-| G34 | Phone: Scan > Hunt and TX are cut off at the right edge. In Hunt, "Look for" and "Width" stand at the end of the row above their own field | P3 | Seen |
-| G35 | Phone: the channel label and the "faint signals" text are printed over each other on the spectrum | Desktop sizes | Seen |
-| G36 | Scan > Learn: the automation rules are edited as raw JSON | What the app is for (plain words) | Seen |
+| G30 | The carriers in the Reception tab have headers and no text when empty | T7 | Seen |
+| G36 | Scan > Automate: the automation rules are edited as raw JSON | What the app is for (plain words) | Seen |
+| G38 | A mode that makes one table still calls the tab "Tables", not by the name of the table | The right panel | Code |
+| G39 | With Whole span, a call in the Calls tab does not say on which frequency it was heard | T1 | Seen |
+| G41 | The Trunking panel shows "Grants 0" and two empty tables while grants are decoded, and does not say that Follow calls is off | T1 | Reported from pictures |
 | G37 | Scan > Hunt has Hold, Skip and Lock out twice, and its own log beside the Log tab | Principle 1 | Seen |
 
 ## Defaults that may change

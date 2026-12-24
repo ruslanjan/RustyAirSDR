@@ -64,6 +64,8 @@ pub struct TetraReceiver {
     pub(super) coh: Coherent,
     pub(super) cell: Cell,
     pub(super) seen: HashSet<String>,
+    /// The call PDUs shown (call identifier, kind, talker), and when each last came (seconds of input).
+    pub(super) call_seen: HashMap<(i32, i32, i32), f64>,
     pub(super) level_db: f32,
     pub(super) snr_db: Option<f32>,
     pub(super) cfo_hz: f64,
@@ -114,6 +116,7 @@ impl TetraReceiver {
                 ..Cell::default()
             },
             seen: HashSet::new(),
+            call_seen: HashMap::new(),
             level_db: -120.0,
             snr_db: None,
             cfo_hz: 0.0,
@@ -230,14 +233,18 @@ impl TetraReceiver {
             self.seen.clear();
         }
         if self.seen.insert(key) {
-            self.decodes += 1;
-            let d = if d.raw.is_empty() && !self.raw.is_empty() {
-                d.with_raw(self.raw.clone())
-            } else {
-                d
-            };
-            self.out.push(d);
+            self.emit(d);
         }
+    }
+
+    pub(super) fn emit(&mut self, d: Decode) {
+        self.decodes += 1;
+        let d = if d.raw.is_empty() && !self.raw.is_empty() {
+            d.with_raw(self.raw.clone())
+        } else {
+            d
+        };
+        self.out.push(d);
     }
 
     /// `now`: seconds of input, to ask which call holds the timeslot.

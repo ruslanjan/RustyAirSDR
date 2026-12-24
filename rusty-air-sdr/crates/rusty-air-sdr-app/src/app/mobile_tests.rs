@@ -27,9 +27,15 @@ mod scan;
 
 #[path = "mobile_switch_tests.rs"]
 mod switch_tests;
+#[path = "mobile_list_tests.rs"]
+mod list_tests;
 #[path = "mobile_width_tests.rs"]
 mod width_tests;
 
+#[path = "mobile_menu_tests.rs"]
+mod menus;
+#[path = "mobile_plugins_tests.rs"]
+mod plugins;
 #[path = "mobile_save_note_tests.rs"]
 mod save_note;
 
@@ -75,9 +81,9 @@ fn a_narrow_window_gets_the_tabs_at_the_bottom() {
     h.run();
     assert_eq!(h.state().0.s.workspace, Workspace::Tx);
     // a tab brings the receive page back
-    h.get_by_label("Decodes").click();
+    h.get_by_label("Results").click();
     h.run();
-    assert_eq!((h.state().0.s.workspace, h.state().0.mobile.tab), (Workspace::Rx, PhoneTab::Decodes));
+    assert_eq!((h.state().0.s.workspace, h.state().0.mobile.tab), (Workspace::Rx, PhoneTab::Results));
 
     // the mode name of the top bar opens the mode list
     h.get_by_label("Spectrum").click();
@@ -422,7 +428,7 @@ fn band_scan_on_the_phone() {
     app.snap = Arc::new(Snapshot { running: true, mode: Some(ModeId("dab")), ..Snapshot::default() });
     let mut h = harness(app, PHONE);
     h.run();
-    h.get_by_label("Decodes").click();
+    h.get_by_label("Results").click();
     h.run();
     h.get_by_label("Settings").click();
     h.run();
@@ -491,8 +497,10 @@ fn a_gap_in_a_recording_is_told_in_the_width_of_the_phone() {
     h.run();
     crate::filedlg::set_notice(crate::panels::audio::pause_text(49.4));
     h.step();
+    h.step(); // the bar has the height of the note from the second frame on
     let r = h.get_by_label_contains("paused for 49 s").rect();
     assert!(r.left() >= 0.0 && r.right() <= PHONE.x, "{r:?}");
     let ok = h.get_by_label("OK").rect();
-    assert!(ok.right() <= PHONE.x && ok.bottom() <= PHONE.y, "{ok:?}");
+    assert!(ok.right() <= PHONE.x && ok.bottom() <= PHONE.y && ok.height() >= 44.0, "{ok:?}");
+    assert!(ok.top() > 600.0 && r.right() <= ok.left(), "beside the text, and the note is not higher than it: {r:?} {ok:?}");
 }

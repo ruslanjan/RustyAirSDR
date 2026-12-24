@@ -78,6 +78,8 @@ pub struct ChannelLearner {
     announced: BTreeMap<i64, f64>,
     /// Per channel: the carriers its calls were heard on, with how many times.
     heard: BTreeMap<i64, Vec<(f64, u32)>>,
+    /// The channel that a carrier belongs to.
+    owner: Vec<(f64, i64)>,
 }
 
 fn field<'a>(d: &'a Decode, key: &str) -> Option<&'a str> {
@@ -199,25 +201,26 @@ impl ChannelLearner {
                 1
             }
         };
-        // one carrier is one channel: a channel heard there as often or more often before keeps it
+        // one carrier is one channel: the channel that has it keeps it until another one is heard there more often
         let near = |f: f64| (f - hz).abs() <= LINE_TOLERANCE_HZ;
-        let rival = self
-            .heard
-            .iter()
-            .any(|(&c, v)| c != ch && v.iter().any(|&(f, k)| near(f) && k > n));
-        if rival || self.announced.iter().any(|(&c, &f)| c != ch && near(f)) {
-            if let Some(v) = self.heard.get_mut(&ch) {
-                v.retain(|&(f, _)| !near(f));
-            }
-            self.heard.retain(|_, v| !v.is_empty());
+        if self.announced.iter().any(|(&c, &f)| c != ch && near(f)) {
             return None;
         }
-        for (&c, v) in self.heard.iter_mut() {
-            if c != ch {
-                v.retain(|&(f, _)| !near(f));
+        match self.owner.iter_mut().find(|(f, _)| near(*f)) {
+            Some((_, c)) if *c != ch => {
+                let theirs = self
+                    .heard
+                    .get(c)
+                    .and_then(|v| v.iter().find(|(f, _)| near(*f)))
+                    .map_or(0, |v| v.1);
+                if n <= theirs {
+                    return None;
+                }
+                *c = ch;
             }
+            Some(_) => {}
+            None => self.owner.push((hz, ch)),
         }
-        self.heard.retain(|_, v| !v.is_empty());
         Some((ch, self.heard_hz(ch)?))
     }
 
@@ -235,6 +238,11 @@ impl ChannelLearner {
         self.heard
             .get(&channel)?
             .iter()
+            .filter(|(f, _)| {
+                self.owner
+                    .iter()
+                    .any(|(o, c)| *c == channel && (o - f).abs() <= LINE_TOLERANCE_HZ)
+            })
             .max_by_key(|(_, n)| *n)
             .map(|(f, _)| *f)
     }

@@ -13,6 +13,7 @@
 
 use super::gallery_io::{Dirs, Done, Job, Pixels, Worker};
 use super::*;
+use crate::widgets::phone_bar::small_button;
 use egui::{TextureHandle, TextureOptions, vec2};
 use rusty_air_sdr_core::ImageOut;
 use rusty_air_sdr_store::gallery::{self, Enhance, Index, Item, Keep, Tracker};
@@ -24,6 +25,8 @@ const CHECK: Duration = Duration::from_millis(500);
 /// The smallest picture that the gallery keeps.
 const MIN_SIDE: u32 = 32;
 const ROW_H: f32 = 52.0;
+/// Pictures of the list that show at once on a phone, above the picked picture.
+const PHONE_LIST: usize = 3;
 const MAX_THUMBS: usize = 200;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -250,7 +253,7 @@ impl GalleryPanel {
                 (ix.items.len(), ix.total_bytes(), ix.cap_mb)
             };
             ui.label(format!("{n} pictures, {:.1} MB", total as f64 / 1_048_576.0));
-            if ui.small_button("Open folder").clicked()
+            if small_button(ui, "Open folder").clicked()
                 && let Err(e) = crate::widgets::codecs::open_folder(self.dir().pictures())
             {
                 self.status = e;
@@ -277,7 +280,7 @@ impl GalleryPanel {
         if self.undo.is_some() {
             ui.horizontal(|ui| {
                 ui.weak("Picture deleted.");
-                if ui.small_button("Undo").clicked() {
+                if small_button(ui, "Undo").clicked() {
                     self.undo_delete();
                 }
             });
@@ -322,16 +325,16 @@ impl GalleryPanel {
     fn tools_ui(&mut self, ui: &mut Ui, it: &Item) {
         let before = self.saved.enhance;
         ui.horizontal_wrapped(|ui| {
-            if ui.small_button("Fit").clicked() {
+            if small_button(ui, "Fit").clicked() {
                 self.fit = true;
             }
-            if ui.small_button("1:1").clicked() {
+            if small_button(ui, "1:1").clicked() {
                 (self.fit, self.zoom) = (false, 1.0);
             }
-            if ui.small_button("-").clicked() {
+            if small_button(ui, "-").clicked() {
                 (self.fit, self.zoom) = (false, (self.zoom / 1.25).max(0.05));
             }
-            if ui.small_button("+").clicked() {
+            if small_button(ui, "+").clicked() {
                 (self.fit, self.zoom) = (false, (self.zoom * 1.25).min(16.0));
             }
             ui.separator();
@@ -341,9 +344,11 @@ impl GalleryPanel {
                 ui.add(egui::Slider::new(&mut e.lo_pct, 0.0..=20.0).fixed_decimals(1).prefix("low ").suffix(" %"));
                 ui.add(egui::Slider::new(&mut e.hi_pct, 80.0..=100.0).fixed_decimals(1).prefix("high ").suffix(" %"));
             }
+            // the slider with its number stays on the screen of a phone
+            crate::widgets::phone_bar::keep_together(ui, ui.spacing().slider_width + 110.0);
             ui.add(egui::Slider::new(&mut e.gamma, 0.3..=3.0).fixed_decimals(2).prefix("gamma "));
             ui.checkbox(&mut e.invert, "Invert");
-            if ui.small_button("Reset").clicked() {
+            if small_button(ui, "Reset").clicked() {
                 *e = Enhance::default();
             }
         });
@@ -354,7 +359,7 @@ impl GalleryPanel {
         }
         ui.horizontal_wrapped(|ui| {
             let name = format!("{}.png", it.id);
-            if ui.small_button("Save PNG…").on_hover_text("The picture as shown, with the corrections").clicked()
+            if small_button(ui, "Save PNG…").on_hover_text("The picture as shown, with the corrections").clicked()
                 && let Some(v) = &self.view
                 && let Some(path) = crate::filedlg::FileDialog::new().set_title("Save the picture").set_file_name(&name).add_filter("PNG", &["png"]).save_file()
             {
@@ -362,19 +367,19 @@ impl GalleryPanel {
                 self.saved.enhance.apply(&mut px.rgba);
                 self.worker.send(Job::Export { path, px });
             }
-            if ui.small_button("Save original…").on_hover_text("The picture file as received, in full size").clicked()
+            if small_button(ui, "Save original…").on_hover_text("The picture file as received, in full size").clicked()
                 && let Some(to) = crate::filedlg::FileDialog::new().set_title("Save the picture").set_file_name(&name).add_filter("PNG", &["png"]).save_file()
             {
                 let from = self.dir().picture(it);
                 self.worker.send(Job::Copy { from, to });
             }
-            if ui.small_button("Delete").on_hover_text("Delete this picture (Undo for a few seconds)").clicked() {
+            if small_button(ui, "Delete").on_hover_text("Delete this picture (Undo for a few seconds)").clicked() {
                 self.delete(&it.id);
             }
         });
     }
 
-    fn viewer_ui(&mut self, ui: &mut Ui, max_side: usize) {
+    fn viewer_ui(&mut self, ui: &mut Ui, max_side: usize, phone: bool) {
         let Some(it) = self.selected.clone().and_then(|id| self.index().find(&id).cloned()) else {
             ui.weak("Select a picture.");
             return;
@@ -389,7 +394,17 @@ impl GalleryPanel {
             ui.strong(if it.title.is_empty() { &it.key } else { &it.title });
             ui.weak(format!("{} UTC   {} x {}   {}   {:.0} kB", time_text(it.time_ms), it.width, it.height, it.source, it.bytes as f64 / 1024.0));
         });
-        self.tools_ui(ui, &it);
+        // the phone: the picture first, its tools below it
+        if !phone {
+            self.tools_ui(ui, &it);
+        }
+        self.picture_ui(ui, &it, phone);
+        if phone {
+            self.tools_ui(ui, &it);
+        }
+    }
+
+    fn picture_ui(&mut self, ui: &mut Ui, it: &Item, phone: bool) {
         let Some(tex) = self.view.as_ref().filter(|v| v.id == it.id).and_then(|v| v.tex.clone()) else {
             if self.unreadable.as_ref() == Some(&it.id) {
                 ui.label("The picture file is not there, or the app may not read it. Delete removes the picture from this list.");
@@ -399,11 +414,16 @@ impl GalleryPanel {
             return;
         };
         let size = tex.resolution_vec2();
-        let room = ui.available_size().max(vec2(200.0, 200.0));
+        // the page of a phone scrolls, so it has no height to fill: a part of it stays free for the finger that scrolls
+        let room = if phone { vec2(ui.available_width(), 420.0) } else { ui.available_size().max(vec2(200.0, 200.0)) };
         if self.fit {
             self.zoom = (room.x / size.x).min(room.y / size.y).clamp(0.02, 16.0);
         }
-        egui::ScrollArea::both().id_salt("gallery-view").auto_shrink([false, false]).show(ui, |ui| {
+        if phone && self.fit {
+            ui.image(egui::load::SizedTexture::new(tex.id(), size * self.zoom));
+            return;
+        }
+        egui::ScrollArea::both().id_salt("gallery-view").max_height(room.y).auto_shrink([false, false]).show(ui, |ui| {
             ui.image(egui::load::SizedTexture::new(tex.id(), size * self.zoom));
         });
     }
@@ -440,7 +460,10 @@ impl Panel for GalleryPanel {
     }
 
     fn ui(&mut self, ui: &mut Ui, _cx: &mut PanelCtx<'_>) {
-        ui.set_min_size(vec2(760.0, 480.0));
+        let phone = crate::widgets::sheet::phone(ui);
+        if !phone {
+            ui.set_min_size(vec2(760.0, 480.0));
+        }
         let max_side = ui.ctx().input(|i| i.max_texture_side).clamp(64, 4096);
         self.textures(ui.ctx());
         self.header_ui(ui);
@@ -455,10 +478,18 @@ impl Panel for GalleryPanel {
             self.selected = self.index().items.first().map(|i| i.id.clone());
         }
         ui.separator();
+        if phone {
+            // one column: a few pictures to pick from, the picked one below them
+            let rows = self.index().items.len().min(PHONE_LIST) as f32;
+            ui.allocate_ui(vec2(ui.available_width(), rows * (ROW_H + ui.spacing().item_spacing.y)), |ui| self.list_ui(ui));
+            ui.separator();
+            self.viewer_ui(ui, max_side, phone);
+            return;
+        }
         ui.horizontal_top(|ui| {
             ui.allocate_ui_with_layout(vec2(250.0, 440.0), egui::Layout::top_down(egui::Align::Min), |ui| self.list_ui(ui));
             ui.separator();
-            ui.vertical(|ui| self.viewer_ui(ui, max_side));
+            ui.vertical(|ui| self.viewer_ui(ui, max_side, phone));
         });
     }
 

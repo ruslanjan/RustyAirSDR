@@ -8,8 +8,10 @@
 
 use egui::{Context, Id};
 
-/// How long a note stays (seconds).
+/// How long a note stays (seconds): at least this, and longer for a long one.
 const SHOW_S: f64 = 3.0;
+/// The time to read one letter of a note (seconds).
+const LETTER_S: f64 = 0.06;
 
 fn key() -> Id {
     Id::unique("rusty-air-sdr-notice")
@@ -24,7 +26,7 @@ pub fn show(ctx: &Context, text: impl Into<String>) {
 /// The note shown now, if any.
 pub fn current(ctx: &Context) -> Option<String> {
     let now = ctx.input(|i| i.time);
-    ctx.data(|d| d.get_temp::<(String, f64)>(key())).filter(|(_, t)| now - t < SHOW_S).map(|(s, _)| s)
+    ctx.data(|d| d.get_temp::<(String, f64)>(key())).filter(|(s, t)| now - t < SHOW_S.max(s.len() as f64 * LETTER_S)).map(|(s, _)| s)
 }
 
 /// Draw the note `gap` above the bottom of the window: above the status

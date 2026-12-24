@@ -18,7 +18,7 @@ impl Rx888Source {
         }
         let name = format!(
             "RX888 MkII {}",
-            &f.serial[f.serial.len().saturating_sub(4)..]
+            rusty_air_sdr_core::serial_tail(&f.serial)
         );
         let dev = UsbDev::open(&f, 0, &name)?;
         let stream = dev.bulk_in(BULK_EP, 32, TRANSFER_BYTES)?;

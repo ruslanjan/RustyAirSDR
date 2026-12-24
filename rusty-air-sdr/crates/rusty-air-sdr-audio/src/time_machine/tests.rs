@@ -131,3 +131,37 @@ fn decimation_averages() {
     assert_eq!(tap2.head.load(Ordering::Relaxed), 1);
     assert_eq!(tap2.get(0), [q8(0.25) as u8, q8(-0.25) as u8]);
 }
+
+/// The clip of a full memory: the radio overwrites its oldest samples before the save thread reads them.
+#[test]
+fn a_full_memory_loses_only_what_was_overwritten() {
+    let d = std::env::temp_dir().join(format!("rusty-air-sdr-tm-full-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let mut tm = TimeMachine::new();
+    let mut tap = tm.tap();
+    tm.configure(30.0, 10_000.0, 1, 16); // 300 000 samples: less than one block of the save
+    let t = tun(100e6);
+    for k in 0..31 {
+        feed(&mut tap, &t, k * 10_000, 10_000);
+    }
+    let r = tm.ring().unwrap();
+    // the radio is half a second into its next block: 5000 of the oldest samples can be gone
+    r.filling.fetch_add(5000, Ordering::Relaxed);
+    assert_eq!(r.oldest(), 15_000);
+    let p = d.join("full.cs8");
+    let before = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+    tm.trigger(&p, 30.0, 0.0, 100e6, true).unwrap();
+    tm.wait();
+    let s = tm.stats();
+    assert_eq!((s.error.as_str(), s.last_seconds, s.last_missing), ("", 29.5, 5000));
+    let raw = std::fs::read(&p).unwrap();
+    assert_eq!(raw.len(), 295_000 * 2);
+    for (i, w) in block(15_000, 295_000).iter().enumerate() {
+        assert_eq!(raw[2 * i] as i8, q8(w.re), "sample {i}");
+    }
+    // the metadata has the time of the first sample, not of the button
+    let meta = std::fs::read_to_string(d.join("full.sigmf-meta")).unwrap();
+    let time = |s: i64| Utc::from_unix(before - s).iso();
+    assert!((28..=31).any(|s| meta.contains(&time(s))), "{meta} {}", time(30));
+    std::fs::remove_dir_all(d).ok();
+}

@@ -204,3 +204,9 @@ debug = false
 
 [profile.dev.package."*"]
 opt-level = 2
+
+# On Windows, rustc 1.98 without optimisation makes wrong code for a generic function of wasmi
+# (`Caller::get_export`) that is compiled in this crate: a plugin on the interpreter then stops the program
+# (access violation). With level 1 it does not occur.
+[profile.dev.package.rusty-air-sdr-plugin]
+opt-level = 1

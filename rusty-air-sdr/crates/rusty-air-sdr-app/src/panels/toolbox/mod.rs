@@ -23,6 +23,7 @@ mod modebuilder_signal;
 #[cfg(test)]
 mod modebuilder_tests;
 mod plugins;
+mod plugins_ui;
 #[cfg(test)]
 mod plugins_tests;
 mod radar;
@@ -51,6 +52,12 @@ pub fn panels() -> Vec<Box<dyn Panel>> {
         Box::new(esp32::Esp32Panel::new()),
         Box::new(trunking::TrunkingPanel::new(dir)),
     ]
+}
+
+/// The Plugins window on this plugins folder, for the tests of the phone layout.
+#[cfg(test)]
+pub(crate) fn plugins_panel(user: std::path::PathBuf) -> Box<dyn Panel> {
+    Box::new(plugins::PluginsPanel::with_dir(Some(user)))
 }
 
 /// The wall clock, Unix seconds.

@@ -23,6 +23,8 @@ const LINGER: Duration = Duration::from_secs(2);
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Work {
     pub receiving: bool,
+    /// Each receiver of `receiving` still opens its radio, and can fail.
+    pub starting: bool,
     pub recording: bool,
     /// A transmission that the user started runs, or waits for its next slot.
     pub transmitting: bool,
@@ -45,13 +47,14 @@ impl Work {
         match (self.receiving, self.recording) {
             (true, true) => "Receiving and recording",
             (false, true) => "Recording",
+            (true, false) if self.starting => "Starting",
             _ => "Receiving",
         }
     }
 
     /// The same but for the text: that changes many times per second while the user tunes.
     fn same_kind(&self, o: &Work) -> bool {
-        (self.receiving, self.recording, self.transmitting, self.radio) == (o.receiving, o.recording, o.transmitting, o.radio)
+        self.title() == o.title() && self.radio == o.radio
     }
 }
 
@@ -194,7 +197,10 @@ mod tests {
         a.frame(t);
         f.step(&mut a, t);
         assert!(f.take().is_empty() && !a.due(at(10_000)), "a stopped app rests");
-        f.work = Work { receiving: true, ..Work::default() };
+        f.work = Work { receiving: true, starting: true, ..Work::default() };
+        f.step(&mut a, at(5));
+        assert_eq!(f.take(), ["Starting"], "the radio can fail to open");
+        f.work.starting = false;
         f.step(&mut a, at(10));
         f.step(&mut a, at(20));
         f.work.what = "NFM  145.500 MHz".into();

@@ -11,7 +11,8 @@ license = "GPL-3.0-or-later"
 crate-type = ["cdylib"]
 
 [dependencies]
-rusty-air-sdr-plugin-sdk = { path = "../sdk/rust" }
+# the feature "std": the user sees the message of a panic
+rusty-air-sdr-plugin-sdk = { path = "../sdk/rust", features = ["std"] }
 
 [profile.release]
 opt-level = 2

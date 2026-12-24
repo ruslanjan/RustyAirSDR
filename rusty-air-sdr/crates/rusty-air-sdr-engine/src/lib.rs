@@ -43,7 +43,7 @@ pub use detail::{DETAIL_MAX_SIZE, DETAIL_SECONDS, DETAIL_VIEW_BINS, SpectrumDeta
 pub use tap::{DecodeInjector, DecodeTap, SpanStatus, Tap, TapCtx, TapEvent, TapId, TapMask, Tuning, valid_span};
 pub use worker::band::OUT_OF_BAND;
 pub use worker::listen::{ListenSpec, ListenState, MAX_LISTEN};
-pub use worker::second::{SecondSpec, SecondState};
+pub use worker::second::{FIELD_SECOND, SecondSpec, SecondState};
 pub use audio::{OutputDevice, output_devices};
 use worker::{Factories, Shared, TapMsg};
 
@@ -244,17 +244,18 @@ pub struct Snapshot {
     /// that the mode needs (None: the mode has no known threshold, or
     /// there is no SNR to compare).
     pub margin: Option<margin::Margin>,
-    /// Decodes since the last start, from all paths: the receiver, the
-    /// second mode and the injected ones (whole span, other threads).
+    /// Decodes since the last start: of the receiver, the second mode and the injected ones (whole span, other threads).
     pub decodes: u64,
     /// Of `decodes`: the injected ones.
     pub injected_decodes: u64,
-    /// The whole-span bank's best locked channel (a report of the last
-    /// [`SPAN_STATUS_AGE`]).
+    /// The whole-span bank's best locked channel (a report of the last [`SPAN_STATUS_AGE`]).
     pub span: Option<SpanStatus>,
     pub error: Option<String>,
-    /// Blocks or decodes dropped because a consumer was slow, since the last start, source or mode.
-    /// A file waits for the sound card (no sound is dropped).
+    /// `error` ended the reception (no source is open); another error, such as one of the sound card, does not.
+    pub failed: bool,
+    /// The source is being opened; a radio can take seconds. `running` is false meanwhile, but not at a reopen.
+    pub starting: bool,
+    /// Blocks or decodes that a slow consumer lost since the last start, source or mode (a file waits for the sound card).
     pub dropped: u64,
     /// True when a file source reached its end (no loop).
     pub finished: bool,
@@ -267,8 +268,7 @@ pub struct Snapshot {
     pub tables: Arc<Vec<Arc<TableOut>>>,
     /// The station that the receivers got.
     pub station: Station,
-    /// Increments each time the engine tuned by itself (a receiver's `RxOutput::retune`, or a tap's
-    /// command): the UI then takes `center` and `offset` from the snapshot.
+    /// Counts the times the engine tuned by itself (`RxOutput::retune`, a tap): the UI takes `center` and `offset` from here.
     pub tune_seq: u64,
     /// The part of `tune_seq` of a receiver that follows its signal (fine tuning of FM broadcast).
     pub follow_seq: u64,

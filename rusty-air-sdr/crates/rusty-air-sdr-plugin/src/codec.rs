@@ -20,6 +20,7 @@ const BUF_OUT: usize = 1;
 /// One decoder of a plugin codec.
 pub struct WasmDecoder {
     guest: Guest,
+    plugin: String,
     rate: u32,
     raw: Vec<u8>,
     name: String,
@@ -40,6 +41,7 @@ impl WasmDecoder {
         }
         Ok(WasmDecoder {
             guest,
+            plugin: code.name().to_owned(),
             rate,
             raw: Vec::new(),
             name: id.to_owned(),
@@ -78,6 +80,7 @@ impl SpeechDecoder for WasmDecoder {
         }
         self.frame(coded).unwrap_or_else(|e| {
             log::warn!("plugin codec {}: {e}", self.name);
+            crate::stops::record(&self.plugin, &format!("codec {}", self.name), &e);
             Vec::new()
         })
     }

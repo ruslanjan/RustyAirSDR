@@ -6,6 +6,8 @@
 use super::desk::RowAudio;
 use super::{Call, CallsPanel, Listen, ListenCaps, Sort, known};
 use crate::format::iso_utc;
+use crate::widgets::empty::Empty;
+use crate::widgets::phone_bar::{is_touch, small_button};
 use egui::{Color32, RichText, Ui};
 use std::time::SystemTime;
 
@@ -33,7 +35,7 @@ pub fn length_text(secs: f64) -> String {
     if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
 }
 
-fn state_color(ui: &Ui, c: &Call) -> Color32 {
+pub(super) fn state_color(ui: &Ui, c: &Call) -> Color32 {
     match c.state() {
         "encrypted" => Color32::from_rgb(230, 170, 60),
         "emergency" => ui.visuals().error_fg_color,
@@ -57,49 +59,20 @@ impl CallsPanel {
     }
 
     /// Show the tab. `caps`: the listen settings of the running receiver; the picks go out through `take_params`.
-    pub fn ui(&mut self, ui: &mut Ui, caps: &ListenCaps) {
+    pub fn ui(&mut self, ui: &mut Ui, caps: &ListenCaps, empty: &Empty) {
         self.tick(SystemTime::now());
-        ui.horizontal_wrapped(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.search).id_salt("calls-search").hint_text("Search").desired_width(160.0))
-                .widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Search calls"));
-            ui.checkbox(&mut self.only_active, "Active").on_hover_text("Show only the calls that are on the air now");
-            ui.checkbox(&mut self.only_kept, "Kept").on_hover_text("Show only the calls marked Keep");
-            let name = |s: Sort| match s {
-                Sort::ActiveNewest => "Active, newest",
-                Sort::Newest => "Newest",
-                Sort::Longest => "Longest",
-            };
-            let sort = egui::ComboBox::from_id_salt("calls-sort").selected_text(name(self.sort)).show_ui(ui, |ui| {
-                for s in [Sort::ActiveNewest, Sort::Newest, Sort::Longest] {
-                    ui.selectable_value(&mut self.sort, s, name(s));
-                }
-            });
-            // the box has no label of its own: name it for screen readers
-            sort.response.on_hover_text("Order of the calls").widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Sort"));
-            if ui.add_enabled(!self.is_empty(), egui::Button::new("Export…")).on_hover_text("Save the shown calls as CSV").clicked() {
-                self.export();
-            }
-            if ui.add_enabled(!self.is_empty(), egui::Button::new("Clear")).on_hover_text("Remove the calls that are not marked Keep").clicked() {
-                self.clear();
-            }
-            self.recorder_tools(ui);
-        });
+        if is_touch(ui) {
+            return self.phone_ui(ui, caps, empty);
+        }
+        let count = self.count();
+        ui.horizontal_wrapped(|ui| self.tools(ui));
         if caps.any() {
             self.listen_row(ui, caps);
         }
         let shown = self.visible();
-        ui.horizontal(|ui| {
-            ui.weak(if shown.len() == self.len() { format!("{} calls", self.len()) } else { format!("{} of {} calls", shown.len(), self.len()) });
-            if let Some((m, err)) = &self.message {
-                if *err {
-                    ui.colored_label(ui.visuals().error_fg_color, m);
-                } else {
-                    ui.weak(m);
-                }
-            }
-        });
-        if self.is_empty() {
-            ui.weak("No calls yet. The digital voice modes (P25, DMR, NXDN, TETRA ...) list each call here: who talks to whom, for how long, and whether it is encrypted.");
+        self.list_note(ui, shown.len());
+        if count == 0 {
+            empty.show(ui);
             return;
         }
         if self.selected.is_none_or(|id| self.find(id).is_none()) {
@@ -117,7 +90,8 @@ impl CallsPanel {
                 egui::Grid::new("calls-grid").num_columns(7).striped(true).min_row_height(row_h - 4.0).show(ui, |ui| {
                     for r in range {
                         if r == 0 {
-                            for h in ["Start (UTC)", "Name", "Length", "Events", "State", "Listen", "Sound"] {
+                            // the state is in view in a narrow panel; the count of events can wait for a scroll
+                            for h in ["Start (UTC)", "State", "Name", "Length", "Listen", "Sound", "Events"] {
                                 ui.label(RichText::new(h).strong());
                             }
                             ui.end_row();
@@ -126,18 +100,17 @@ impl CallsPanel {
                         let Some(c) = shown.get(r - 1).and_then(|id| self.find(*id)) else {
                             continue;
                         };
-                        let id = c.id;
+                        let (id, events) = (c.id, c.events);
                         let sel = self.selected == Some(id);
-                        let mut name = format!("{}, {:.0} s", c.name(), c.length_s());
+                        let mut name = c.name();
                         if c.keep {
                             name.push_str("  [kept]");
                         }
                         let color = state_color(ui, c);
-                        let clicked = ui.selectable_label(sel, RichText::new(start_text(c.start)).monospace()).clicked()
-                            | ui.selectable_label(sel, name).clicked();
-                        ui.monospace(length_text(c.length_s()));
-                        ui.monospace(c.events.to_string());
+                        let on_start = ui.selectable_label(sel, RichText::new(start_text(c.start)).monospace()).clicked();
                         ui.colored_label(color, c.state());
+                        let clicked = on_start | ui.selectable_label(sel, name).clicked();
+                        ui.monospace(length_text(c.length_s()));
                         if c.playing && c.active {
                             ui.colored_label(Color32::from_rgb(110, 200, 120), "playing").on_hover_text("The receiver plays this call now");
                         } else if listenable(c, caps) {
@@ -149,6 +122,7 @@ impl CallsPanel {
                         }
                         let row = self.desk.as_ref().map_or(RowAudio::None, |d| d.lock().row(c));
                         self.sound_cell(ui, id, &row);
+                        ui.monospace(events.to_string());
                         ui.end_row();
                         if clicked {
                             self.selected = Some(id);
@@ -165,6 +139,61 @@ impl CallsPanel {
             ui.separator();
             self.details(ui, id, caps);
         }
+    }
+
+    /// Search, filters, order, export, clear and the recorder.
+    pub(super) fn tools(&mut self, ui: &mut Ui) {
+        let count = self.count();
+        let others = self.len() - self.mode.map_or(self.len(), |m| self.calls().filter(|c| c.heard_in == m).count());
+        ui.add(egui::TextEdit::singleline(&mut self.search).id_salt("calls-search").hint_text("Search").desired_width(160.0))
+            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Search calls"));
+        ui.checkbox(&mut self.only_active, "Active").on_hover_text("Show only the calls that are on the air now");
+        ui.checkbox(&mut self.only_kept, "Kept").on_hover_text("Show only the calls marked Keep");
+        let name = |s: Sort| match s {
+            Sort::ActiveNewest => "Active, newest",
+            Sort::Newest => "Newest",
+            Sort::Longest => "Longest",
+        };
+        let sort = egui::ComboBox::from_id_salt("calls-sort").selected_text(name(self.sort)).show_ui(ui, |ui| {
+            for s in [Sort::ActiveNewest, Sort::Newest, Sort::Longest] {
+                ui.selectable_value(&mut self.sort, s, name(s));
+            }
+        });
+        // the box has no label of its own: name it for screen readers
+        sort.response.on_hover_text("Order of the calls").widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Sort"));
+        if ui.add_enabled(count > 0, egui::Button::new("Export…")).on_hover_text("Save the shown calls as CSV").clicked() {
+            self.export();
+        }
+        if ui.add_enabled(count > 0, egui::Button::new("Clear")).on_hover_text("Remove the calls shown that are not marked Keep. The calls of other modes stay.").clicked() {
+            self.clear();
+        }
+        if (others > 0 || self.all_modes)
+            && ui.checkbox(&mut self.all_modes, "All modes").on_hover_text(format!("Also show the {others} calls that came in other modes")).changed()
+        {
+            // the picked call may not be in the list any more
+            self.selected = None;
+        }
+        self.recorder_tools(ui);
+    }
+
+    /// How many calls the filters leave, and what the last export did.
+    pub(super) fn list_note(&self, ui: &mut Ui, shown: usize) {
+        let count = self.count();
+        if shown == count && self.message.is_none() {
+            return;
+        }
+        ui.horizontal(|ui| {
+            if shown < count {
+                ui.weak(format!("{} of {count} calls", shown));
+            }
+            if let Some((m, err)) = &self.message {
+                if *err {
+                    ui.colored_label(ui.visuals().error_fg_color, m);
+                } else {
+                    ui.weak(m);
+                }
+            }
+        });
     }
 
     /// "Record each call" and the recordings folder, when a recorder is there.
@@ -187,7 +216,7 @@ impl CallsPanel {
     }
 
     /// The Record / Save button of a row.
-    fn sound_cell(&mut self, ui: &mut Ui, id: u64, row: &RowAudio) {
+    pub(super) fn sound_cell(&mut self, ui: &mut Ui, id: u64, row: &RowAudio) {
         let Some(desk) = &self.desk else {
             ui.label("");
             return;
@@ -198,13 +227,16 @@ impl CallsPanel {
                 ui.weak("-");
             }
             RowAudio::Record => {
-                if ui.small_button("Record").on_hover_text("Save this call when it ends (from its start)").clicked() {
+                if small_button(ui, "Record").on_hover_text("Save this call when it ends (from its start)").clicked() {
                     desk.lock().save.insert(id);
                 }
             }
             RowAudio::Recording => {
                 let auto = desk.lock().auto;
-                let b = ui.add(egui::Button::new(RichText::new("Recording").color(red)).small());
+                let b = ui.add({
+                    let b = egui::Button::new(RichText::new("Recording").color(red));
+                    if is_touch(ui) { b } else { b.small() }
+                });
                 if auto {
                     b.on_hover_text("Record each call is on: this call is saved when it ends");
                 } else if b.on_hover_text("Saved when it ends. Click to not save it.").clicked() {
@@ -212,12 +244,12 @@ impl CallsPanel {
                 }
             }
             RowAudio::Save(secs) => {
-                if ui.small_button("Save").on_hover_text(format!("Save the {secs:.0} s of sound of this call (it is kept in memory for a while)")).clicked() {
+                if small_button(ui, "Save").on_hover_text(format!("Save the {secs:.0} s of sound of this call (it is kept in memory for a while)")).clicked() {
                     desk.lock().save.insert(id);
                 }
             }
             RowAudio::Saved(p) => {
-                if ui.small_button("Saved").on_hover_text(format!("{}\nClick to open its folder", p.display())).clicked()
+                if small_button(ui, "Saved").on_hover_text(format!("{}\nClick to open its folder", p.display())).clicked()
                     && let Some(dir) = p.parent()
                 {
                     crate::widgets::codecs::reveal(ui.ctx(), dir);
@@ -230,7 +262,7 @@ impl CallsPanel {
     }
 
     /// What the receiver plays, and the way back to automatic.
-    fn listen_row(&mut self, ui: &mut Ui, caps: &ListenCaps) {
+    pub(super) fn listen_row(&mut self, ui: &mut Ui, caps: &ListenCaps) {
         let held = self.held(caps);
         let playing = self.playing().map(|c| c.name());
         ui.horizontal_wrapped(|ui| {
@@ -256,7 +288,7 @@ impl CallsPanel {
         });
     }
 
-    fn details(&mut self, ui: &mut Ui, id: u64, caps: &ListenCaps) {
+    pub(super) fn details(&mut self, ui: &mut Ui, id: u64, caps: &ListenCaps) {
         let held = self.held(caps);
         let mut pick: Option<fn(&mut CallsPanel, u64, &ListenCaps)> = None;
         let desk = self.desk.clone();

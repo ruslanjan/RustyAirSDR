@@ -203,6 +203,8 @@ pub struct DmrReceiver {
     /// passed a check; whether one did since the reading was last turned.
     inverted: bool,
     unchecked: u32,
+    /// Syncs since the message now read began.
+    message_syncs: u32,
     pol_sure: bool,
     /// The frequency of each channel of the network that it told (mbc.rs), Hz by logical channel number.
     channel_hz: std::collections::BTreeMap<u16, f64>,
@@ -316,6 +318,7 @@ impl DmrReceiver {
             sent: Default::default(),
             inverted: false,
             unchecked: 0,
+            message_syncs: 0,
             pol_sure: false,
             channel_hz: Default::default(),
         }

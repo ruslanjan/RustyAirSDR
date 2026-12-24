@@ -360,12 +360,13 @@ impl SpectrumView {
                     pu.hline(HLine::new("noise floor", f64::from(f)).color(Color32::from_rgb(90, 170, 110)).width(1.0));
                 }
                 if p.labels {
-                    let top = f64::from(spec_range.1) - f64::from(spec_range.1 - spec_range.0) * 0.06;
+                    // under the arrow at the top edge, whatever the height of the plot
+                    let top = pu.transform().value_from_position(pu.transform().frame().center_top() + egui::vec2(0.0, 8.0)).y;
                     let text = format!("{}  {}", rusty_air_sdr_modes::registry::name(p.mode), format_freq(ch * 1e6));
                     pu.text(
                         Text::new("", PlotPoint::new(ch, top), egui::RichText::new(text).small())
                             .color(Color32::from_rgb(255, 200, 120))
-                            .anchor(egui::Align2::CENTER_BOTTOM),
+                            .anchor(egui::Align2::CENTER_TOP),
                     );
                 }
                 if let Some(pk) = peak {

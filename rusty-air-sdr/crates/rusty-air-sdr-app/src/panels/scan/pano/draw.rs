@@ -118,7 +118,7 @@ impl PanoPanel {
     fn zoom_row(&mut self, ui: &mut Ui, t: &Traces, full: (f64, f64), (lo, hi): (f64, f64), phone: bool) {
         let size = vec2(if phone { TOUCH_H } else { 0.0 }, if phone { TOUCH_H } else { 0.0 });
         let min_w = t.bin_hz * 16.0 / 1e6;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let c = (lo + hi) / 2.0;
             let w = hi - lo;
             if ui.add(egui::Button::new("−").min_size(size)).on_hover_text("Zoom out").clicked() {

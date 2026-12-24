@@ -238,8 +238,13 @@ impl RustyAirSdrApp {
             // the same path as File > Open IQ file: rate and centre come from the
             // file (SigMF, WAV header or name) and the engine gets the file now
             self.use_file(std::path::Path::new(&p));
+            if self.mobile.on {
+                // the sheets cover what the file gives
+                self.close_sheets();
+                self.show_phone_tab(crate::widgets::phone_bar::PhoneTab::Spectrum);
+            }
         }
-        if req.start && !self.snap.running {
+        if req.start && !self.runs() {
             self.start();
         }
         if let Some(m) = req.mode
@@ -298,7 +303,7 @@ impl RustyAirSdrApp {
 }
 
 /// `rect` without the part above `top` (when that leaves a usable area).
-fn below(rect: egui::Rect, top: f32) -> egui::Rect {
+pub(super) fn below(rect: egui::Rect, top: f32) -> egui::Rect {
     let mut r = rect;
     if top > r.top() && top < r.bottom() - 200.0 {
         r.min.y = top;

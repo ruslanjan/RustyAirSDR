@@ -200,17 +200,35 @@ const LEGACY_IDS: &[(&str, &str)] = &[
     ("Aprs", "aprs"),
 ];
 
-static ALL: LazyLock<Vec<ModeDef>> = LazyLock::new(|| {
-    let built_in: Vec<ModeDef> = MODULES.iter().flat_map(|m| m.iter().copied()).collect();
+/// The mode list, and the plugin modes that are not in it (id, reason).
+type Built = (Vec<ModeDef>, Vec<(String, String)>);
+
+/// The modes of the program itself, without those of plugins.
+fn built_in() -> Vec<ModeDef> {
+    MODULES.iter().flat_map(|m| m.iter().copied()).collect()
+}
+
+static BUILT: LazyLock<Built> = LazyLock::new(|| {
     // the modes of the plugins (docs/PLUGINS.md); the plugin loader put them there at the start of the program
-    let (mut v, refused) = crate::extra::merge(built_in, rusty_air_sdr_core::extend::take_modes());
-    for (id, why) in refused {
+    let (mut v, refused) = crate::extra::merge(built_in(), rusty_air_sdr_core::extend::take_modes());
+    for (id, why) in &refused {
         log::warn!("plugin mode \"{id}\" is not used: {why}");
     }
     // stable: within a group the modules' order is kept
     v.sort_by_key(|d| group_index(d.info.group));
-    v
+    (v, refused)
 });
+
+/// The modes of plugins that are not in the list: the id and the reason. A built-in mode wins.
+pub fn refused_modes() -> &'static [(String, String)] {
+    &BUILT.1
+}
+
+/// Why the program will not use a plugin mode with this id and name: a built-in mode has one of them. The user can know
+/// that when the plugin is installed, before the next start.
+pub fn built_in_clash(id: &str, name: &str) -> Option<String> {
+    crate::extra::clash(id, name, &built_in(), "the program")
+}
 
 /// Position of a group in [`GROUPS`] (unknown groups sort last).
 pub fn group_index(group: &str) -> usize {
@@ -222,12 +240,12 @@ pub fn group_index(group: &str) -> usize {
 
 /// All modes, in group order.
 pub fn all() -> &'static [ModeDef] {
-    &ALL
+    &BUILT.0
 }
 
 /// The mode with this id.
 pub fn get(id: ModeId) -> Option<&'static ModeDef> {
-    ALL.iter().find(|d| d.info.id == id)
+    all().iter().find(|d| d.info.id == id)
 }
 
 /// The description of a mode.
@@ -244,13 +262,13 @@ pub fn name(id: ModeId) -> &'static str {
 /// an old enum name ("FmBroadcast"), or the id or name in any letter case.
 pub fn lookup(key: &str) -> Option<&'static ModeDef> {
     let key = key.trim();
-    if let Some(d) = ALL.iter().find(|d| d.info.id.0 == key) {
+    if let Some(d) = all().iter().find(|d| d.info.id.0 == key) {
         return Some(d);
     }
     if let Some((_, id)) = LEGACY_IDS.iter().find(|(old, _)| *old == key) {
         return get(ModeId(id));
     }
-    ALL.iter()
+    all().iter()
         .find(|d| d.info.id.0.eq_ignore_ascii_case(key) || d.info.name.eq_ignore_ascii_case(key))
 }
 
@@ -258,7 +276,7 @@ pub fn lookup(key: &str) -> Option<&'static ModeDef> {
 /// are left out.
 pub fn by_group() -> Vec<(&'static str, Vec<&'static ModeDef>)> {
     let mut out: Vec<(&'static str, Vec<&'static ModeDef>)> = Vec::new();
-    for d in ALL.iter() {
+    for d in all().iter() {
         match out.last_mut() {
             Some((g, v)) if *g == d.info.group => v.push(d),
             _ => out.push((d.info.group, vec![d])),

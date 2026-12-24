@@ -1,1 +1,3 @@
 target/
+# the example in C is built beside its source (docs/PLUGINS.md, section 6)
+plugins/example-c/*.wasm

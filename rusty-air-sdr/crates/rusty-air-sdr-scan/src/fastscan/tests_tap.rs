@@ -25,6 +25,10 @@ pub(super) struct World {
     offset: f64,
     /// The radio follows `SetCenter`.
     retunes: bool,
+    /// These `SetCenter`s (counted from 0) fail, as after a USB error.
+    fails: std::ops::Range<usize>,
+    /// The lowest frequency the radio tunes to.
+    lowest: f64,
     /// Samples after a retune that are still of the old centre.
     pub(super) lag: usize,
     old: f64,
@@ -46,6 +50,8 @@ impl World {
             centre,
             offset: 0.0,
             retunes,
+            fails: 0..0,
+            lowest: 0.0,
             lag: 20_000,
             old: centre,
             lag_left: 0,
@@ -106,8 +112,10 @@ impl World {
         for c in out {
             match c {
                 Command::SetCenter(f) => {
+                    let fails = self.fails.contains(&self.centres.len());
                     self.centres.push(f);
-                    if self.retunes && f != self.centre {
+                    let f = f.max(self.lowest);
+                    if self.retunes && !fails && f != self.centre {
                         self.old = self.centre;
                         self.centre = f;
                         self.lag_left = self.lag;
@@ -295,6 +303,40 @@ fn source_that_does_not_retune() {
     let seen = tr.coverage.iter().filter(|&&c| c > 0.0).count();
     assert!(seen > 0 && seen < tr.bins());
     assert_eq!(w.centre, 102.0e6);
+}
+
+/// One tune of a radio fails (a USB error): on the air the sweep then stood on one piece of the range for good.
+#[test]
+fn a_failed_tune_costs_one_step() {
+    for fails in [0..1, 4..5, 4..7] {
+        let (c, t) = clock();
+        let (mut tap, h) = FastScanTap::with_clock(c);
+        let mut w = World::new(&TONES, 98.0e6, true);
+        w.fails = fails.clone();
+        h.start(start("100-106", 6));
+        run(&mut tap, &h, &mut w, &t, 4000);
+        let s = h.snapshot();
+        assert!(!s.running && !s.fixed_source, "{fails:?}: {}", s.note);
+        assert!(s.note.is_empty(), "{fails:?}: {}", s.note);
+        for (f, _) in TONES {
+            assert!(s.channels.iter().any(|c| (c.hit.freq_hz - f).abs() < 2e4), "{fails:?}: {f}");
+        }
+        assert_eq!(w.centre, 98.0e6, "tuned back");
+    }
+}
+
+/// The first steps lie under the lowest frequency of the radio: it stands at its limit for them and follows the others.
+#[test]
+fn a_radio_at_its_limit_is_not_a_fixed_source() {
+    let (c, t) = clock();
+    let (mut tap, h) = FastScanTap::with_clock(c);
+    let mut w = World::new(&[(110.3e6, 0.05)], 120.0e6, true);
+    w.lowest = 103.9e6;
+    h.start(start("100-112", 4));
+    run(&mut tap, &h, &mut w, &t, 4000);
+    let s = h.snapshot();
+    assert!(!s.fixed_source, "{}", s.note);
+    assert!(s.channels.iter().any(|c| (c.hit.freq_hz - 110.3e6).abs() < 2e4));
 }
 
 #[test]

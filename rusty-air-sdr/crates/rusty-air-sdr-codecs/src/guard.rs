@@ -122,7 +122,7 @@ fn describe_end(code: Option<i32>, signal: Option<i32>) -> String {
         // A plug-in compiled for the CPU of the computer that built it (-march=native, for example AVX-512)
         // stops with an illegal instruction on a CPU that lacks those instructions.
         return format!(
-            "{what}, illegal instruction: the plug-in uses processor instructions this computer does not have, \
+            "{what}, illegal instruction: the codec file uses processor instructions this computer does not have, \
              it was probably built on another computer. Build it again on this computer with the build helper"
         );
     }
@@ -294,12 +294,12 @@ impl Guard {
         };
         let how = p.end();
         let what = match fault {
-            Fault::Crashed => format!("its plug-in crashed ({how})"),
+            Fault::Crashed => format!("its codec file crashed ({how})"),
             Fault::TimedOut => format!(
-                "its plug-in did not answer within {} ms",
+                "its codec file did not answer within {} ms",
                 CALL_TIMEOUT.as_millis()
             ),
-            Fault::Rubbish => "its plug-in wrote on the standard output".to_owned(),
+            Fault::Rubbish => "its codec file wrote on the standard output".to_owned(),
         };
         let why = format!(
             "voice codec {} was stopped: {what}. RustyAirSDR goes on without it; search the codecs again to start it again",

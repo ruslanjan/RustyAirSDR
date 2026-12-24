@@ -28,7 +28,7 @@ fn ring_drops_oldest() {
     assert_eq!(log.find(3).unwrap().decode.summary, "ship 2");
     assert!(log.find(1).is_none());
     log.clear();
-    assert!(log.is_empty());
+    assert_eq!(log.len(), 0);
 }
 
 #[test]
@@ -126,7 +126,7 @@ fn selected_row_shows_the_raw_bytes() {
     panel.log.push(dec(ModeId("ais"), "ship").with_raw(b"\x14\xABhello".to_vec()));
     panel.log.push(dec(ModeId("nfm"), "no bytes"));
     panel.selected = Some(1);
-    let mut harness = Harness::builder().with_size(egui::vec2(900.0, 700.0)).build_ui_state(|ui, p: &mut DecodePanel| p.ui(ui), panel);
+    let mut harness = Harness::builder().with_size(egui::vec2(900.0, 700.0)).build_ui_state(|ui, p: &mut DecodePanel| p.ui(ui, &Empty::test()), panel);
     harness.run();
     harness.get_by_label("Raw bytes (7)");
     harness.get_by_label("Copy hex");
@@ -134,4 +134,81 @@ fn selected_row_shows_the_raw_bytes() {
     harness.state_mut().selected = Some(2);
     harness.run();
     assert!(harness.query_by_label_contains("Raw bytes").is_none());
+}
+
+/// Clear takes the rows of one mode out of the middle of the log: the others stay found by their id, new rows come up,
+/// and "All modes" shows what is left.
+#[test]
+fn clear_of_one_mode_keeps_the_table_whole() {
+    let mut p = DecodePanel::default();
+    let shown = |p: &mut DecodePanel| -> Vec<String> {
+        let ids: Vec<u64> = p.visible().iter().copied().collect();
+        ids.iter().map(|&id| p.log.find(id).expect("a row for each id").decode.summary.clone()).collect()
+    };
+    let add = |p: &mut DecodePanel, mode, from: usize, to: usize| (from..to).for_each(|i| p.log.push(dec(ModeId(mode), &format!("{mode} {i}"))));
+    add(&mut p, "ais", 0, 2);
+    add(&mut p, "pocsag", 0, 5);
+    add(&mut p, "ais", 2, 4);
+    p.mode = Some(ModeId("pocsag"));
+    assert_eq!(shown(&mut p).len(), 5);
+    p.selected = p.visible().back().copied();
+    p.clear();
+    assert!(p.selected.is_none() && shown(&mut p).is_empty() && p.count() == 0);
+    add(&mut p, "pocsag", 5, 8);
+    assert_eq!(shown(&mut p), ["pocsag 5", "pocsag 6", "pocsag 7"]);
+    assert_eq!(p.count(), 3);
+    // the row a click selects is the row shown
+    p.selected = p.visible().back().copied();
+    assert_eq!(p.log.find(p.selected.unwrap()).unwrap().decode.summary, "pocsag 7");
+    p.all_modes = true;
+    assert_eq!(shown(&mut p), ["ais 0", "ais 1", "ais 2", "ais 3", "pocsag 5", "pocsag 6", "pocsag 7"]);
+    p.all_modes = false;
+    p.mode = Some(ModeId("ais"));
+    assert_eq!(shown(&mut p).len(), 4);
+    // "Clear all" is every mode
+    p.clear_all();
+    assert!(p.log.len() == 0 && shown(&mut p).is_empty());
+}
+
+#[test]
+fn a_long_message_goes_on_in_the_second_line() {
+    assert_eq!(split_line("CQ K1ABC FN42", 40), ("CQ K1ABC FN42", ""));
+    assert_eq!(split_line("CQ K1ABC FN42", 10), ("CQ K1ABC", " FN42"));
+    assert_eq!(split_line("ABCDEFGH", 3), ("ABC", "DEFGH"));
+    assert_eq!(split_line("\u{4f60}\u{597d}\u{5417}", 4), ("\u{4f60}\u{597d}", "\u{5417}"));
+}
+
+#[test]
+fn all_modes_off_closes_a_row_of_another_mode() {
+    use egui_kittest::{Harness, kittest::Queryable as _};
+    let mut p = DecodePanel::default();
+    p.log.push(dec(ModeId("ais"), "a ship"));
+    p.log.push(dec(ModeId("pocsag"), "a page"));
+    p.show_mode(ModeId("pocsag"));
+    (p.all_modes, p.selected) = (true, Some(1));
+    let mut h = Harness::new_ui_state(|ui, p: &mut DecodePanel| p.ui(ui, &crate::widgets::empty::Empty::test()), p);
+    h.get_by_label("All modes").click();
+    h.run();
+    assert!(!h.state().all_modes && h.state().selected.is_none());
+}
+
+#[test]
+fn on_a_phone_a_message_opens_in_place_of_the_list() {
+    use egui_kittest::{Harness, kittest::Queryable as _};
+    let mut p = DecodePanel::default();
+    p.log.push(dec(ModeId("ais"), "a ship"));
+    p.show_mode(ModeId("ais"));
+    p.selected = Some(1);
+    let mut h = Harness::builder().with_size(egui::vec2(828.0, 160.0)).build_ui_state(
+        |ui, p: &mut DecodePanel| {
+            crate::widgets::phone_bar::touch_sized(ui);
+            p.ui(ui, &crate::widgets::empty::Empty::test());
+        },
+        p,
+    );
+    h.run();
+    assert!(h.query_by_label("a ship").is_some() && h.query_by_label("Filter decodes").is_none());
+    h.get_by_label("Back to the messages").click();
+    h.run();
+    assert!(h.state().selected.is_none() && h.query_by_label("Filter decodes").is_some());
 }

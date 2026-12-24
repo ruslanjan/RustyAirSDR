@@ -94,12 +94,14 @@ impl TrunkingPanel {
     /// DMR Tier III control channel heard lately. The main receiver belongs on it: when another follower (or a
     /// click) moved it, it goes back, when the control channel is in the capture and no call is on.
     fn keep_on_control_channel(&mut self, cx: &mut PanelCtx<'_>, top: bool, now: f64) {
-        let tuned = cx.requests.offset.map_or(cx.center + cx.offset, |o| cx.center + o);
+        // where the capture goes, when this frame asked for a move (back from a call)
+        let center = cx.requests.center.unwrap_or(cx.center);
+        let tuned = center + cx.requests.offset.unwrap_or(cx.offset);
         let mut control = tuned;
         if top && let Some(cc) = self.f.control_carrier(now, tuned) {
-            let inside = (cc - cx.center).abs() < cx.snapshot.sample_rate * 0.45;
+            let inside = (cc - center).abs() < cx.snapshot.sample_rate * 0.45;
             if inside && self.f.away().is_none() && !cx.snapshot.second.active && (cc - tuned).abs() > 2000.0 {
-                cx.tune(None, Some(cc - cx.center));
+                cx.tune(None, Some(cc - center));
             }
             control = cc;
         }
@@ -250,6 +252,9 @@ impl Panel for TrunkingPanel {
             st.missed_denied,
             st.encrypted
         ));
+        if self.f.own_carrier > 0 {
+            ui.weak("A call on the control channel's own carrier is left to the main receiver, which plays it unless it is encrypted. It is in the Calls tab, not in the call log here.");
+        }
         ui.horizontal(|ui| {
             let mut c = self.s.cfg.clone();
             let forced = by_top(cx);
@@ -282,34 +287,42 @@ impl Panel for TrunkingPanel {
             ui.label(&self.msg);
         }
         egui::CollapsingHeader::new("Radios").id_salt("trunk-radios").default_open(true).show(ui, |ui| {
-            Grid::new("trunk-devs").striped(true).show(ui, |ui| {
-                for h in ["Radio", "Role", "State", "TG", "MHz", "Calls"] {
-                    ui.strong(h);
-                }
-                ui.end_row();
-                for d in self.f.pool.devices() {
-                    ui.label(&d.name);
-                    ui.label(d.role.name());
-                    ui.label(format!("{:?}", d.rx));
-                    ui.label(if d.tg >= 0 { d.tg.to_string() } else { "-".into() });
-                    ui.label(if d.freq_hz > 0.0 { format!("{:.5}", d.freq_hz / 1e6) } else { "-".into() });
-                    ui.label(d.calls.to_string());
+            egui::ScrollArea::horizontal().id_salt("trunk-devs-scroll").show(ui, |ui| {
+                Grid::new("trunk-devs").striped(true).show(ui, |ui| {
+                    for h in ["Radio", "Role", "State", "TG", "MHz", "Calls"] {
+                        ui.strong(h);
+                    }
                     ui.end_row();
-                }
+                    for d in self.f.pool.devices() {
+                        ui.label(&d.name);
+                        ui.label(d.role.name());
+                        ui.label(format!("{:?}", d.rx));
+                        ui.label(if d.tg >= 0 { d.tg.to_string() } else { "-".into() });
+                        ui.label(if d.freq_hz > 0.0 { format!("{:.5}", d.freq_hz / 1e6) } else { "-".into() });
+                        ui.label(d.calls.to_string());
+                        ui.end_row();
+                    }
+                });
             });
         });
         let head = ["Start", "Protocol", "TG", "Source", "MHz", "s", "State", "Follow", "Note"];
         ui.label(RichText::new("Now talking").strong());
-        Grid::new("trunk-now").striped(true).show(ui, |ui| {
-            for h in head {
-                ui.strong(h);
-            }
-            ui.end_row();
-            for r in self.f.pool.now_talking() {
-                call_row(ui, r);
-                ui.end_row();
-            }
-        });
+        if self.f.pool.now_talking().is_empty() {
+            ui.weak("No call now");
+        } else {
+            egui::ScrollArea::horizontal().id_salt("trunk-now-scroll").show(ui, |ui| {
+                Grid::new("trunk-now").striped(true).show(ui, |ui| {
+                    for h in head {
+                        ui.strong(h);
+                    }
+                    ui.end_row();
+                    for r in self.f.pool.now_talking() {
+                        call_row(ui, r);
+                        ui.end_row();
+                    }
+                });
+            });
+        }
         ui.horizontal(|ui| {
             ui.label(RichText::new("Call log").strong());
             if ui.button("Save CSV").clicked() {
@@ -322,18 +335,22 @@ impl Panel for TrunkingPanel {
                 self.f.pool.clear();
             }
         });
-        egui::ScrollArea::vertical().id_salt("trunk-log").max_height(220.0).show(ui, |ui| {
-            Grid::new("trunk-log-grid").striped(true).show(ui, |ui| {
-                for h in head {
-                    ui.strong(h);
-                }
-                ui.end_row();
-                for r in self.f.pool.calls().iter().rev().take(SHOWN_CALLS) {
-                    call_row(ui, r);
+        if self.f.pool.calls().is_empty() {
+            ui.weak("No calls yet");
+        } else {
+            egui::ScrollArea::both().id_salt("trunk-log").max_height(220.0).show(ui, |ui| {
+                Grid::new("trunk-log-grid").striped(true).show(ui, |ui| {
+                    for h in head {
+                        ui.strong(h);
+                    }
                     ui.end_row();
-                }
+                    for r in self.f.pool.calls().iter().rev().take(SHOWN_CALLS) {
+                        call_row(ui, r);
+                        ui.end_row();
+                    }
+                });
             });
-        });
+        }
         egui::CollapsingHeader::new("Channel plan and access list").id_salt("trunk-plan").show(ui, |ui| {
             ui.label(format!(
                 "{} identifier rows, {} channels, {} access rules",

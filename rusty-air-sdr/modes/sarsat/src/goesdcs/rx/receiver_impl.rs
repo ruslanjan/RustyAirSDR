@@ -269,6 +269,7 @@ impl Receiver for DcsReceiver {
     }
 
     fn reset(&mut self) {
+        self.lock_hold.reset();
         self.reset_state();
     }
 

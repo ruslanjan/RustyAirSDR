@@ -8,7 +8,8 @@
 //!
 //! A source that does not follow `SetCenter` (a file, the test signal) is
 //! found by the tune timeout; the scan then never retunes and looks only
-//! at the steps that are in the capture.
+//! at the steps that are in the capture. A radio that did retune before and
+//! fails once (a USB error) loses that step only.
 
 use rusty_air_sdr_core::Complex32;
 use rusty_air_sdr_engine::{Command, TapEvent, Tuning};
@@ -50,6 +51,10 @@ pub struct FastScanTap {
     tuning: Option<Tuning>,
     before: Option<Tuning>,
     pub(super) fixed: bool,
+    /// The source followed a retune of this scan, and the tunes that failed
+    /// since the last one it followed.
+    moved: bool,
+    failed: u32,
     buf: Vec<Complex32>,
     pub(super) locked: Vec<f64>,
     pub(super) prio: Vec<f64>,
@@ -85,6 +90,8 @@ impl FastScanTap {
             tuning: None,
             before: None,
             fixed: false,
+            moved: false,
+            failed: 0,
             buf: Vec::new(),
             locked: Vec::new(),
             prio: Vec::new(),
@@ -117,6 +124,7 @@ impl FastScanTap {
                     && (t.center - self.centre).abs() <= self.tol()
                 {
                     self.centre = t.center;
+                    self.tuned();
                     self.st = St::Settling {
                         left: self.settle_samples(),
                     };
@@ -232,6 +240,7 @@ impl FastScanTap {
         self.park.session = session;
         self.start = Some(s);
         self.fixed = false;
+        (self.moved, self.failed) = (false, 0);
         self.st = St::NeedRate;
     }
 
@@ -283,9 +292,7 @@ impl FastScanTap {
         self.buf.clear();
         if !self.fixed {
             let Some(mut c) = self.hop_centre() else { return };
-            if self.start.as_ref().is_some_and(|s| s.continuous) {
-                c += self.jitter_hz();
-            }
+            c += self.beside_hz();
             self.centre = c;
             out.push(Command::SetCenter(c));
             let from = self.tuning.map_or(f64::NAN, |t| t.center);
@@ -455,14 +462,12 @@ impl FastScanTap {
                 }
                 let at = self.tuning.map_or(from, |t| t.center);
                 if (at - from).abs() < 1.0 || !at.is_finite() {
-                    self.fixed = true;
-                    self.centre = at;
-                    self.snap.note = "the source does not retune: only the part of the range \
-                                      in its capture is scanned"
-                        .into();
-                    self.enter_hop(now, out);
+                    self.tune_failed(at, now, out);
                 } else {
                     // the radio tuned somewhere near (a limit): measure there
+                    if from.is_finite() {
+                        self.tuned();
+                    }
                     self.centre = at;
                     self.st = St::Settling {
                         left: self.settle_samples(),

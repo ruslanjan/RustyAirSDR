@@ -62,7 +62,8 @@ const USAGE: &str = "usage: rustyairsdr [options]
   --zoom N                 spectrum zoom (1 to 16384)
   -h, --help               this text
 for tests and screenshots:
-  --screenshot FILE.png    save a picture of the window and quit
+  --screenshot FILE.png    save a picture of the window and quit (plugins are loaded only
+                           when RUSTYAIRSDR_PLUGIN_DIR is set)
   --screenshot-frames N    frames to draw before the picture (30)
   --size WIDTHxHEIGHT      window size (390x800: the phone layout)";
 
@@ -162,8 +163,8 @@ pub fn run() -> ExitCode {
     };
     let shot = opts.screenshot.is_some();
     // The plugins (docs/PLUGINS.md): before the first use of the mode list, so that it has their modes.
-    // Not for a screenshot, which must look the same on each machine.
-    if !shot {
+    // Not for a screenshot, which must look the same on each machine, unless the user names a plugins folder for it.
+    if !shot || std::env::var_os("RUSTYAIRSDR_PLUGIN_DIR").is_some_and(|d| !d.is_empty()) {
         rusty_air_sdr_plugin::install_system();
     }
     let mut native = native_options(!shot, opts.size);

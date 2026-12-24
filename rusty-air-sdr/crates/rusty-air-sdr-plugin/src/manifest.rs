@@ -19,6 +19,9 @@ const MAX_SIGNATURES: usize = 256;
 const MAX_PARAMS: usize = 32;
 const DEFAULT_MEMORY_MB: u32 = 32;
 const MAX_MEMORY_MB: u32 = 256;
+/// The limits of a number setting without `min` and `max`.
+const NO_LIMIT_INT: f64 = 1e15;
+const NO_LIMIT_FLOAT: f64 = 1e300;
 
 /// The manifest after the checks.
 #[derive(Debug, Clone, PartialEq)]
@@ -37,6 +40,8 @@ pub struct Manifest {
     pub modes: Vec<ModeEntry>,
     pub codecs: Vec<CodecEntry>,
     pub signatures: Vec<SignatureDef>,
+    /// Fields that the program does not know (often a spelling mistake). They are ignored.
+    pub warnings: Vec<String>,
 }
 
 /// One mode of a plugin.
@@ -76,7 +81,7 @@ pub struct CodecEntry {
 #[derive(Deserialize, Default)]
 #[serde(default)]
 struct RawManifest {
-    abi: u32,
+    abi: Option<u32>,
     id: String,
     name: String,
     version: String,
@@ -113,6 +118,7 @@ struct RawParam {
     key: String,
     label: String,
     kind: String,
+    #[serde(deserialize_with = "value_text")]
     default: String,
     min: Option<f64>,
     max: Option<f64>,
@@ -143,6 +149,18 @@ struct RawSignature {
     period_ms: f64,
     bands: Vec<[f64; 2]>,
     note: String,
+}
+
+/// The text of a value that is text, a number or `true` / `false`.
+fn value_text<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    Ok(match toml::Value::deserialize(d)? {
+        toml::Value::String(s) => s,
+        toml::Value::Integer(v) => v.to_string(),
+        toml::Value::Float(v) if v != 0.0 && !(1e-6..1e15).contains(&v.abs()) => format!("{v:e}"),
+        toml::Value::Float(v) => v.to_string(),
+        toml::Value::Boolean(v) => v.to_string(),
+        _ => return Err(serde::de::Error::custom("give text, a number, true or false")),
+    })
 }
 
 /// True for an id: lower-case letters, digits and `_`, 1 to `max` bytes.
@@ -182,21 +200,49 @@ fn numbers(what: &str, v: &[f64], hi: f64) -> Result<Vec<f64>, String> {
     v.iter().map(|x| finite(what, *x, 0.0, hi)).collect()
 }
 
+/// An error of the TOML reader on one line, with the number of the line of the file.
+pub(crate) fn toml_error(text: &str, e: &toml::de::Error) -> String {
+    let what = crate::output::one_line(e.message());
+    match e.span().and_then(|s| text.get(..s.start)) {
+        Some(before) => format!("line {}: {what}", before.matches('\n').count() + 1),
+        None => what,
+    }
+}
+
 /// Reads and checks the text of a `plugin.toml`.
 pub fn parse(text: &str) -> Result<Manifest, String> {
-    let raw: RawManifest = toml::from_str(text).map_err(|e| format!("plugin.toml: {e}"))?;
-    if raw.abi != ABI {
-        return Err(format!(
-            "abi = {}: this program has plugin interface version {ABI}",
-            raw.abi
-        ));
+    let warnings = crate::known::unknown_fields(text);
+    match checked(text) {
+        Ok(m) => Ok(Manifest { warnings, ..m }),
+        // a misspelled field is often the reason of the error
+        Err(e) if !warnings.is_empty() => Err(format!("{e} ({})", warnings.join(" "))),
+        Err(e) => Err(e),
+    }
+}
+
+fn checked(text: &str) -> Result<Manifest, String> {
+    let raw: RawManifest = toml::from_str(text).map_err(|e| format!("plugin.toml, {}", toml_error(text, &e)))?;
+    match raw.abi {
+        Some(ABI) => {}
+        None => {
+            return Err(format!("abi is missing. Write the line abi = {ABI} at the start of plugin.toml"));
+        }
+        Some(abi) => {
+            return Err(format!(
+                "abi = {abi}: this program has only the plugin interface version {ABI}. Get a newer version of the \
+                 program, or a version of the plugin with abi = {ABI}"
+            ));
+        }
     }
     if !is_id(&raw.id, 24) {
         return Err("id: use 1 to 24 lower-case letters, digits or _".into());
     }
     let wasm = raw.wasm.trim().to_owned();
-    if wasm.contains(['/', '\\']) || wasm == ".." || wasm.len() > 128 {
+    if wasm.contains(['/', '\\', ':']) || wasm == "." || wasm == ".." || wasm.len() > 128 {
         return Err("wasm: give a file name in the plugin folder, not a path".into());
+    }
+    if crate::paths::is_device(&wasm) {
+        return Err(format!("wasm: \"{wasm}\" is the name of a device on Windows. Give the file another name"));
     }
     if wasm.is_empty() && (!raw.mode.is_empty() || !raw.codec.is_empty()) {
         return Err("wasm: a plugin with a mode or a codec needs a WebAssembly file".into());
@@ -223,6 +269,7 @@ pub fn parse(text: &str) -> Result<Manifest, String> {
         modes: Vec::new(),
         codecs: Vec::new(),
         signatures: Vec::new(),
+        warnings: Vec::new(),
     };
     if m.name.is_empty() {
         m.name = m.id.clone();
@@ -274,7 +321,11 @@ fn mode(r: &RawMode) -> Result<ModeEntry, String> {
     }
     let group = r.group.clone().unwrap_or_else(|| "Plugins".into());
     if !GROUPS.contains(&group.as_str()) {
-        return Err(format!("group \"{group}\" is not a group of the mode list"));
+        return Err(format!(
+            "group \"{}\" is not a group of the mode list. Use one of: {}",
+            line(&group, 64),
+            GROUPS.join(", ")
+        ));
     }
     let sample_rate = finite("sample_rate", r.sample_rate, 1000.0, 4_000_000.0)?;
     let source_rate = finite(
@@ -334,14 +385,14 @@ fn param(p: &RawParam) -> Result<ParamEntry, String> {
     let kind = match p.kind.as_str() {
         "bool" => ParamKind::Bool,
         "int" => {
-            let (a, b) = range(-1e15, 1e15)?;
+            let (a, b) = range(-NO_LIMIT_INT, NO_LIMIT_INT)?;
             ParamKind::Int {
                 min: a as i64,
                 max: b as i64,
             }
         }
         "float" => {
-            let (a, b) = range(-1e300, 1e300)?;
+            let (a, b) = range(-NO_LIMIT_FLOAT, NO_LIMIT_FLOAT)?;
             ParamKind::Float { min: a, max: b }
         }
         "choice" => {
@@ -383,10 +434,27 @@ pub fn check_value(kind: &ParamKind, value: &str) -> Result<(), String> {
         ParamKind::Text => value.len() <= 256,
     };
     if ok {
-        Ok(())
-    } else {
-        Err(format!("\"{value}\" is not a permitted value"))
+        return Ok(());
     }
+    let limits = |min: f64, max: f64, none: f64| match (min > -none, max < none) {
+        (true, true) => format!(" from {min} to {max}"),
+        (true, false) => format!(", {min} or more"),
+        (false, true) => format!(", {max} or less"),
+        (false, false) => String::new(),
+    };
+    let want = match kind {
+        ParamKind::Bool => "true or false".to_owned(),
+        ParamKind::Int { min, max } => {
+            let (min, max) = (*min as f64, *max as f64);
+            format!("a whole number{}", limits(min, max, NO_LIMIT_INT))
+        }
+        ParamKind::Float { min, max } => {
+            format!("a number{}", limits(*min, *max, NO_LIMIT_FLOAT))
+        }
+        ParamKind::Choice(o) => format!("one of: {}", o.join(", ")),
+        ParamKind::Text => "at most 256 bytes of text".to_owned(),
+    };
+    Err(format!("\"{}\" is not permitted. Give {want}", line(value, 64)))
 }
 
 fn signature(r: &RawSignature) -> Result<SignatureDef, String> {

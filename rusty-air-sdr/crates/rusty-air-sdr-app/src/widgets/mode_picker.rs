@@ -187,6 +187,13 @@ mod tests {
     }
 
     #[test]
+    fn the_names_of_other_programs_find_the_fm_modes() {
+        let ids = |q: &str| -> Vec<&str> { matching(q, false).into_iter().flat_map(|(_, v)| v.into_iter().map(|d| d.info.id.0)).collect() };
+        assert!(ids("WBFM").contains(&"fm") && ids(" wfm ").contains(&"fm"), "{:?}", ids("WBFM"));
+        assert!(ids("NBFM").contains(&"nfm"));
+    }
+
+    #[test]
     #[cfg(feature = "all")]
     fn dvb_t_and_t2_are_named_and_found() {
         // the TV group opens with DVB-T / DVB-T2, named so it is not lost among DVB-C, DVB-S and DVB-SH

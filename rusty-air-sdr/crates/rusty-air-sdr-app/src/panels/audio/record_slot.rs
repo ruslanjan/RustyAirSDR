@@ -6,13 +6,35 @@
 //! silence, Split and Keep recording; Library.
 
 use super::*;
-use std::time::{Duration, Instant};
 
 const TIP_FORMAT: &str = "WAV: 16-bit, large. MP3: small (needs the LAME library, libmp3lame: see Troubleshooting). FM stereo stays stereo.";
 const TIP_CALLS: &str = "Digital voice modes (DMR, P25, NXDN, dPMR, TETRA ...): each call that is heard is saved as its own file (WAV, or MP3 when that is the audio format) with a JSON file of its details, in the folder Calls/<date> of the recordings folder. Calls at the same time (the two DMR time slots) each get their own file. The file name has the time (UTC), the mode, the frequency, the talkgroup and the source. Encrypted calls are not decoded, so not recorded. Without this, the Calls tab saves single calls: Record or Save on a row.";
 /// Why the record buttons are grey, and what the Record key says, while the receiver is stopped.
 pub(super) const STOPPED: &str = "Press Start first: a stopped receiver gives nothing to record.";
+pub(super) const TIP_SIGMF: &str = "Write a SigMF metadata file beside the IQ file";
 const TIP_KEEP: &str = "Audio recording continues when you change the mode or the frequency, or stop the receiver. Off: it stops by itself then. The Stop button always works.";
+
+/// What became of a recording that ended; `failed`: the error is shown beside it. None: nothing to add to the error.
+fn saved_text(what: &str, files: u32, seconds: f64, name: &str, failed: bool, gated: bool) -> Option<String> {
+    let saved = if failed { "Saved until the error" } else { "Saved" };
+    Some(match files {
+        0 if failed => return None,
+        0 if gated => format!("No {what} was saved: with Skip silence on, only a signal is, and none came."),
+        0 => format!("No {what} was saved: nothing came while it recorded."),
+        1 => format!("{saved}: {what}, {seconds:.1} s, {name}"),
+        n => format!("{saved}: {what}, {seconds:.1} s in {n} files, the last is {name}"),
+    })
+}
+
+fn saved_line(ui: &mut Ui, what: &str, path: &Path, files: u32, seconds: f64, failed: bool, gated: bool) {
+    if path.as_os_str().is_empty() {
+        return;
+    }
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    if let Some(line) = saved_text(what, files, seconds, &name, failed, gated) {
+        ui.add(egui::Label::new(egui::RichText::new(line).weak()).wrap()).on_hover_text(path.to_string_lossy());
+    }
+}
 
 /// What the user is told when nothing was recorded for `seconds`, because the app did not run.
 pub(crate) fn pause_text(seconds: f64) -> String {
@@ -28,27 +50,13 @@ fn error_line(which: usize, e: &str) -> Option<String> {
 
 /// The errors of the IQ and the audio recording that the user was told.
 #[derive(Default)]
-pub(super) struct ErrorsTold {
-    /// Each with the time at which it came.
-    last: [(String, Option<Instant>); 2],
-}
+pub(super) struct ErrorsTold([String; 2]);
 
 impl ErrorsTold {
-    /// The two end some moments apart when the storage is full, and a notice replaces the one before it: so a new
-    /// error is told together with the other one of the last seconds.
-    const TOGETHER: Duration = Duration::from_secs(5);
-
-    fn next(&mut self, errors: [String; 2], at: Instant) -> Option<String> {
-        let mut new = false;
-        for (last, e) in self.last.iter_mut().zip(errors) {
-            if last.0 != e {
-                new |= !e.is_empty();
-                *last = (e, Some(at));
-            }
-        }
-        let lines = self.last.iter().enumerate().filter(|(_, (_, t))| t.is_some_and(|t| at.saturating_duration_since(t) < Self::TOGETHER));
-        let lines: Vec<String> = lines.filter_map(|(i, (e, _))| error_line(i, e)).collect();
-        new.then(|| lines.join("\n"))
+    /// The lines of the errors that are new.
+    fn next(&mut self, errors: [String; 2]) -> Vec<String> {
+        let old = std::mem::replace(&mut self.0, errors);
+        (0..2).filter(|i| old[*i] != self.0[*i]).filter_map(|i| error_line(i, &self.0[i])).collect()
     }
 }
 
@@ -72,8 +80,9 @@ impl RecorderPanel {
     /// A recording that ended by itself is told once: the Record section can be out of sight.
     pub(super) fn tell_error(&mut self) {
         let now = [self.iq.stats().error, self.audio.stats().error];
-        if let Some(text) = self.errors_told.next(now, Instant::now()) {
-            crate::filedlg::set_notice(text);
+        for line in self.errors_told.next(now) {
+            // in one notice with the other recordings that a full storage ends
+            crate::panels::late::failed(&line);
         }
     }
 
@@ -145,6 +154,30 @@ impl RecorderPanel {
         }
     }
 
+    /// The same two switches, with the same names, in the left panel and in the Recorder window.
+    pub(super) fn silence_switches(&mut self, ui: &mut Ui) {
+        ui.checkbox(&mut self.s.gated, "Skip silence").on_hover_text("Save only while there is signal");
+        ui.add_enabled(self.s.gated, egui::Checkbox::new(&mut self.s.split, "Split"))
+            .on_hover_text("One file for each transmission")
+            .on_disabled_hover_text("Turn Skip silence on first: without it there is one file");
+    }
+
+    /// Where the last recording went, until the next one starts.
+    pub(super) fn saved_audio(&self, ui: &mut Ui) {
+        let a = self.audio.stats();
+        if !a.active && (self.error.is_empty() || self.error_iq) {
+            saved_line(ui, "audio", &a.path, a.files, a.seconds, !a.error.is_empty(), self.s.gated);
+        }
+    }
+
+    /// See [`Self::saved_audio`]. With an error of the start there is no line: it would read as the result of that start.
+    pub(super) fn saved_iq(&self, ui: &mut Ui) {
+        let q = self.iq.stats();
+        if !q.active && (self.error.is_empty() || !self.error_iq) {
+            saved_line(ui, "IQ", &q.path, u32::from(q.bytes > 0), q.seconds, !q.error.is_empty(), false);
+        }
+    }
+
     /// Why a record button is grey, as text: a touch screen shows no hover text.
     pub(super) fn stopped_line(&self, ui: &mut Ui, running: bool) {
         if !running && !(self.iq.active() && self.audio.active()) {
@@ -177,7 +210,7 @@ impl RecorderPanel {
                     }
                 });
             });
-            ui.checkbox(&mut self.s.sigmf, "SigMF").on_hover_text("Write a SigMF metadata file beside the IQ file");
+            ui.checkbox(&mut self.s.sigmf, "SigMF").on_hover_text(TIP_SIGMF);
         });
         ui.horizontal(|ui| {
             let on = self.audio.active();
@@ -214,8 +247,7 @@ impl RecorderPanel {
         self.stopped_line(ui, running);
         rec_scope::line(ui, cx.snapshot, rec_scope::RECORD);
         ui.horizontal_wrapped(|ui| {
-            ui.checkbox(&mut self.s.gated, "Skip silence").on_hover_text("Save only while there is signal");
-            ui.add_enabled(self.s.gated, egui::Checkbox::new(&mut self.s.split, "Split")).on_hover_text("One file for each transmission");
+            self.silence_switches(ui);
             ui.checkbox(&mut self.s.keep, "Keep recording").on_hover_text(TIP_KEEP);
         });
         ui.checkbox(&mut self.s.calls, "Record each call").on_hover_text(TIP_CALLS);
@@ -246,6 +278,8 @@ impl RecorderPanel {
         for e in [error_line(0, &q.error), error_line(1, &a.error), own].into_iter().flatten() {
             ui.colored_label(egui::Color32::LIGHT_RED, e);
         }
+        self.saved_iq(ui);
+        self.saved_audio(ui);
         // a touch screen shows no hover text, so the phone app tells the folder here
         if crate::filedlg::files_dir().is_some() {
             let calls = if self.s.calls { ", each call in its folder Calls" } else { "" };
@@ -315,18 +349,24 @@ mod tests {
     }
 
     #[test]
-    fn two_recordings_that_fail_moments_apart_are_both_told() {
+    fn an_ended_recording_says_what_was_saved() {
+        let ok = |files, gated| saved_text("audio", files, 2.25, "a.wav", false, gated).unwrap();
+        assert_eq!(ok(1, false), "Saved: audio, 2.2 s, a.wav");
+        assert_eq!(ok(3, true), "Saved: audio, 2.2 s in 3 files, the last is a.wav");
+        assert!(ok(0, false).contains("nothing came") && ok(0, true).contains("Skip silence"), "no name of a file that is not there");
+        assert_eq!(saved_text("IQ", 0, 0.0, "x.cs8", true, false), None, "the error says it");
+        assert!(saved_text("IQ", 1, 3.0, "x.cs8", true, false).unwrap().starts_with("Saved until the error"));
+    }
+
+    #[test]
+    fn each_new_error_is_told_once() {
         let mut t = ErrorsTold::default();
-        let t0 = Instant::now();
-        let e = |iq: &str, audio: &str| [iq.to_owned(), audio.to_owned()];
-        assert_eq!(t.next(e("", ""), t0), None);
-        assert_eq!(t.next(e("full", ""), t0).unwrap(), "The IQ recording: full");
-        assert_eq!(t.next(e("full", ""), t0), None, "told once");
-        let both = t.next(e("full", "full"), t0 + Duration::from_millis(700)).unwrap();
-        assert_eq!(both, "The IQ recording: full\nThe audio recording: full");
-        // a new audio recording fails a minute later: the old IQ error is not repeated
-        let later = t0 + Duration::from_secs(60);
-        assert_eq!(t.next(e("full", ""), later), None);
-        assert_eq!(t.next(e("full", "gone"), later).unwrap(), "The audio recording: gone");
+        let mut next = |iq: &str, audio: &str| t.next([iq.into(), audio.into()]);
+        assert!(next("", "").is_empty());
+        assert_eq!(next("full", ""), ["The IQ recording: full"]);
+        assert!(next("full", "").is_empty());
+        assert_eq!(next("full", "full"), ["The audio recording: full"]);
+        assert!(next("", "full").is_empty(), "a new recording");
+        assert_eq!(next("full", "full"), ["The IQ recording: full"], "the same error of the next recording");
     }
 }

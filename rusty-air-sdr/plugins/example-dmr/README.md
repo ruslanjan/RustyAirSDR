@@ -21,6 +21,20 @@ another plugin). The plugin itself contains no speech codec.
   compiler (x86-64 and ARM64) and 5.0 s with the interpreter (the other targets). With the interpreter this plugin
   is too slow for real time on a small board: use the built-in mode there.
 
+## What the built-in mode has and this plugin does not
+
+The Calls tab works, and the sound of a call can be recorded there: the decodes have the fields that
+[`PLUGINS.md`](../../docs/PLUGINS.md#voice-calls) describes. The app does more for the built-in mode "DMR":
+
+- The badge that says if the speech codec AMBE+2 is ready or missing is not there. Without a codec the calls are in the
+  list, but you hear nothing.
+- Follow calls and the trunking follower do not work with this mode.
+- The voice monitor and the voice profile of the sound cleanup do not know this mode.
+- This manifest has no settings. Thus Listen to a time slot or a talkgroup is not in the Calls tab.
+- There is no test signal.
+
+For real use, select the built-in mode.
+
 ## Build and install
 
 ```
@@ -28,5 +42,5 @@ rustup target add wasm32-unknown-unknown
 cargo build --release --target wasm32-unknown-unknown
 ```
 
-Copy `plugin.toml` and `target/wasm32-unknown-unknown/release/example_dmr.wasm` into a folder `example_dmr` in the
+Open Tools > Plugins in the app, push "Install from a folder…" and choose this folder. Or copy `plugin.toml` and `target/wasm32-unknown-unknown/release/example_dmr.wasm` into a folder `example_dmr` in the
 plugins folder, then start the program again.

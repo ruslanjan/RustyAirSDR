@@ -6,7 +6,7 @@
 //! range), the hopping (sample rate, settling time, relative bandwidth,
 //! walk strategy, partitioning, resolution, dwell), the LNB / converter,
 //! the device gains, and the picture row (Export as, palette, band plan,
-//! trace, levels, and the Selected / Bandwidth / Frames readouts).
+//! trace, levels, and the View / Steps readouts).
 
 use super::{PanoPanel, auto_res_khz};
 use crate::panels::PanelCtx;
@@ -23,7 +23,15 @@ const RESOLUTIONS: [f64; 10] = [0.0, 0.5, 1.0, 2.5, 5.0, 10.0, 25.0, 50.0, 100.0
 
 /// Wider than this (points): the options in two columns with the gains
 /// beside them, as SigDigger's window.
-const WIDE: f32 = 980.0;
+const WIDE: f32 = 1100.0;
+/// Height that the open options leave to the picture row, the plots and the status, points.
+const PLOTS_MIN: f32 = 280.0;
+/// From this width on two of them.
+const MIDDLE: f32 = 780.0;
+
+/// The width of the note under Relative BW (points): about its slider with
+/// the value, so that the note does not widen the column.
+const KEEP_NOTE_W: f32 = 240.0;
 
 const HELP: &[&str] = &[
     "The radio hops over the range step by step; each step is one capture of the radio's sample rate. The steps are put side by side into one spectrum and one waterfall line.",
@@ -37,6 +45,11 @@ const HELP: &[&str] = &[
     "The gains are the radio's own (the same as in the left panel). The RF amplifier stays on the Radio tab: the panorama never switches it.",
 ];
 
+/// The number of a typed text with its unit: "12 ms".
+fn number_in(text: &str) -> Option<f64> {
+    text.trim_end_matches(|c: char| !c.is_ascii_digit()).trim().parse().ok()
+}
+
 /// True in the phone layout (a sheet area exists).
 pub(super) fn phone(ui: &Ui) -> bool {
     crate::widgets::sheet::area(ui.ctx()).is_some()
@@ -49,7 +62,8 @@ impl PanoPanel {
         let h = if phone { TOUCH_H } else { 0.0 };
         ui.horizontal_wrapped(|ui| {
             let label = if run { "Stop" } else { "Start panorama" };
-            if ui.add(egui::Button::new(label).min_size(vec2(0.0, h))).clicked() {
+            // one width for both words: the button beside it stays where it is
+            if ui.add(egui::Button::new(label).min_size(vec2(112.0, h))).clicked() {
                 if run {
                     self.stop();
                 } else {
@@ -74,7 +88,11 @@ impl PanoPanel {
                 self.saved.full_range = false;
                 self.start(cx, false);
             }
-            let name = ui.label("Scan range MHz");
+            if phone {
+                // the name beside its field, not broken over two lines
+                ui.end_row();
+            }
+            let name = ui.label("Range MHz");
             ui.add_enabled(
                 !run && !self.saved.full_range,
                 egui::TextEdit::singleline(&mut self.saved.bands).desired_width(if phone { 150.0 } else { 180.0 }).min_size(vec2(0.0, h)),
@@ -96,13 +114,25 @@ impl PanoPanel {
         egui::CollapsingHeader::new("Options")
             .id_salt("pano-options")
             .default_open(!phone)
-            .show(ui, |ui| self.options_ui(ui, cx, run, phone));
+            .show(ui, |ui| {
+                if phone {
+                    self.options_ui(ui, cx, run, phone); // the page scrolls
+                    return;
+                }
+                // a low window: the options scroll, so that a part of the plots stays on the screen
+                let room = (ui.available_height() - PLOTS_MIN).max(120.0);
+                egui::ScrollArea::vertical().id_salt("pano-options-scroll").max_height(room).show(ui, |ui| self.options_ui(ui, cx, run, phone));
+            });
         self.picture_row(ui, cx, phone);
         if !self.msg.is_empty() {
             ui.colored_label(AMBER, &self.msg);
         }
         if !self.snap.note.is_empty() {
             ui.colored_label(AMBER, &self.snap.note);
+        }
+        if run && let Some(e) = &cx.snapshot.error {
+            // a radio that did not open: the empty plot must not be the only sign
+            ui.colored_label(ui.visuals().error_fg_color, e);
         }
         self.status_ui(ui);
     }
@@ -124,6 +154,20 @@ impl PanoPanel {
                 });
                 frame.show(ui, |ui| ui.vertical(|ui| self.gains_ui(ui, cx, phone)));
             });
+        } else if !phone && ui.available_width() >= MIDDLE {
+            ui.horizontal_top(|ui| {
+                let frame = egui::Frame::group(ui.style());
+                frame.show(ui, |ui| {
+                    egui::Grid::new("pano-hop-a").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| self.hop_rows_a(ui, cx, run))
+                });
+                frame.show(ui, |ui| {
+                    ui.vertical(|ui| {
+                        egui::Grid::new("pano-hop-b").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| self.hop_rows_b(ui, cx, run, phone));
+                        ui.separator();
+                        self.gains_ui(ui, cx, phone);
+                    })
+                });
+            });
         } else {
             egui::Grid::new("pano-hop").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
                 self.hop_rows_a(ui, cx, run);
@@ -133,7 +177,7 @@ impl PanoPanel {
             self.gains_ui(ui, cx, phone);
         }
         if run {
-            ui.label(RichText::new("The hopping options apply at the next start.").weak());
+            ui.label(RichText::new("Stop the panorama to change the options that are off.").weak());
         }
     }
 
@@ -174,8 +218,8 @@ impl PanoPanel {
         ui.add_enabled(
             !run,
             egui::Slider::new(&mut s.settle_ms, 0.0..=100.0)
-                .suffix(" ms")
-                .custom_formatter(|v, _| if v <= 0.0 { "radio".into() } else { format!("{v:.0}") }),
+                .custom_formatter(|v, _| if v <= 0.0 { "radio".into() } else { format!("{v:.0} ms") })
+                .custom_parser(number_in),
         )
         .on_hover_text("Samples dropped after each retune. Raise it if steps show the signals of the step before. Leftmost: the radio's own.")
         .labelled_by(name.id);
@@ -188,13 +232,21 @@ impl PanoPanel {
             !run,
             egui::Slider::new(&mut keep, 25.0..=90.0)
                 .step_by(5.0)
-                .suffix(" %")
-                .custom_formatter(|v, _| if v < 30.0 { "radio".into() } else { format!("{v:.0}") }),
+                .custom_formatter(|v, _| if v < 30.0 { "radio".into() } else { format!("{v:.0} %") })
+                .custom_parser(number_in),
         )
         .on_hover_text("The middle part of each capture that is used. Leftmost: the radio's own (75-85 %). Less keeps the flat middle of the radio's filter, but needs more steps. Over the radio's own shows its filter edges.")
         .labelled_by(name.id);
         s.keep_pct = if keep < 30.0 { 0.0 } else { keep };
         ui.end_row();
+        if let Some(own) = s.keep_over_own(cx.source, cx.mode) {
+            ui.label("");
+            ui.vertical(|ui| {
+                ui.set_max_width(ui.available_width().min(KEEP_NOTE_W));
+                ui.label(format!("Over {own:.0} % dark stripes can show where the steps meet, mostly on busy bands. Set {own:.0} % or less to avoid them."));
+            });
+            ui.end_row();
+        }
 
         let name = ui.label("Walk strategy");
         let walk = |r: bool| if r { "Stochastic" } else { "Progressive" };
@@ -250,8 +302,8 @@ impl PanoPanel {
         ui.add_enabled(
             !run,
             egui::Slider::new(&mut s.dwell_ms, 0.0..=100.0)
-                .suffix(" ms")
-                .custom_formatter(|v, _| if v <= 0.0 { "auto".into() } else { format!("{v:.0}") }),
+                .custom_formatter(|v, _| if v <= 0.0 { "auto".into() } else { format!("{v:.0} ms") })
+                .custom_parser(number_in),
         )
         .on_hover_text("Samples per step: longer averages more and shows weaker signals, but a pass takes longer. Auto: about a quarter second a pass, so small ranges average several FFTs a step.")
         .labelled_by(name.id);
@@ -379,6 +431,7 @@ impl PanoPanel {
         let state = match (s.running, s.phase) {
             (false, _) => "Stopped",
             (true, ScanPhase::WaitingForSource) => "Waiting for the radio",
+            (true, _) if s.stats.steps == 0 => "No samples yet",
             (true, _) => "Running",
         };
         let pass = if s.stats.pass_s > 0.0 {
@@ -399,6 +452,4 @@ impl PanoPanel {
             .weak(),
         );
     }
-
-
 }

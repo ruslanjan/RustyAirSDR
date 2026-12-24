@@ -47,6 +47,8 @@ fn table_is_complete_and_sane() {
     // the hand-written rows map to Rust modes where the port has them
     let mapped = known::HAND.iter().filter(|k| k.mode().is_some()).count();
     assert!(mapped * 2 > known::HAND.len(), "{mapped}");
+    let none: Vec<_> = s.iter().filter(|r| r.mode.is_none()).map(|r| r.k.name).collect();
+    assert!(none.is_empty(), "rows without a mode: {none:?}");
 }
 
 #[test]
@@ -258,7 +260,7 @@ fn smartnet_control_channel_is_offered() {
 
 /// Noise with a raised, flat band of `w` Hz in the middle (`rise` dB):
 /// built in the frequency domain.
-fn shaped_noise(n: usize, fs: f64, w: f64, rise: f64) -> Vec<Complex32> {
+pub(super) fn shaped_noise(n: usize, fs: f64, w: f64, rise: f64) -> Vec<Complex32> {
     let mut s = 12345u64;
     let mut r = || {
         s ^= s << 13;

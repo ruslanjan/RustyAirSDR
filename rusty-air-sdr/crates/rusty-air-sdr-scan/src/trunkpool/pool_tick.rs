@@ -55,6 +55,18 @@ impl TrunkPool {
             self.emit(PoolEvent::CallEnd(r));
         }
     }
+    /// The network released a call, or its voice ended: the call that is followed ends. False when none is.
+    pub fn call_released(&mut self, proto: Proto, tg: i64, now: f64) -> bool {
+        let id = self
+            .log
+            .iter()
+            .find(|r| r.active() && r.proto == proto && r.tg == tg)
+            .map(|r| r.id)
+            .filter(|id| self.live.iter().any(|l| l.id == *id));
+        let Some(id) = id else { return false };
+        self.end_call(id, "released", now, true);
+        true
+    }
     pub(super) fn device_lost(&mut self, di: usize, now: f64) {
         let ids: Vec<u64> = self
             .live
@@ -73,6 +85,9 @@ impl TrunkPool {
             self.end_call(id, "device lost", now, false);
         }
         let d = &mut self.dev[di];
+        if let Some(rx) = d.rx.as_mut() {
+            rx.lost();
+        }
         d.call = 0;
         d.slice_calls.iter_mut().for_each(|c| *c = 0);
         d.role = Role::Lost;

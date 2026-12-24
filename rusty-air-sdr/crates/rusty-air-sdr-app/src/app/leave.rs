@@ -16,9 +16,10 @@ impl RustyAirSdrApp {
     pub(crate) fn work(&self) -> Work {
         let alone = self.panels.iter().any(|p| p.uses_radio());
         let transmitting = self.panels.iter().find_map(|p| p.transmitting());
-        let (running, what) = self.rx_summary();
+        let (_, what) = self.rx_summary();
         Work {
-            receiving: running || alone || self.begun.is_some(),
+            receiving: self.running() || alone || self.sent.begun.is_some(),
+            starting: !alone && (self.sent.begun.is_some() || self.snap.starting),
             recording: self.recording(),
             transmitting: transmitting.is_some(),
             radio: transmitting.is_some() || !matches!(self.sent.source, None | Some(SourceKind::TestSignal(_) | SourceKind::File { .. })),
@@ -80,8 +81,9 @@ mod tests {
         for p in rx.first().panels.iter_mut().filter(|p| p.id() == "audio_recorder") {
             p.load(&to);
         }
-        until(&mut rx, "it receives", |r| r.first().running());
+        until(&mut rx, "it receives", |r| r.first().snap.running);
         let w = rx.work();
+        assert_eq!(w.title(), "Receiving");
         assert!(!w.recording && !w.radio && w.what.contains("MHz"), "{w:?}");
         crate::panels::iq_request::post(Some(true));
         until(&mut rx, "it records", |r| r.work().recording);
@@ -93,7 +95,8 @@ mod tests {
         // the user swipes the app away: the WAV header has the length at once
         rx.first().start();
         assert!(rx.work().receiving, "at once: no frame can come after the tap on Start");
-        until(&mut rx, "it receives again", |r| r.first().running());
+        assert_eq!(rx.work().title(), "Starting");
+        until(&mut rx, "it receives again", |r| r.first().snap.running);
         crate::panels::iq_request::post_audio_toggle();
         until(&mut rx, "it records the sound", |r| r.work().recording);
         let end = Instant::now() + Duration::from_millis(500);
@@ -111,7 +114,7 @@ mod tests {
     #[test]
     fn a_start_that_fails_is_not_work_for_long() {
         let mut rx = receivers();
-        until(&mut rx, "it receives", |r| r.first().running());
+        until(&mut rx, "it receives", |r| r.first().snap.running);
         rx.stop_all();
         until(&mut rx, "it stopped", |r| !r.work().any());
         rx.first().s.source.kind = crate::settings::SourceType::File;

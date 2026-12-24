@@ -56,6 +56,22 @@ impl TimeMachinePanel {
 }
 
 impl TimeMachinePanel {
+    /// What became of the last clip, beside the button that saves it.
+    fn clip_lines(&self, ui: &mut Ui, st: &rusty_air_sdr_audio::TimeMachineStats) {
+        if st.saving {
+            ui.add(egui::ProgressBar::new((st.save_pct / 100.0) as f32).desired_width(200.0_f32.min(ui.available_width())));
+        } else if st.saves > 0 && self.error.is_empty() && st.error.is_empty() {
+            let name = st.last_path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let line = format!("Saved: clip, {:.1} s, {name}", st.last_seconds);
+            ui.add(egui::Label::new(egui::RichText::new(line).weak()).wrap()).on_hover_text(st.last_path.to_string_lossy());
+        }
+        for e in [&st.error, &self.error] {
+            if !e.is_empty() {
+                ui.colored_label(ui.visuals().error_fg_color, e);
+            }
+        }
+    }
+
     pub(super) fn save_clip(&mut self, cx: &PanelCtx<'_>, stored_rate: f64) {
         let moved = match ready_dir(&mut self.s.dir, "Recordings") {
             Ok(m) => m,
@@ -132,6 +148,7 @@ impl Panel for TimeMachinePanel {
                 cx.open_panel("audio_time_machine");
             }
         });
+        self.clip_lines(ui, &st);
         true
     }
     fn recording(&self) -> bool {
@@ -141,22 +158,26 @@ impl Panel for TimeMachinePanel {
         self.tm.finish();
     }
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
+        crate::widgets::sheet::phone(ui);
         ui.label("Keeps the last seconds of the radio's IQ in memory, so you can save what already went past.");
         let mut ch = ui.checkbox(&mut self.s.on, "On").changed();
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ch |= ui
                 .add(
                     egui::DragValue::new(&mut self.s.seconds)
                         .range(1.0..=3600.0)
+                        .prefix("keep ")
                         .suffix(" s"),
                 )
+                .on_hover_text("How many seconds stay in memory")
                 .changed();
             ch |= ui
                 .add(
                     egui::DragValue::new(&mut self.s.decimate)
                         .range(1..=64)
-                        .prefix("1/"),
+                        .prefix("rate 1/"),
                 )
+                .on_hover_text("Keep only this part of the sample rate: a narrower band around the centre, for less memory")
                 .changed();
             ch |= ui
                 .add(
@@ -180,7 +201,7 @@ impl Panel for TimeMachinePanel {
             ));
         }
         folder_row(ui, "Folder:", &mut self.s.dir, &default_dir("Recordings"));
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.add(
                 egui::DragValue::new(&mut self.s.pre)
                     .range(0.0..=3600.0)
@@ -203,20 +224,7 @@ impl Panel for TimeMachinePanel {
                 self.tm.discard();
             }
         });
-        if st.saving {
-            ui.add(egui::ProgressBar::new((st.save_pct / 100.0) as f32));
-        } else if st.saves > 0 {
-            ui.label(format!(
-                "Saved {:.1} s to {}",
-                st.last_seconds,
-                st.last_path.display()
-            ));
-        }
-        for e in [&st.error, &self.error] {
-            if !e.is_empty() {
-                ui.colored_label(egui::Color32::LIGHT_RED, e);
-            }
-        }
+        self.clip_lines(ui, &st);
     }
     fn save(&self) -> Option<String> {
         serde_json::to_string(&self.s).ok()

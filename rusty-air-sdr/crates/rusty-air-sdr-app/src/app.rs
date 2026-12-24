@@ -11,7 +11,6 @@
 //! the left panel (`side`), the right panel of the mode (`right`), the
 //! spectrum and waterfall in the middle, and the status bar (`status`).
 
-mod begun;
 mod central;
 mod no_signal;
 mod docking;
@@ -20,12 +19,14 @@ mod docking_menu;
 mod leave;
 mod lessons;
 mod link;
+mod lost_mode;
 mod menu;
 mod mobile;
 mod mode_pick;
 mod more;
 mod options;
 mod palette;
+pub(crate) mod plugin_stop;
 mod pages;
 mod platform;
 mod plot_mouse;
@@ -38,6 +39,7 @@ mod side;
 pub(crate) mod simtx;
 mod sent;
 mod status;
+mod tx_guard;
 mod tour_ui;
 mod view_menu;
 mod whole_span;
@@ -119,6 +121,8 @@ pub struct RustyAirSdrApp {
     sent: Sent,
     poll_until: Option<Instant>,
     source_error: Option<String>,
+    /// Stop was the last thing asked for (`runs`).
+    stop_asked: bool,
     spectrum: SpectrumView,
     waterfall: Waterfall,
     decodes: DecodePanel,
@@ -127,8 +131,6 @@ pub struct RustyAirSdrApp {
     calls: crate::widgets::calls::CallsPanel,
     /// The Aircraft tab (every aviation decode feeds it, whatever the tab).
     aircraft: crate::widgets::aircraft::AircraftPanel,
-    /// The mode the right panel last showed (a new aviation mode opens the Aircraft tab).
-    tab_mode: Option<rusty_air_sdr_core::ModeId>,
     receiver: crate::widgets::receiver::ReceiverPanel,
     text: TextPanel,
     images: ImagesPanel,
@@ -157,8 +159,6 @@ pub struct RustyAirSdrApp {
     cpu: status::CpuMeter,
     /// When the last device command of a slider (gain, ppm) went out.
     last_device_send: Option<Instant>,
-    /// When Start went to the engine, until it receives (`begun.rs`).
-    begun: Option<begun::Begun>,
     /// When the last centre frequency went to the radio.
     last_center_send: Option<Instant>,
     /// Pan of the spectrum view: the view centre minus the band centre, Hz.
@@ -191,7 +191,7 @@ pub struct RustyAirSdrApp {
     zoom_option: Option<f32>,
     #[cfg(test)]
     geom: central::Geom,
-    /// Last result of "Save results".
+    /// Last result of the export of the tables.
     save_message: Option<(String, bool)>,
     /// The panels that the page of the workspace tab drew this frame (they get no window).
     page_panels: Vec<&'static str>,
@@ -249,6 +249,7 @@ impl RustyAirSdrApp {
         };
         // the first start of a new install: the tour opens by itself
         let fresh = saved.is_none() && storage.is_some() && shot.is_none() && rx_id == 1;
+        let lost_mode = lost_mode::of(saved.as_ref());
         let s = saved.unwrap_or_default().sanitized();
         let extra = (!s.codec_dir.trim().is_empty()).then(|| std::path::PathBuf::from(s.codec_dir.trim()));
         let codecs = rusty_air_sdr_codecs::install_system(extra);
@@ -259,6 +260,7 @@ impl RustyAirSdrApp {
             sent: Sent::default(),
             poll_until: None,
             source_error: None,
+            stop_asked: false,
             spectrum: SpectrumView::default(),
             waterfall: Waterfall::default(),
             decodes: DecodePanel::default(),
@@ -266,7 +268,6 @@ impl RustyAirSdrApp {
             params: ParamsPanel::default(),
             calls: crate::widgets::calls::CallsPanel::with_desk(crate::widgets::calls::desk::CallDesk::default()),
             aircraft: Default::default(),
-            tab_mode: None,
             receiver: Default::default(),
             text: TextPanel::default(),
             images: ImagesPanel::default(),
@@ -287,7 +288,6 @@ impl RustyAirSdrApp {
             settings_window: settings_window::SettingsWindow::default(),
             cpu: status::CpuMeter::default(),
             last_device_send: None,
-            begun: None,
             last_center_send: None,
             view_pan: 0.0,
             followed_offset: None,
@@ -325,6 +325,7 @@ impl RustyAirSdrApp {
         // each receiver has its own list of calls, so its own desk for the call recorder
         if let Some(desk) = app.calls.desk.clone() { app.panels.iter_mut().for_each(|p| p.share_calls(&desk)); }
         app.dock.load(&app.s.dock.tree);
+        app.extras.lost_mode = lost_mode;
         app.extras.band_scan.restore(app.s.band_scan.clone());
         app.tour_auto_start(&opts, fresh);
         if let Some(st) = storage
@@ -340,7 +341,8 @@ impl RustyAirSdrApp {
             (app.s.center, app.s.offset) = (app.s.prefs.startup_hz, 0.0);
         }
         // the first start with saved settings: the lessons open by themselves
-        app.extras.lessons.open = storage.is_some() && app.shot.is_none() && !app.s.prefs.first_run_done;
+        app.extras.lessons.open = rx_id == 1 && storage.is_some() && app.shot.is_none() && !app.s.prefs.first_run_done;
+        app.tab = right::right_tabs::main_tab(app.s.mode);
         app.apply_options(&opts);
         if !opts.no_engine {
             let start = opts.autostart || (app.shot.is_none() && app.s.start_on_launch);
@@ -382,6 +384,8 @@ impl RustyAirSdrApp {
         self.decode_count = 0;
         self.spectrum.reset_peak();
         self.text.clear();
+        // the new mode opens on its main tab (a followed call is heard by a second receiver: it is no change of mode)
+        self.tab = right::right_tabs::main_tab(self.s.mode);
         if self.s.source.kind == SourceType::TestSignal && self.s.source.test_follows_mode {
             self.s.center = default_frequency(self.s.mode);
             self.s.offset = 0.0;
@@ -403,6 +407,7 @@ impl eframe::App for RustyAirSdrApp {
         self.shortcuts(&ctx);
 
         self.mobile.on = self.phone(&ctx);
+        self.mark_stopped_plugin();
         self.apply_touch(&ctx);
         if self.mobile.on {
             self.phone_ui(ui);
@@ -410,6 +415,7 @@ impl eframe::App for RustyAirSdrApp {
             crate::widgets::sheet::set_area(&ctx, None);
             Panel::top("menu-bar").show(ui, |ui| self.menu(ui));
             Panel::top("workspace-tabs").show(ui, |ui| self.top_tabs(ui));
+            self.tx_guard(ui);
             self.extras.panel_top = ui.available_rect_before_wrap().top();
             if self.s.workspace == Workspace::Rx {
                 self.rx_page(ui);
@@ -427,7 +433,14 @@ impl eframe::App for RustyAirSdrApp {
         if crate::widgets::receiver::take_open_codecs(&ctx) {
             self.codecs_window.open = true;
         }
-        self.codecs_window.show(&ctx, &self.codecs, &mut self.s.codec_dir);
+        let area = platform::below(ctx.content_rect(), self.extras.panel_top);
+        self.codecs_window.show(&ctx, area, &self.codecs, &mut self.s.codec_dir);
+        if crate::widgets::plugins::take_open(&ctx) {
+            self.open_panel("toolbox_plugins");
+            // two sheets of the phone have the same place
+            self.codecs_window.open &= !self.mobile.on;
+        }
+        self.lost_mode_note(&ctx);
         self.run_panels(&ctx);
         self.palette_ui(&ctx);
         // one guide at a time: the lessons wait while a tour is open
@@ -435,16 +448,12 @@ impl eframe::App for RustyAirSdrApp {
             self.lessons_ui(&ctx);
         }
         self.tour_ui(&ctx);
-        if !self.mobile.on && let Some(t) = crate::filedlg::take_notice() {
-            crate::notice::show(&ctx, t);
-        }
-        // a copy or a save that shows nothing else gets a note above the bottom bars
-        crate::notice::ui(&ctx, if self.mobile.on { 84.0 } else { 60.0 });
+        self.notices(&ctx);
 
         self.sync();
 
         let polling = self.poll_until.is_some_and(|t| Instant::now() < t);
-        if self.snap.running || polling {
+        if self.running() || polling {
             let tap = self.repaint_tap && self.snap.running && !polling;
             let hidden = ctx.input(|i| i.viewport().minimized == Some(true) || i.viewport().focused == Some(false));
             ctx.request_repaint_after(self.s.prefs.frame_period(if tap { FRAME_WITH_TAP } else { FRAME }, hidden));
@@ -496,5 +505,7 @@ mod off_state_tests;
 mod page_tests;
 #[cfg(test)]
 mod right_tests;
+#[cfg(test)]
+mod tab_survey;
 #[cfg(test)]
 mod tests;

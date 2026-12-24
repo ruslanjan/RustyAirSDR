@@ -28,6 +28,7 @@
 
 pub mod desk;
 mod listen;
+mod phone;
 mod ui;
 mod view;
 
@@ -64,6 +65,8 @@ const TO_KEYS: [&str; 10] = ["destination", "talkgroup", "tg", "dst", "dest", "t
 const GROUP_KEYS: [&str; 4] = ["talkgroup", "tg", "gid", "group"];
 /// The slot of the call: a grant says the slot of the channel it gives (`channel_slot`) beside the slot it came on.
 const SLOT_KEYS: [&str; 3] = ["channel_slot", "slot", "timeslot"];
+/// The channel a grant gives: P25 phase 1 says `channel_id`, TETRA `carrier`, EDACS and LTR `lcn`.
+const CHANNEL_KEYS: [&str; 4] = ["channel", "channel_id", "carrier", "lcn"];
 /// The kinds of decode that name two ends and are no call.
 const NOT_CALL_KINDS: [&str; 2] = ["control", "data"];
 
@@ -83,6 +86,8 @@ pub enum End {
 pub struct Call {
     pub id: u64,
     pub mode: ModeId,
+    /// The mode the receiver was in when the call came.
+    pub heard_in: ModeId,
     pub start: SystemTime,
     pub last: SystemTime,
     /// The length the receiver gave at the end of the call, seconds.
@@ -213,7 +218,14 @@ pub struct CallsPanel {
     pub only_active: bool,
     pub only_kept: bool,
     pub sort: Sort,
+    /// The mode whose calls are shown (None: every call).
+    pub mode: Option<ModeId>,
+    /// The user's switch "All modes": also the calls of the modes before.
+    pub all_modes: bool,
     pub selected: Option<u64>,
+    /// On a phone: the details of the picked call are open; the search and the other tools are.
+    pub phone_details: bool,
+    pub phone_tools: bool,
     pub message: Option<(String, bool)>,
     /// Shared with the call recorder: the Record / Save buttons of the rows (None: no buttons).
     pub desk: Option<desk::CallDesk>,
@@ -232,10 +244,6 @@ impl CallsPanel {
         self.calls.len()
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.calls.is_empty()
-    }
-
     pub fn calls(&self) -> impl Iterator<Item = &Call> {
         self.calls.iter()
     }
@@ -246,7 +254,8 @@ impl CallsPanel {
     }
 
     pub fn clear(&mut self) {
-        self.calls.retain(|c| c.keep);
+        let (mode, all) = (self.mode, self.all_modes);
+        self.calls.retain(|c| c.keep || !(all || mode.is_none_or(|m| c.heard_in == m)));
         self.selected = None;
     }
 
@@ -317,6 +326,12 @@ impl CallsPanel {
             return;
         }
         let grant = get(d, "type") == Some("grant");
+        // a data mode names two ends too (a VDL2 aircraft and its ground station): a message is no call
+        // of a mode that is not in the table (a plugin) the end of a call and a talkgroup count too (docs/PLUGINS.md)
+        let calls = rusty_air_sdr_modes::outputs::measured(d.mode).map_or_else(|| dur.is_some() || get(d, "talkgroup").is_some_and(known), |o| o.calls);
+        if !(calls || voice_on || grant || get(d, "voice_frames").is_some()) {
+            return;
+        }
         let from_v = from.map_or("", |f| f.1);
         let to_v = to.map_or("", |f| f.1);
         let slot = field(d, &SLOT_KEYS).map_or("", |f| f.1).to_owned();
@@ -362,6 +377,7 @@ impl CallsPanel {
                 self.calls.push_back(Call {
                     id: self.next_id,
                     mode: d.mode,
+                    heard_in: self.tuned.and_then(|t| t.0).unwrap_or(d.mode),
                     start: d.time,
                     last: d.time,
                     duration_s: None,
@@ -409,7 +425,7 @@ impl CallsPanel {
         c.voice |= voice_on;
         // a grant on the carrier the receiver hears (TETRA `this_carrier`) is a call heard here
         c.heard |= !grant || yes("this_carrier");
-        if grant && let Some(ch) = get(d, "channel").filter(|v| known(v)) {
+        if grant && let Some(ch) = CHANNEL_KEYS.iter().find_map(|k| get(d, k)).filter(|v| known(v)) {
             c.channel = ch.to_owned();
             c.channel_hz = get(d, "freq_hz").and_then(|v| v.parse::<f64>().ok()).filter(|f| f.is_finite() && *f > 0.0);
         }

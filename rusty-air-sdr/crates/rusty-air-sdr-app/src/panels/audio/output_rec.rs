@@ -250,7 +250,7 @@ impl Panel for RecorderPanel {
                 if ui.button("Stop audio").clicked() {
                     self.stop_audio();
                 }
-            } else if crate::widgets::act_button(ui, "Record audio", cx.snapshot.running, record_slot::STOPPED).clicked() {
+            } else if crate::widgets::act_button(ui, "Record audio", cx.snapshot.running, record_slot::STOPPED).on_hover_text(rec_scope::TIP).clicked() {
                 self.start_audio(mode, freq, &cx.snapshot.cleanup.settings);
             }
             let a = self.audio.stats();
@@ -271,6 +271,7 @@ impl Panel for RecorderPanel {
                 ));
             }
         });
+        rec_scope::line(ui, cx.snapshot, rec_scope::RECORD);
         let a = self.audio.stats();
         if !a.error.is_empty() {
             ui.colored_label(egui::Color32::LIGHT_RED, a.error);

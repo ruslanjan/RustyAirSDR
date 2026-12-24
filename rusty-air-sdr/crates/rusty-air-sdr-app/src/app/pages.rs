@@ -129,7 +129,12 @@ impl RustyAirSdrApp {
             self.show(ui, show);
             return;
         }
-        egui::ScrollArea::vertical().id_salt((salt, "page", cur)).auto_shrink([false, false]).show(ui, |ui| self.show(ui, show));
+        // as wide without the scroll bar as with it: a page that gets one line longer must not move its buttons
+        let width = ui.available_width() - ui.spacing().scroll.allocated_width();
+        egui::ScrollArea::vertical().id_salt((salt, "page", cur)).auto_shrink([false, false]).show(ui, |ui| {
+            ui.set_max_width(width);
+            self.show(ui, show)
+        });
     }
 
     fn show(&mut self, ui: &mut Ui, show: Show) {

@@ -212,10 +212,11 @@ impl Worker {
                 self.taps = taps;
                 self.after_dispatch(err);
             }
-            if self.second_plays() || self.listen_plays() {
-                out.audio = None;
-            }
+            let replaced = self.take_replaced_audio(&mut out);
             self.deliver(&mut out);
+            if let Some(a) = replaced {
+                self.audio_taps(&a);
+            }
             if let Some(p) = self.pipeline.as_mut() {
                 p.out = out;
             }

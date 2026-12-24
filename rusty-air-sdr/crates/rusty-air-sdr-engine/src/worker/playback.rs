@@ -27,7 +27,24 @@ impl Worker {
         self.audio_out(a, true)
     }
 
-    fn audio_taps(&mut self, a: &AudioBlock) {
+    /// Take the first mode's sound out of `out` when something else plays in
+    /// its place. While Scan channels play, the taps (the recorder, the call
+    /// recorder, the network) still need it: the caller gives them what this
+    /// returns, after the calls' own sound. A second mode that plays goes to
+    /// the taps itself, so then nothing is returned: they must not get two
+    /// sounds mixed up in one stream.
+    pub(super) fn take_replaced_audio(&self, out: &mut RxOutput) -> Option<AudioBlock> {
+        if self.second_plays() {
+            out.audio = None;
+            None
+        } else if self.listen_plays() {
+            out.audio.take()
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn audio_taps(&mut self, a: &AudioBlock) {
         if self.tap_mask.contains(TapMask::AUDIO) {
             let mut taps = std::mem::take(&mut self.taps);
             let err = dispatch(&mut taps, &TapEvent::Audio(a), &mut self.tap_commands);

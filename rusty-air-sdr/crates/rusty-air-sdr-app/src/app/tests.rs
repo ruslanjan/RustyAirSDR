@@ -174,6 +174,23 @@ fn picking_a_mode_tunes_to_its_frequency_unless_told_not_to() {
     assert!(old.mode_tunes);
 }
 
+/// The panels get the frequency that the top bar shows: a file's own centre, not the one kept for the radio.
+#[test]
+fn panels_get_the_centre_of_a_file() {
+    let cc = eframe::CreationContext::_new_kittest(egui::Context::default());
+    let mut app = RustyAirSdrApp::new(&cc, Options { no_engine: true, ..Options::default() });
+    (app.s.center, app.s.offset) = (98e6, 6e3);
+    std::sync::Arc::make_mut(&mut app.snap).center = 446.1e6;
+    app.s.source.kind = SourceType::File;
+    assert_eq!(app.panel_center(), 446.1e6);
+    assert_eq!(app.panel_center() + app.s.offset, app.readout_hz());
+    app.toggle_star();
+    assert_eq!(app.memories_next.last().unwrap().freq_hz, 446.106e6);
+    // a radio: where the user sent it, also while it goes there
+    app.s.source.kind = SourceType::RtlTcp;
+    assert_eq!(app.panel_center(), 98e6);
+}
+
 #[test]
 fn commands_palette_and_panel_windows() {
     use super::palette::Action;

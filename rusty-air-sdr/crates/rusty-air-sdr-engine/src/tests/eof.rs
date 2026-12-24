@@ -199,6 +199,95 @@ fn end_of_file_flushes_the_second_mode_and_the_channels() {
     );
 }
 
+/// Sound in every block: the first mode (TETRA) at 48 kS/s, the channel (DMR) at 16.
+struct SteadyRx(ModeId);
+
+impl Receiver for SteadyRx {
+    fn mode(&self) -> ModeId {
+        self.0
+    }
+    fn process(&mut self, _iq: &[Complex32], out: &mut RxOutput) {
+        let (rate, n) = if self.0.0 == "dmr" {
+            (16_000, 160)
+        } else {
+            (48_000, 480)
+        };
+        out.audio = Some(AudioBlock {
+            rate,
+            channels: 1,
+            samples: vec![LEVEL; n],
+        });
+    }
+    fn status(&self) -> RxStatus {
+        RxStatus::default()
+    }
+    fn reset(&mut self) {}
+    fn flush(&mut self) -> RxOutput {
+        RxOutput::default()
+    }
+}
+
+/// The same while the file runs: the sound of the first mode goes on in the taps with no gap.
+#[test]
+fn a_channel_that_plays_does_not_stop_the_recorder() {
+    let sizes = |play: bool| {
+        let (mut f, c) = talking(0.5, true);
+        f.make_receiver = Box::new(|mode| Some(Box::new(SteadyRx(mode)) as Box<dyn Receiver>));
+        let e = Engine::spawn_with(c, false, f);
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        e.add_tap(Box::new(RecTap(seen.clone()))).unwrap();
+        let (tx, rx) = crossbeam_channel::unbounded();
+        assert!(e.send(Command::SetListen(vec![crate::ListenSpec {
+            id: 1,
+            mode: ModeId("dmr"),
+            freq: 100.01e6,
+            play,
+            audio_out: Some(tx),
+        }])));
+        assert!(e.send(Command::Start));
+        wait_for(&e, 10.0, |s| s.finished);
+        wait_for(&e, 5.0, |_| seen.lock().unwrap().iter().any(|s| s == "end"));
+        assert!(rx.try_iter().count() > 10, "the channel ran");
+        seen.lock().unwrap().clone()
+    };
+    let quiet = sizes(false);
+    assert!(quiet.len() > 10);
+    assert!(
+        quiet[..quiet.len() - 1].iter().all(|s| s == "audio 480"),
+        "{quiet:?}"
+    );
+    assert_eq!(sizes(true), quiet);
+}
+
+/// A Scan channel that plays takes the speakers, not the recorder: the taps still get the first mode's sound
+/// at the end of the file, and never the channel's.
+#[test]
+fn a_channel_that_plays_leaves_the_first_modes_sound_to_the_taps() {
+    let (f, c) = talking(0.25, true);
+    let e = Engine::spawn_with(c, false, f);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    e.add_tap(Box::new(RecTap(seen.clone()))).unwrap();
+    assert!(e.send(Command::SetListen(vec![crate::ListenSpec {
+        id: 1,
+        mode: ModeId("tetra"),
+        freq: 100.01e6,
+        play: true,
+        audio_out: None,
+    }])));
+    assert!(e.send(Command::Start));
+    wait_for(&e, 10.0, |s| s.finished);
+    wait_for(&e, 5.0, |_| seen.lock().unwrap().iter().any(|s| s == "end"));
+    let seen = seen.lock().unwrap().clone();
+    assert_eq!(
+        seen,
+        vec![
+            format!("stream 2 {TAIL}"),
+            format!("audio {TAIL}"),
+            "end".to_owned()
+        ]
+    );
+}
+
 #[test]
 fn end_of_file_plays_the_tail_of_a_second_mode_that_plays() {
     let (f, c) = talking(0.25, true);

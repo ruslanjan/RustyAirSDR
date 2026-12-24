@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::panels::scan::harness::{Rig, harness};
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use rusty_air_sdr_engine::ListenState;
 
 fn listen_cmds(rig: &Rig) -> Vec<Vec<ListenSpec>> {
@@ -46,12 +46,18 @@ fn add_channels_open_by_level_and_mix_by_solo() {
     assert!(hunt.play);
     // the engine reports a strong level on the first channel: it opens too
     let first = last.iter().find(|s| (s.freq - 446.1e6).abs() < 1.0).unwrap().id;
-    h.state_mut().snap.listen =
-        vec![ListenState { id: first, freq: 446.1e6, active: true, level_db: -20.0, decodes: 3, ..ListenState::default() }];
+    h.state_mut().snap.listen = vec![ListenState { id: first, freq: 446.1e6, active: true, level_db: -20.0, decodes: 3, ..ListenState::default() }];
     h.run();
     let last = listen_cmds(h.state()).last().unwrap().clone();
     assert!(last.iter().all(|s| s.play));
     assert!(h.query_by_label_contains("3 decodes").is_some());
+    assert!(h.query_by_label_contains("closes in").is_none(), "the signal is there");
+    h.state_mut().snap.listen[0].level_db = -90.0;
+    std::thread::sleep(Duration::from_millis(400));
+    h.step();
+    assert_eq!(h.query_all_by_label_contains("closes in").count(), 2, "both signals are gone");
+    h.state_mut().snap.listen[0].level_db = -20.0;
+    h.run();
     // solo on one channel: only that one plays
     h.get_all_by_label("S").next().unwrap().click();
     h.run();
@@ -82,6 +88,140 @@ fn a_channel_outside_the_band_is_not_sent_and_settings_round_trip() {
     assert_eq!(q.saved.set.channels().len(), 1);
 }
 
+fn wait(h: &mut egui_kittest::Harness<'_, Rig>, text: &str) {
+    let t0 = Instant::now();
+    while h.query_by_label_contains(text).is_none() {
+        assert!(t0.elapsed() < Duration::from_secs(5), "no \"{text}\"");
+        std::thread::sleep(Duration::from_millis(5));
+        h.step();
+    }
+}
+
+/// The engine keeps its sender until the next `SetListen`, and goes on sending: Rec off and Remove must not wait for it.
+#[test]
+fn rec_off_and_remove_do_not_freeze_the_window() {
+    use rusty_air_sdr_core::AudioBlock;
+    let mut h = harness(Rig::new(Box::new(ChannelsPanel::new(Sh::default()))));
+    h.run();
+    h.get_by_label("+ Channel").click();
+    h.run();
+    for stop in ["Rec", "Remove"] {
+        h.get_by_label("Rec").click();
+        h.run();
+        let tx = listen_cmds(h.state()).last().unwrap()[0].audio_out.clone().expect("the queue of the recording");
+        let engine = tx.clone();
+        std::thread::spawn(move || {
+            // until the writer is gone
+            while engine.send(AudioBlock { rate: 8000, channels: 1, samples: vec![0.1; 80] }).is_ok() {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        });
+        std::thread::sleep(Duration::from_millis(30));
+        let t0 = Instant::now();
+        h.get_by_label(stop).click();
+        h.step();
+        h.step();
+        assert!(t0.elapsed() < Duration::from_secs(2), "{stop}: {:?}", t0.elapsed());
+        wait(&mut h, "446.10000 MHz: Saved");
+        assert!(!h.state().panel.recording());
+        // the file is where the line says
+        let line = h.get_by_label_contains("MHz: Saved").accesskit_node().value().unwrap();
+        let path = line.split_once("Saved ").unwrap().1;
+        assert!(std::fs::metadata(path).unwrap().len() > 44, "{path}");
+        let _ = std::fs::remove_file(path);
+        h.run();
+        assert!(listen_cmds(h.state()).last().unwrap().iter().all(|s| s.audio_out.is_none()));
+    }
+}
+
+#[test]
+fn a_recording_without_sound_says_so() {
+    let mut h = harness(Rig::new(Box::new(ChannelsPanel::new(Sh::default()))));
+    h.run();
+    h.get_by_label("+ Channel").click();
+    h.run();
+    h.get_by_label("Rec").click();
+    h.run();
+    h.get_by_label("Rec").click();
+    h.step();
+    wait(&mut h, "No file was saved");
+}
+
+#[test]
+fn a_problem_stays_when_another_recording_is_saved() {
+    let mut p = ChannelsPanel::new(Sh::default());
+    p.tell(1e6, true, "no");
+    for f in 2..9 {
+        p.tell(f64::from(f) * 1e6, false, "Saved x");
+    }
+    assert_eq!(p.lines.len(), LINES);
+    assert_eq!(p.lines[0].text, "1.00000 MHz: no");
+    p.tell(1e6, false, "Saved y"); // the same channel again
+    assert!(p.lines.iter().all(|l| !l.bad));
+}
+
+#[test]
+fn a_filter_that_hides_every_channel_says_so() {
+    let mut h = harness(Rig::new(Box::new(ChannelsPanel::new(Sh::default()))));
+    h.run();
+    h.get_by_label("+ Channel").click();
+    h.run();
+    h.get_by_role(egui::accesskit::Role::ComboBox).click();
+    h.run();
+    h.get_by_label("Recording").click();
+    h.run();
+    assert!(h.query_by_label("Remove").is_none());
+    h.get_by_label("Show all").click();
+    h.run();
+    assert!(h.query_by_label("Remove").is_some());
+}
+
+/// A tap on Rec must not move the buttons: the next tap would hit another one.
+#[test]
+fn the_buttons_stay_when_messages_come_and_go() {
+    let mut h = harness(Rig::new(Box::new(ChannelsPanel::new(Sh::default()))));
+    h.run();
+    h.get_by_label("+ Channel").click();
+    h.run();
+    let at = h.get_by_label("Remove").rect();
+    h.get_by_label("Rec").click();
+    h.run();
+    assert!(h.query_by_label_contains("also while the squelch is closed").is_some());
+    assert_eq!(h.get_by_label("Remove").rect(), at);
+    h.get_by_label("Rec").click();
+    h.step();
+    wait(&mut h, "No file was saved");
+    h.run();
+    assert_eq!(h.get_by_label("Remove").rect(), at);
+    h.get_by_label("Hide messages").click();
+    h.run();
+    assert_eq!(h.get_by_label("Remove").rect(), at);
+}
+
+#[test]
+fn stop_ends_the_recording_and_the_card_says_so() {
+    let mut h = harness(Rig::new(Box::new(ChannelsPanel::new(Sh::default()))));
+    h.run();
+    h.get_by_label("+ Channel").click();
+    h.run();
+    h.get_by_label("Rec").click();
+    h.run();
+    assert!(h.state().panel.recording());
+    h.state_mut().snap.running = false;
+    h.step();
+    wait(&mut h, "No file was saved");
+    assert!(!h.state().panel.recording());
+    assert!(h.query_by_label("The receiver is stopped").is_some());
+    // Rec while stopped waits for the start
+    h.get_by_label("Rec").click();
+    h.run();
+    assert!(h.query_by_label("Records when the receiver starts").is_some());
+    assert!(!h.state().panel.recording(), "nothing is recorded yet");
+    h.state_mut().snap.running = true;
+    h.run();
+    assert!(h.state().panel.recording());
+}
+
 /// A full storage ends the recording: "rec" must not stay lit, and the next Rec makes a new file.
 #[test]
 fn a_recorder_that_failed_switches_rec_off() {
@@ -95,16 +235,16 @@ fn a_recorder_that_failed_switches_rec_off() {
     let id = p.saved.set.add(446.5e6, "nfm", 12_500.0, MAX_LISTEN).unwrap();
     p.saved.set.find_mut(id).unwrap().recording = true;
     let r = ChannelRecorder::start(&dir, 446.5e6, "nfm").unwrap();
-    r.sender().unwrap().send(rusty_air_sdr_core::AudioBlock { rate: 8000, channels: 1, samples: vec![0.1; 800] }).unwrap();
-    p.recorders.insert(id, r);
+    r.sender().send(rusty_air_sdr_core::AudioBlock { rate: 8000, channels: 1, samples: vec![0.1; 800] }).unwrap();
+    p.recorders.insert(id, (446.5e6, r));
     p.sync_recorders();
-    let end = Instant::now() + std::time::Duration::from_secs(20);
+    let end = Instant::now() + Duration::from_secs(20);
     while p.recording() && Instant::now() < end {
-        std::thread::sleep(std::time::Duration::from_millis(10));
+        std::thread::sleep(Duration::from_millis(10));
         p.sync_recorders();
     }
     assert!(!p.recording() && !p.saved.set.channels()[0].recording);
-    assert!(p.msg.starts_with("hit_") && p.msg.contains(" is not saved completely: "), "{}", p.msg);
+    assert!(p.lines[0].bad && p.lines[0].text.contains("nothing was saved: cannot create "), "{}", p.lines[0].text);
     // there is room again: Rec makes a new recorder
     p.saved.set.find_mut(id).unwrap().recording = true;
     p.sync_recorders();

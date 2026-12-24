@@ -205,3 +205,138 @@ fn scheduler_and_trunking_follower_are_scan_tabs_on_the_phone() {
         assert!(!h.state().0.open_set().contains(panel), "no sheet over the page");
     }
 }
+
+/// Scan > Channels with two channels, the receiver stopped.
+fn app_with_two_channels() -> RustyAirSdrApp {
+    let mut app = new_app();
+    app.s.workspace = Workspace::Scan;
+    app.s.scan_tab = "Channels".into();
+    let saved = r#"{"set":SET}"#;
+    let mut set = rusty_air_sdr_scan::channels::ChannelSet::new(0.0);
+    set.set_span(app.s.center, 2e6);
+    for off in [-200e3, 200e3] {
+        set.add(app.s.center + off, "nfm", 12_500.0, 16).unwrap();
+    }
+    let saved = saved.replace("SET", &serde_json::to_string(&set).unwrap());
+    app.panels.iter_mut().find(|p| p.id() == "scan_channels").unwrap().load(&saved);
+    app
+}
+
+/// Scan > Channels on a phone: every control of a channel is on the screen, finger sized and with words, so that a
+/// channel can be recorded and removed; two channels are one column.
+#[test]
+fn channels_of_the_scan_page_fit_the_phone() {
+    for size in [PHONE, egui::vec2(320.0, 800.0), egui::vec2(800.0, 390.0)] {
+        let app = app_with_two_channels();
+        let mut h = harness(app, size);
+        h.run();
+        // the top bar has a Mute too
+        let top = h.get_by_label("+ Channel").rect().bottom();
+        let mut lefts = Vec::new();
+        for label in ["Mute", "Solo", "Rec", "Remove"] {
+            let all: Vec<egui::Rect> = h.get_all_by_label(label).map(|n| n.rect()).filter(|r| r.top() > top).collect();
+            assert_eq!(all.len(), 2, "{label}");
+            for r in all {
+                assert!(r.left() >= 0.0 && r.right() <= size.x + 0.5 && r.height() >= 44.0, "{label} at {size}: {r:?}");
+                if label == "Mute" {
+                    lefts.push(r.left());
+                }
+            }
+        }
+        if size.x < 600.0 {
+            assert_eq!(lefts[0], lefts[1], "one column");
+        }
+        for label in ["+ Channel", "Mute all", "Unmute all"] {
+            let r = h.get_by_label(label).rect();
+            assert!(r.right() <= size.x + 0.5 && r.height() >= 44.0, "{label} at {size}: {r:?}");
+        }
+        h.get_all_by_label("Raise the squelch").next().unwrap().click_accesskit();
+        h.run();
+        assert!(h.query_by_label("-38 dB").is_some());
+        // on its side the phone shows the card after a scroll: not a tap at a place on the screen
+        h.get_all_by_label("Remove").next().unwrap().click_accesskit();
+        h.run();
+        assert_eq!(h.get_all_by_label("Remove").count(), 1);
+    }
+}
+
+/// A message makes the page longer than the screen, so a scroll bar comes: no button moves, whatever the height of the phone.
+#[test]
+fn the_scroll_bar_of_a_scan_page_moves_no_button() {
+    for height in (640..=1040).step_by(20) {
+        let mut h = harness(app_with_two_channels(), egui::vec2(390.0, height as f32));
+        h.run();
+        let rects = |h: &Harness<'_, State>| -> Vec<egui::Rect> {
+            ["Rec", "Remove", "Raise the squelch", "Mute all"].iter().flat_map(|l| h.get_all_by_label(l).map(|n| n.rect()).collect::<Vec<_>>()).collect()
+        };
+        let before = rects(&h);
+        h.get_by_label("+ Channel").click(); // the receiver is stopped: "not in the captured band"
+        h.run();
+        assert!(h.query_by_label_contains("not in the captured band").is_some());
+        assert_eq!(rects(&h), before, "{height}");
+    }
+}
+
+/// The squelch of a card on a phone: a swipe over it leaves it alone, and at the end of the range the button is grey.
+#[test]
+fn a_swipe_leaves_the_squelch_of_a_channel_alone() {
+    let mut h = harness(app_with_two_channels(), PHONE);
+    h.run();
+    for label in ["Lower the squelch", "Raise the squelch"] {
+        let from = h.get_all_by_label(label).next().unwrap().rect().center();
+        let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        h.event(egui::Event::PointerMoved(from));
+        h.event(button(from, true));
+        h.run();
+        for i in 1..=6 {
+            h.event(egui::Event::PointerMoved(from - egui::vec2(0.0, 20.0 * i as f32)));
+            h.run();
+        }
+        h.event(button(from - egui::vec2(0.0, 120.0), false));
+        h.run();
+        assert_eq!(h.query_all_by_label("-40 dB").count(), 2, "{label}");
+    }
+    for (label, end, taps) in [("Raise the squelch", "0 dB", 20), ("Lower the squelch", "-120 dB", 60)] {
+        for _ in 0..taps {
+            let b = h.get_all_by_label(label).next().unwrap();
+            assert!(!b.accesskit_node().is_disabled());
+            b.click_accesskit();
+            h.run();
+        }
+        assert!(h.query_by_label(end).is_some(), "{end}");
+        assert!(h.get_all_by_label(label).next().unwrap().accesskit_node().is_disabled(), "{end}");
+    }
+}
+
+/// At the end of the page a message that goes away leaves its space, or all cards would slide down under the finger. The
+/// space goes once it is out of sight.
+#[test]
+fn a_message_that_goes_away_at_the_end_of_the_page_moves_no_button() {
+    for size in [PHONE, egui::vec2(320.0, 800.0), egui::vec2(800.0, 390.0)] {
+        let mut h = harness(app_with_two_channels(), size);
+        h.run();
+        let scroll = |h: &mut Harness<'_, State>, y: f32| {
+            h.event(egui::Event::PointerMoved(egui::pos2(size.x / 2.0, size.y * 0.7)));
+            h.event(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, y),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+                modifiers: Default::default(),
+            });
+            h.run_steps(60);
+        };
+        let last = |h: &Harness<'_, State>| h.get_all_by_label("Rec").last().unwrap().rect();
+        h.get_by_label("+ Channel").click_accesskit(); // the receiver is stopped: "not in the captured band"
+        h.run();
+        scroll(&mut h, -3000.0);
+        let before = last(&h);
+        h.get_by_label("Hide messages").click_accesskit();
+        h.run();
+        assert!(h.query_by_label_contains("not in the captured band").is_none());
+        assert_eq!(last(&h), before, "{size}");
+        scroll(&mut h, 3000.0);
+        scroll(&mut h, -3000.0);
+        assert!(last(&h).top() > before.top() + 40.0, "{size}: no empty space is left");
+    }
+}

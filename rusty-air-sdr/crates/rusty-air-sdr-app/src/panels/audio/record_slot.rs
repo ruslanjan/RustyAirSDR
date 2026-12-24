@@ -129,7 +129,7 @@ impl RecorderPanel {
         ui.horizontal(|ui| {
             let on = self.audio.active();
             let label = if on { egui::RichText::new("Stop audio").color(red) } else { egui::RichText::new("Record audio") };
-            if ui.add_enabled(on || running, egui::Button::new(label).selected(on)).on_disabled_hover_text(STOPPED).on_hover_text("Record the sound of the channel").clicked() {
+            if ui.add_enabled(on || running, egui::Button::new(label).selected(on)).on_disabled_hover_text(STOPPED).on_hover_text(rec_scope::TIP).clicked() {
                 if on {
                     self.stop_audio();
                 } else {
@@ -159,6 +159,7 @@ impl RecorderPanel {
             });
         });
         self.stopped_line(ui, running);
+        rec_scope::line(ui, cx.snapshot, rec_scope::RECORD);
         ui.horizontal_wrapped(|ui| {
             ui.checkbox(&mut self.s.gated, "Skip silence").on_hover_text("Save only while there is signal");
             ui.add_enabled(self.s.gated, egui::Checkbox::new(&mut self.s.split, "Split")).on_hover_text("One file for each transmission");

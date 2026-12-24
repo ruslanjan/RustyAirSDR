@@ -24,6 +24,12 @@ impl RustyAirSdrApp {
         }
     }
 
+    /// The centre of the top bar, for the panels. A recording and the test signal cannot be retuned: their own centre, not
+    /// the one kept for the radio, which the frequency on the screen does not use either.
+    pub(super) fn panel_center(&self) -> rusty_air_sdr_core::Hz {
+        if self.can_retune() { self.s.center } else { self.band().center }
+    }
+
     /// Run the platform panels: `tick` for all, a window for each open one;
     /// then do what they asked for.
     pub(super) fn run_panels(&mut self, ctx: &egui::Context) {
@@ -41,7 +47,7 @@ impl RustyAirSdrApp {
                 new_decodes: &self.frame_decodes,
                 new_text: &self.frame_text,
                 mode: self.s.mode,
-                center: self.s.center,
+                center: self.panel_center(),
                 offset: self.s.offset,
                 station: &self.s.station,
                 identify,
@@ -108,7 +114,7 @@ impl RustyAirSdrApp {
                 new_decodes: &[],
                 new_text: &[],
                 mode: self.s.mode,
-                center: self.s.center,
+                center: self.panel_center(),
                 offset: self.s.offset,
                 station: &self.s.station,
                 identify: None,
@@ -144,7 +150,7 @@ impl RustyAirSdrApp {
                 new_decodes: &[],
                 new_text: &[],
                 mode: self.s.mode,
-                center: self.s.center,
+                center: self.panel_center(),
                 offset: self.s.offset,
                 station: &self.s.station,
                 identify: None,
@@ -197,7 +203,7 @@ impl RustyAirSdrApp {
     /// memories, or remove them when they are there (the Memory panel does
     /// it in the next frame).
     pub(super) fn toggle_star(&mut self) {
-        let (freq, mode) = (self.s.center + self.s.offset, self.s.mode);
+        let (freq, mode) = (self.panel_center() + self.s.offset, self.s.mode);
         if !freq.is_finite() || freq <= 0.0 {
             return;
         }

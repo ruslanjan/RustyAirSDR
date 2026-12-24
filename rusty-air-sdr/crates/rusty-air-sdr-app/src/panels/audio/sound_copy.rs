@@ -110,11 +110,11 @@ impl OutputPanel {
     }
 
     /// The controls of the copy, under the main sound output picker.
-    fn copy_ui(&mut self, ui: &mut Ui) {
+    fn copy_ui(&mut self, ui: &mut Ui, s: &rusty_air_sdr_engine::Snapshot) {
         if ui
             .checkbox(&mut self.saved.on, "Also play a copy on a second output")
             .on_hover_text(
-                "The same sound on one more output, for example a virtual cable (VAC, VB-Cable) \
+                "The sound of the tuned channel on one more output, for example a virtual cable (VAC, VB-Cable) \
                  for a decoder program while the speakers keep playing. To send the sound only \
                  to the cable, pick the cable as the Sound output above.",
             )
@@ -136,6 +136,7 @@ impl OutputPanel {
                 self.listen.ctl().set_volume(self.saved.volume);
             }
         });
+        super::rec_scope::line(ui, s, super::rec_scope::COPY);
         if self.opening.is_some() {
             ui.weak("Opening the output\u{2026}");
         } else if !self.error.is_empty() {
@@ -174,15 +175,15 @@ impl Panel for OutputPanel {
         }
         self.follow();
     }
-    fn slot_ui(&mut self, slot: Slot, ui: &mut Ui, _cx: &mut PanelCtx<'_>) -> bool {
+    fn slot_ui(&mut self, slot: Slot, ui: &mut Ui, cx: &mut PanelCtx<'_>) -> bool {
         if slot != Slot::SoundOutput {
             return false;
         }
-        self.copy_ui(ui);
+        self.copy_ui(ui, cx.snapshot);
         true
     }
-    fn ui(&mut self, ui: &mut Ui, _cx: &mut PanelCtx<'_>) {
-        self.copy_ui(ui);
+    fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
+        self.copy_ui(ui, cx.snapshot);
     }
     fn save(&self) -> Option<String> {
         serde_json::to_string(&self.saved).ok()

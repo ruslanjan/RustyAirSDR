@@ -40,7 +40,8 @@ impl TapMask {
     pub const DECODES: TapMask = TapMask(1 << 3);
     /// [`TapEvent::Text`].
     pub const TEXT: TapMask = TapMask(1 << 4);
-    /// [`TapEvent::Audio`]: the receiver's audio, before the volume.
+    /// [`TapEvent::Audio`]: the receiver's audio, before the volume (the
+    /// second mode's while that plays; never the Scan channels').
     pub const AUDIO: TapMask = TapMask(1 << 5);
     /// [`TapEvent::Image`] and [`TapEvent::Table`].
     pub const PICTURES: TapMask = TapMask(1 << 6);

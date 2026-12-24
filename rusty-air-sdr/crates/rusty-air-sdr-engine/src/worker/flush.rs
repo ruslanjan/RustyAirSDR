@@ -38,11 +38,12 @@ impl Worker {
                 self.status = status;
                 self.status_stale = false;
                 // as in `step`: a second mode or a channel plays in its place
-                let audio = out
-                    .audio
-                    .take()
-                    .filter(|_| !(self.second_plays() || self.listen_plays()));
+                let replaced = self.take_replaced_audio(&mut out);
+                let audio = out.audio.take();
                 self.deliver(&mut out); // decodes, then each call's own sound
+                if let Some(a) = replaced {
+                    self.audio_taps(&a);
+                }
                 if let Some(a) = audio {
                     return self.play_tail(&a);
                 }

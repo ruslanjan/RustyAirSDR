@@ -49,7 +49,7 @@ pub(super) const LESSONS: &[Lesson] = &[
     Lesson {
         name: "4. Record",
         steps: &[
-            "\"Record audio\" in the left panel saves the sound of the channel (WAV or MP3). \"Skip silence\" saves only while there is sound.",
+            "\"Record audio\" in the left panel saves the sound of the tuned channel (WAV or MP3). \"Skip silence\" saves only while there is sound.",
             "\"Record IQ\" saves the raw samples of the radio. You can decode such a file again later, in any mode.",
             "\"Library\" lists the recordings. \"Open\" makes an IQ recording the source: push Start to play it.",
             "\"Rewind\" keeps the last seconds of the radio in memory, so you can save a signal after it ended.",

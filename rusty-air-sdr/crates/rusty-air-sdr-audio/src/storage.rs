@@ -30,6 +30,9 @@ pub fn check(path: &Path) -> Result<()> {
     if LATE_ERRORS { sync(path) } else { Ok(()) }
 }
 
+/// The error of a file that is gone (`Watch`).
+pub const MOVED: &str = "its file or folder was moved or deleted";
+
 /// Sees that a file is gone while it is written: the writes go on without an error then.
 pub struct Watch {
     path: PathBuf,
@@ -61,7 +64,7 @@ impl Watch {
         if first.elapsed() < GONE {
             return Ok(());
         }
-        Err(std::io::Error::other("its file or folder was moved or deleted"))
+        Err(std::io::Error::other(MOVED))
     }
 
     /// The check at the end of a recording: waits for a file that is not seen now, at most for [`GONE`].

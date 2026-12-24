@@ -16,7 +16,9 @@ pub(crate) fn not_saved(path: &Path, e: &dyn std::fmt::Display) {
 
 fn not_saved_text(path: &Path, e: &dyn std::fmt::Display) -> String {
     let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-    format!("{name} is not saved completely (storage full?): {e}")
+    let e = e.to_string();
+    let guess = if e.contains(storage::MOVED) { "" } else { " (storage full?)" };
+    format!("{name} is not saved completely{guess}: {e}")
 }
 
 /// Look for the late error of a file that is written and closed.
@@ -36,5 +38,7 @@ mod tests {
     fn the_text_names_the_file() {
         let t = super::not_saved_text(std::path::Path::new("/a/clip.wav"), &"no space");
         assert_eq!(t, "clip.wav is not saved completely (storage full?): no space");
+        let t = super::not_saved_text(std::path::Path::new("/a/clip.wav"), &super::storage::MOVED);
+        assert_eq!(t, "clip.wav is not saved completely: its file or folder was moved or deleted");
     }
 }

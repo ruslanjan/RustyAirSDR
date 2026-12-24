@@ -90,6 +90,7 @@ pub(crate) fn float_handle(ui: &mut Ui, id: &str) {
         .add(egui::Label::new(text).selectable(false).sense(Sense::drag()))
         .on_hover_cursor(CursorIcon::Grab)
         .on_hover_text("Hold this line and move it onto a target of the main window. View > Docking has the same commands.");
+    crate::widgets::touch_scroll::keep_finger(ui, r.id);
     r.dnd_set_drag_payload(DockDrag(id.to_owned()));
 }
 
@@ -242,6 +243,7 @@ impl RustyAirSdrApp {
                 if r.clicked() {
                     show = Some(t.clone());
                 }
+                crate::widgets::touch_scroll::keep_finger(ui, r.id);
                 r.dnd_set_drag_payload(DockDrag(t.clone()));
                 r.context_menu(|ui| {
                     if let Some(a) = tab_menu(ui, t, true) {

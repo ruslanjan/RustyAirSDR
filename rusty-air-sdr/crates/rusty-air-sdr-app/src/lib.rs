@@ -26,6 +26,7 @@ mod filedlg;
 mod logo;
 #[cfg(any(target_os = "android", test))]
 mod move_files;
+mod notes_file;
 #[cfg(test)]
 mod hw_guard;
 #[cfg(test)]

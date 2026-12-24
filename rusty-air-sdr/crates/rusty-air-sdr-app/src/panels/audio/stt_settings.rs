@@ -5,6 +5,7 @@
 //! sections of the C++ app: Transcription, Subtitles and captions, Speech
 //! model.
 
+use crate::widgets::phone_bar::small_button;
 use super::stt_hub::*;
 use super::stt_panel::TranscriptsPanel;
 use super::*;
@@ -255,12 +256,13 @@ impl TranscriptsPanel {
         if self.model_page == EngineKind::Custom {
             section(ui, "Speech program");
             ui.weak("Any speech program that reads a 16 kHz WAV file and prints the text. In the arguments, {wav} is the file, {lang} the language, {threads} the thread count, {prompt} the prompt and {task} \"transcribe\" or \"translate\".");
+            let w = (ui.available_width() - 90.0).clamp(100.0, 280.0);
             egui::Grid::new("stt_custom").num_columns(2).show(ui, |ui| {
                 let name_lbl = ui.label("Program");
-                ui.text_edit_singleline(&mut self.s.custom_program).labelled_by(name_lbl.id);
+                ui.add(egui::TextEdit::singleline(&mut self.s.custom_program).desired_width(w)).labelled_by(name_lbl.id);
                 ui.end_row();
                 let name_lbl = ui.label("Arguments");
-                ui.text_edit_singleline(&mut self.s.custom_args).labelled_by(name_lbl.id);
+                ui.add(egui::TextEdit::singleline(&mut self.s.custom_args).desired_width(w)).labelled_by(name_lbl.id);
                 ui.end_row();
             });
             section(ui, "Processing");
@@ -269,7 +271,7 @@ impl TranscriptsPanel {
         }
         let dir = models_dir();
         section(ui, "Speech program");
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let name_lbl = ui.label("Program");
             ui.text_edit_singleline(&mut self.s.whisper_program).on_hover_text(TIP_PROGRAM).labelled_by(name_lbl.id);
             if ui.button("Select...").clicked()
@@ -287,7 +289,7 @@ impl TranscriptsPanel {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.strong("Models");
-            if ui.small_button("Open folder").on_hover_text(format!("{}\nPut a whisper.cpp model file (ggml-*.bin) here to use it.", dir.display())).clicked()
+            if small_button(ui, "Open folder").on_hover_text(format!("{}\nPut a whisper.cpp model file (ggml-*.bin) here to use it.", dir.display())).clicked()
                 && let Err(e) = crate::widgets::codecs::open_folder(&dir)
             {
                 self.note = e;
@@ -304,7 +306,7 @@ impl TranscriptsPanel {
                 let (done, total) = (self.run.dl.done_bytes() as f32, self.run.dl.total_bytes().max(1) as f32);
                 let what = if s == DownloadState::Verifying { "checking".to_owned() } else { self.run.dl.model_id() };
                 ui.add(egui::ProgressBar::new(done / total).text(format!("{what} {:.0} / {:.0} MB", done / 1_048_576.0, total / 1_048_576.0)));
-                if ui.small_button("Cancel").clicked() {
+                if small_button(ui, "Cancel").clicked() {
                     self.run.dl.cancel();
                 }
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(300));
@@ -321,7 +323,7 @@ impl TranscriptsPanel {
                     ui.label(format!("{} ({} MB)", m.id, m.mib));
                     if m.installed(&dir) {
                         ui.weak("Installed");
-                    } else if ui.add_enabled(!self.run.dl.busy(), egui::Button::new("Download").small()).clicked() {
+                    } else if ui.add_enabled_ui(!self.run.dl.busy(), |ui| small_button(ui, "Download")).inner.clicked() {
                         self.ask_model = Some(m);
                     }
                 });

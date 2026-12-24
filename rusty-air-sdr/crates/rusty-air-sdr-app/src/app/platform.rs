@@ -234,6 +234,9 @@ impl RustyAirSdrApp {
         if let Some(b) = req.starred {
             self.starred = b;
         }
+        if req.pick_file {
+            self.open_file();
+        }
         if let Some(p) = req.open_file {
             // the same path as File > Open IQ file: rate and centre come from the
             // file (SigMF, WAV header or name) and the engine gets the file now

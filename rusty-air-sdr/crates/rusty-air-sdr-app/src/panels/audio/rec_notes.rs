@@ -2,16 +2,16 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 //! The notes of the Recording library: one line of text for each file
-//! (words with "#" are tags), kept in `notes.json` in the recordings folder.
+//! (words with "#" are tags), kept in `notes.json` in the recordings folder
+//! (see [`crate::notes_file`] for Android).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-pub(super) const NOTES_FILE: &str = "notes.json";
 const MAX_NOTE: usize = 200;
 
 fn file(dir: &Path) -> PathBuf {
-    dir.join(NOTES_FILE)
+    crate::notes_file::notes_file(dir)
 }
 
 /// The notes of a folder (file name to note). A bad file gives no notes and
@@ -23,6 +23,16 @@ pub(super) fn load(dir: &Path) -> BTreeMap<String, String> {
         rusty_air_sdr_store::util::set_aside(&file(dir));
         BTreeMap::new()
     })
+}
+
+/// Adds the notes of `more` for the files that have none.
+pub(super) fn add(notes: &mut BTreeMap<String, String>, more: BTreeMap<String, String>) {
+    for (file, note) in more {
+        let n = notes.entry(file).or_default();
+        if n.trim().is_empty() {
+            *n = note;
+        }
+    }
 }
 
 /// Writes the notes; empty notes are not kept.
@@ -59,6 +69,9 @@ mod tests {
         n.insert("a.wav".to_owned(), "tower #air #vhf".to_owned());
         n.insert("b.wav".to_owned(), "  ".to_owned());
         save(&dir, &mut n).unwrap();
+        let mut late = BTreeMap::from([("a.wav".to_owned(), "mine".to_owned()), ("b.wav".to_owned(), String::new())]);
+        add(&mut late, BTreeMap::from([("a.wav".to_owned(), "old".to_owned()), ("b.wav".to_owned(), "old".to_owned())]));
+        assert_eq!((late["a.wav"].as_str(), late["b.wav"].as_str()), ("mine", "old"));
         let back = load(&dir);
         assert_eq!(back.len(), 1);
         assert_eq!(tags(&back["a.wav"]).collect::<Vec<_>>(), ["#air", "#vhf"]);

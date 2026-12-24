@@ -69,12 +69,14 @@ on USB can open:
   downloads, or copies the path.
 
 Android 11 and later let the app write there without a permission. Android 8 to 10 ask for the storage permission at the
-first recording or save, once per start of the app; until it is given, the files go to
+first recording or save, once per start of the app, after a text that says why; **Open folder** and **Open IQ file** ask
+for it too. Until it is given, the files go to
 `Android/data/io.github.ruslanjan.rustyairsdr/files`. Android 11 and later show an app only the files that it made: the
 app does not list files that another app put into the folder, or its own files from before it was installed again (they
-stay on the phone, and the file manager shows them). The files are not deleted when the app is removed.
+stay on the phone, the file manager shows them, and **Pick a file on the phone…** opens them). The notes of the Recording
+library (`notes.json`) are closed to the app then too, so it keeps the new ones in `notes_2.json`. The files are not deleted when the app is removed.
 
-At its start the app moves the recordings of older versions to the new folder. A line at the bottom of the screen shows
+At its start the app moves the recordings of older versions, and the files saved without the permission, to the new folder. A line at the bottom of the screen shows
 it. The files of one recording move together. A file that cannot be moved (the storage is full) stays in its old place,
 a message says so, and the next start tries again. The recordings folder can be changed in **Radio > Recorder…** to
 another folder in `Download` or `Documents`; where the app cannot write, it uses the default folder and says so. "Open"

@@ -393,6 +393,16 @@ impl SttRun {
             return false;
         }
         self.last = Some(Instant::now());
+        if s.privacy_accepted || (!s.enabled && !s.cap) {
+            return self.work(s, cx);
+        }
+        // nothing is written down before the user has accepted the privacy text (`TranscriptsPanel::privacy_ui`)
+        self.work(&mut SttSaved { enabled: false, cap: false, ..s.clone() }, cx);
+        self.hub.live().status = (0, "Transcription waits for your answer in the Transcripts window.".into());
+        false
+    }
+
+    fn work(&mut self, s: &mut SttSaved, cx: &PanelCtx<'_>) -> bool {
         self.ticks += 1;
         if self.ticks.is_multiple_of(600) {
             self.hub.store.prune(rusty_air_sdr_audio::timefmt::unix_now());

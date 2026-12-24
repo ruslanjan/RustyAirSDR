@@ -48,6 +48,10 @@ fn open_desktop(p: &Path) -> Result<(), String> {
 /// Opens a folder in the file manager of the OS, from a button. Where that cannot be done (a phone without one) the path is
 /// copied, and shown with the reason.
 pub fn reveal(ctx: &egui::Context, p: &Path) {
+    let p = &match crate::filedlg::folder_to_show(p) {
+        Ok(p) => p,
+        Err(why) => return crate::notice::show(ctx, why),
+    };
     if let Err(e) = open_folder(p) {
         if cfg!(target_os = "android") {
             ctx.copy_text(p.display().to_string());

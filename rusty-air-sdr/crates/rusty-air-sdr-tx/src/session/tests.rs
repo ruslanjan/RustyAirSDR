@@ -54,8 +54,21 @@ fn keep(rate: f64, paced: bool) -> (Box<Keep>, Arc<Mutex<Vec<Complex32>>>) {
     )
 }
 
+/// `stop_all` stops every session of the process, also those of the tests that run beside it: a test that calls it
+/// holds this for writing, the others that start a session for reading.
+static SESSIONS: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
+fn beside() -> std::sync::RwLockReadGuard<'static, ()> {
+    SESSIONS.read().unwrap_or_else(|e| e.into_inner())
+}
+
+fn alone() -> std::sync::RwLockWriteGuard<'static, ()> {
+    SESSIONS.write().unwrap_or_else(|e| e.into_inner())
+}
+
 #[test]
 fn finite_payload_with_fades() {
+    let _sessions = beside();
     let (sink, out) = keep(8000.0, false);
     let mut s = TxSession::start(
         sink,
@@ -93,6 +106,7 @@ fn finite_payload_with_fades() {
 
 #[test]
 fn stop_always_works() {
+    let _sessions = alone();
     // an endless payload into a paced sink: stop ends it within a block
     let (sink, out) = keep(100_000.0, true);
     let mut s = TxSession::start(
@@ -142,6 +156,7 @@ fn stop_always_works() {
 
 #[test]
 fn a_stop_before_the_start_is_not_lost() {
+    let _sessions = alone();
     for all in [false, true] {
         let cfg = SessionConfig::default();
         if all {
@@ -167,6 +182,7 @@ fn a_stop_before_the_start_is_not_lost() {
 
 #[test]
 fn identification_at_interval_and_end() {
+    let _sessions = beside();
     let (sink, out) = keep(8000.0, false);
     let mut s = TxSession::start(
         sink,
@@ -199,6 +215,7 @@ fn identification_at_interval_and_end() {
 
 #[test]
 fn checked_start_refuses_and_logs() {
+    let _sessions = beside();
     let audit = Arc::new(AuditLog::new());
     let plan = TxPlan {
         duration_s: Some(5.0),

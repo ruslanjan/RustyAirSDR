@@ -15,6 +15,7 @@ mod central;
 mod no_signal;
 mod docking;
 mod docking_menu;
+mod file_list;
 #[cfg(any(target_os = "android", test))]
 mod leave;
 mod lessons;

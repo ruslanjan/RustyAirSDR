@@ -94,7 +94,10 @@ impl RecorderPanel {
     pub(super) fn keep_or_stop(&mut self, cx: &PanelCtx<'_>) -> bool {
         self.take_record_iq(cx);
         self.end_iq_with_receiver(cx.snapshot.running);
-        use_shared(&mut self.s.dir);
+        // a recording that runs stays in its folder, also when the user allows the shared one now
+        if !self.audio.active() && !self.iq.active() {
+            use_shared(&mut self.s.dir);
+        }
         let folder = self.folder();
         if let Ok(mut d) = self.dir_out.lock()
             && *d != folder

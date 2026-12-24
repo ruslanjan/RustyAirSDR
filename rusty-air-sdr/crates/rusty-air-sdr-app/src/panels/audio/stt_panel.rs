@@ -12,6 +12,7 @@ use rusty_air_sdr_voice::models::SpeechModel;
 use rusty_air_sdr_voice::transcript::{
     all_fields, transcripts_csv, transcripts_json, transcripts_srt, transcripts_txt, words_match,
 };
+use crate::widgets::phone_bar::small_button;
 use rusty_air_sdr_voice::{TranscriptEntry, TranscriptFilter};
 
 const PRIVACY: &str = "Privacy: what is said on public aviation radio is public, but the speech engine runs here on your computer and the text is kept in your data folder. Do not use it on private conversations. It is on for what you are listening to (FM, AM, marine, amateur, CB, digital voice ...) once a speech model is installed; untick the boxes in Transcription settings to stop it. A visible line shows what it is doing.";
@@ -142,7 +143,7 @@ impl TranscriptsPanel {
     }
 
     fn toolbar(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.add(egui::TextEdit::singleline(&mut self.query).hint_text("Search the text ...").desired_width(180.0));
             let name = Scope::ALL.iter().find(|s| s.0 == self.scope).map_or("All", |s| s.1);
             egui::ComboBox::from_id_salt("stt_scope").selected_text(name).width(80.0).show_ui(ui, |ui| {
@@ -160,15 +161,15 @@ impl TranscriptsPanel {
         });
         ui.horizontal_wrapped(|ui| {
             ui.weak(format!("{} of {}", self.rows.len(), self.total));
-            if ui.small_button("Copy all shown").clicked() {
+            if small_button(ui, "Copy all shown").clicked() {
                 ui.ctx().copy_text(transcripts_txt(&self.rows));
             }
             for ext in ["txt", "srt", "json", "csv"] {
-                if ui.small_button(format!("Export {ext}")).clicked() {
+                if small_button(ui, &format!("Export {ext}")).clicked() {
                     self.export(ext);
                 }
             }
-            if ui.small_button("Delete all ...").clicked() {
+            if small_button(ui, "Delete all ...").clicked() {
                 self.ask_delete = true;
             }
         });
@@ -247,6 +248,39 @@ impl TranscriptsPanel {
         });
     }
 
+    /// The phone: the settings or the lines, one below the other, not side by side.
+    fn phone_ui(&mut self, ui: &mut Ui) {
+        let (level, text) = self.run.hub.status();
+        let color = if level == 2 { ui.visuals().warn_fg_color } else { ui.visuals().weak_text_color() };
+        ui.colored_label(color, text);
+        if ui.button(if self.s.show_settings { "Hide settings" } else { "Show settings" }).clicked() {
+            self.s.show_settings = !self.s.show_settings;
+        }
+        ui.separator();
+        self.refresh_rows();
+        if self.s.show_settings {
+            self.settings_ui(ui);
+        } else {
+            self.toolbar(ui);
+            egui::ScrollArea::vertical().id_salt("stt_phone_rows").auto_shrink([false, true]).max_height(360.0).show_rows(
+                ui,
+                crate::widgets::sheet::CUT_ROW_H,
+                self.rows.len().min(600),
+                |ui, range| {
+                    for e in &self.rows[range] {
+                        let second = [1, 2, 3].map(|c| Self::cell(e, c)).into_iter().filter(|t| !t.is_empty() && t != "-").collect::<Vec<_>>().join(", ");
+                        let line = Self::cell(e, 4);
+                        if crate::widgets::sheet::two_lines_cut(ui, false, &line, &second).clicked() {
+                            ui.ctx().copy_text(format!("{second}: {line}"));
+                            crate::notice::show(ui.ctx(), format!("Copied: {line}"));
+                        }
+                    }
+                },
+            );
+        }
+        self.modals(ui);
+    }
+
     fn modals(&mut self, ui: &mut Ui) {
         if let Some(m) = self.ask_model {
             egui::Modal::new(egui::Id::unique("stt_dl_ask")).show(ui.ctx(), |ui| {
@@ -279,15 +313,30 @@ impl TranscriptsPanel {
                 });
             });
         }
-        if !self.s.privacy_accepted {
-            egui::Modal::new(egui::Id::unique("stt_privacy")).show(ui.ctx(), |ui| {
-                ui.set_max_width(470.0);
-                ui.colored_label(ui.visuals().warn_fg_color, "Before using transcripts");
-                ui.label(PRIVACY);
-                if ui.button("I understand and accept").clicked() {
-                    self.s.privacy_accepted = true;
+    }
+
+    /// The window before the first use. It is not a box over the app, and it has a "No".
+    fn privacy_ui(&mut self, ui: &mut Ui) {
+        crate::widgets::sheet::phone(ui);
+        ui.set_max_width(ui.available_width().min(470.0));
+        ui.colored_label(ui.visuals().warn_fg_color, "Before using transcripts");
+        ui.label(PRIVACY);
+        let off = !self.s.enabled && !self.s.cap;
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("I understand and accept").clicked() {
+                self.s.privacy_accepted = true;
+                if off {
+                    // after a "No"
+                    let d = SttSaved::default();
+                    (self.s.enabled, self.s.cap) = (d.enabled, d.cap);
                 }
-            });
+            }
+            if ui.add_enabled(!off, egui::Button::new("No, keep it off")).clicked() {
+                (self.s.enabled, self.s.cap) = (false, false);
+            }
+        });
+        if off {
+            ui.weak("Transcripts and captions are off. Accept to use them.");
         }
     }
 }
@@ -327,6 +376,14 @@ impl Panel for TranscriptsPanel {
         }
     }
     fn ui(&mut self, ui: &mut Ui, _cx: &mut PanelCtx<'_>) {
+        if !self.s.privacy_accepted {
+            self.privacy_ui(ui);
+            return;
+        }
+        if crate::widgets::sheet::phone(ui) {
+            self.phone_ui(ui);
+            return;
+        }
         // a useful first size, but not larger than a small screen
         let screen = ui.ctx().content_rect().size();
         ui.set_min_size(egui::vec2((screen.x - 60.0).clamp(300.0, if self.s.show_settings { 900.0 } else { 600.0 }), (screen.y - 220.0).clamp(240.0, 460.0)));

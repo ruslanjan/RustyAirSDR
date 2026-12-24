@@ -51,6 +51,7 @@ fn an_unknown_mode_is_refused() {
 
 #[test]
 fn save_writes_an_iq_file_and_play_uses_the_dummy_load() {
+    let _sending = crate::panels::tx::ui_tests::SENDING.read();
     let dir = std::env::temp_dir().join(format!("txstudio-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let mut p = StudioPanel::default();

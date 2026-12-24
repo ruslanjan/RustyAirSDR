@@ -17,13 +17,13 @@ use std::fs::File;
 use std::io::{Error, Read, Result, Write};
 use std::path::{Path, PathBuf};
 
+use crate::notes_file::NOTES;
+
 /// The end of the name of a copy that is not complete.
 const PART: &str = ".moving";
 /// The extension of the file that holds the number of a recording's new name
 /// while the recording moves.
 const NUMBER: &str = "move-number";
-/// The notes of the Recording library (`panels::audio::rec_notes`).
-const NOTES: &str = "notes.json";
 
 /// What a move did.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -39,6 +39,19 @@ pub struct Moved {
 /// Moves all files under `from` to the same place under `to`, and adds what it
 /// did to `done`. `progress` is called after each recording.
 pub fn move_tree(from: &Path, to: &Path, done: &mut Moved, progress: &mut dyn FnMut(&Moved)) {
+    move_dir(from, to, true, done, progress);
+    // only an empty folder can be removed
+    let _ = std::fs::remove_dir(from);
+}
+
+/// The same for the files of `from` only: its folders, and `from` itself, stay.
+#[cfg(any(target_os = "android", test))]
+pub fn move_top(from: &Path, to: &Path, done: &mut Moved, progress: &mut dyn FnMut(&Moved)) {
+    move_dir(from, to, false, done, progress);
+}
+
+/// `deep`: with the folders in `from`.
+fn move_dir(from: &Path, to: &Path, deep: bool, done: &mut Moved, progress: &mut dyn FnMut(&Moved)) {
     // first: the app may have been stopped after the last old file was gone
     remove_parts(to);
     let Ok(rd) = std::fs::read_dir(from) else {
@@ -50,7 +63,11 @@ pub fn move_tree(from: &Path, to: &Path, done: &mut Moved, progress: &mut dyn Fn
     for e in rd.flatten() {
         let p = e.path();
         match e.file_type() {
-            Ok(t) if t.is_dir() => move_tree(&p, &to.join(e.file_name()), done, progress),
+            Ok(t) if t.is_dir() => {
+                if deep {
+                    move_tree(&p, &to.join(e.file_name()), done, progress);
+                }
+            }
             Ok(t) if t.is_file() && e.file_name() == NOTES => notes = true,
             Ok(t) if t.is_file() => recordings.entry(p.with_extension("")).or_default().push(p),
             _ => {}
@@ -76,11 +93,9 @@ pub fn move_tree(from: &Path, to: &Path, done: &mut Moved, progress: &mut dyn Fn
         }
         progress(done);
     }
-    if notes && let Err(e) = move_notes(&from.join(NOTES), &to.join(NOTES), &renamed) {
+    if notes && let Err(e) = move_notes(&from.join(NOTES), &crate::notes_file::notes_file(to), &renamed) {
         log::warn!("the notes of {} were not moved: {e}", from.display());
     }
-    // only an empty folder can be removed
-    let _ = std::fs::remove_dir(from);
 }
 
 /// The name before the extension; the shared storage of Android has no
@@ -459,6 +474,24 @@ mod tests {
         std::fs::write(t.join("file"), b"").unwrap();
         assert_eq!(run(&old, &t.join("file/new")), (0, 1));
         assert!(old.join("a.wav").exists());
+        let _ = std::fs::remove_dir_all(&t);
+    }
+
+    #[test]
+    fn saved_files_move_and_the_folders_beside_them_stay() {
+        let t = std::env::temp_dir().join(format!("rasdr_move_top_{}", std::process::id()));
+        let (from, to) = (t.join("files"), t.join("shared"));
+        std::fs::create_dir_all(from.join("plugins")).unwrap();
+        std::fs::create_dir_all(&to).unwrap();
+        for (p, b) in [("files/sstv.png", "new"), ("files/log.csv", "log"), ("files/plugins/a.wasm", "x"), ("shared/sstv.png", "other")] {
+            std::fs::write(t.join(p), b).unwrap();
+        }
+        let mut m = Moved::default();
+        move_top(&from, &to, &mut m, &mut |_| {});
+        assert_eq!((m.moved, m.failed), (2, 0));
+        let read = |p: &str| std::fs::read_to_string(t.join(p)).unwrap();
+        assert_eq!([read("shared/sstv.png"), read("shared/sstv_2.png"), read("shared/log.csv")], ["other", "new", "log"]);
+        assert!(from.join("plugins/a.wasm").exists() && !from.join("sstv.png").exists() && !to.join("plugins").exists());
         let _ = std::fs::remove_dir_all(&t);
     }
 }

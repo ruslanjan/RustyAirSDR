@@ -178,11 +178,13 @@ fn param_widget(ui: &mut Ui, id: impl Hash + Copy + std::fmt::Debug, (name, lbl)
         ParamKind::Choice(options) if options.len() <= 4 && options.iter().map(String::len).sum::<usize>() <= 36 => {
             let before = value.clone();
             ui.push_id(id, |ui| {
-                ui.horizontal(|ui| {
+                let row = |ui: &mut Ui| {
                     for o in options {
                         ui.selectable_value(value, o.clone(), o);
                     }
-                })
+                };
+                // below its name (a narrow panel) the row may take two lines, in the grid it may not
+                if ui.layout().main_wrap() { ui.horizontal_wrapped(row) } else { ui.horizontal(row) }
             });
             *value != before
         }

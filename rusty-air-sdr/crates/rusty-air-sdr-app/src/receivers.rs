@@ -72,6 +72,7 @@ impl Receivers {
     pub fn new(cc: &eframe::CreationContext<'_>, mut opts: Options) -> Receivers {
         let (shot, no_engine) = (opts.screenshot.is_some(), opts.no_engine);
         let ctx = cc.egui_ctx.clone();
+        ctx.add_plugin(crate::widgets::touch_scroll::TouchScroll::default());
         let mut store = opts.store.take();
         let st = store.as_ref().map(|s| s as &dyn eframe::Storage);
         let first = RustyAirSdrApp::with_id(&ctx, st, opts, 1);

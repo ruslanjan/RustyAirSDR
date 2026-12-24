@@ -120,9 +120,17 @@ fn privacy_notice_comes_first() {
     );
     h.run();
     h.get_by_label("Before using transcripts");
+    assert!(h.query_by_label("Show settings").is_none() && h.query_by_label("Hide settings").is_none(), "nothing to use before it");
+    // no box over the app: the X of the window and the rest of the app stay usable
+    assert!(h.ctx.memory(|m| m.top_modal_layer()).is_none());
+    h.get_by_label("No, keep it off").click();
+    h.run();
+    assert!(!h.state().s.enabled && !h.state().s.cap && !h.state().s.privacy_accepted);
+    h.get_by_label("Transcripts and captions are off. Accept to use them.");
     h.get_by_label("I understand and accept").click();
     h.run();
-    assert!(h.state().s.privacy_accepted);
+    let d = SttSaved::default();
+    assert!(h.state().s.privacy_accepted && h.state().s.enabled == d.enabled && h.state().s.cap == d.cap);
     assert!(h.query_by_label("Before using transcripts").is_none());
 }
 
@@ -131,12 +139,12 @@ fn privacy_notice_comes_first() {
 fn status_routes_and_captions_beside_a_recording() {
     let hub = SttHub::new();
     let mut run = SttRun::new(hub.clone());
-    let mut s = SttSaved { enabled: false, cap: false, ..SttSaved::default() };
+    let mut s = SttSaved { privacy_accepted: true, enabled: false, cap: false, ..SttSaved::default() };
     with_cx("fm", true, |cx| run.tick(&mut s, cx));
     assert_eq!(hub.status(), (0, "Transcription is off.".to_owned()));
     assert!(hub.captions_now().is_none());
     // a speech program that is there: captions run for FM
-    let mut s = SttSaved { engine: EngineKind::Custom, custom_program: "/bin/sh".into(), ..SttSaved::default() };
+    let mut s = SttSaved { privacy_accepted: true, engine: EngineKind::Custom, custom_program: "/bin/sh".into(), ..SttSaved::default() };
     let mut run = SttRun::new(hub.clone());
     with_cx("fm", true, |cx| run.tick(&mut s, cx));
     assert!(hub.tr.has_engine() && hub.cap.has_engine());
@@ -171,4 +179,20 @@ fn status_routes_and_captions_beside_a_recording() {
     with_cx("fm", true, |cx| run.tick(&mut s, cx));
     assert!(hub.status().1.contains("was not found"));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The settings are on by default, so the answer in the window decides, not the settings.
+#[cfg(unix)]
+#[test]
+fn nothing_is_transcribed_before_the_privacy_text_is_accepted() {
+    let hub = SttHub::new();
+    let mut s = SttSaved { engine: EngineKind::Custom, custom_program: "/bin/sh".into(), ..SttSaved::default() };
+    assert!(s.enabled && s.cap && !s.privacy_accepted);
+    with_cx("fm", true, |cx| SttRun::new(hub.clone()).tick(&mut s, cx));
+    assert!(!hub.tr.has_engine() && !hub.cap.has_engine() && !hub.tr.config().enabled && !hub.cap.config().enabled);
+    assert!(hub.captions_now().is_none() && hub.status().1.contains("waits for your answer"));
+    assert!(s.enabled && s.cap, "the settings stay as they are for the time after");
+    s.privacy_accepted = true;
+    with_cx("fm", true, |cx| SttRun::new(hub.clone()).tick(&mut s, cx));
+    assert!(hub.tr.has_engine() && hub.cap.has_engine() && hub.captions_now().is_some());
 }

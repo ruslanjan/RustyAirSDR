@@ -7,6 +7,7 @@
 use super::*;
 use crate::audio::AudioOut;
 use std::sync::Mutex;
+use std::sync::atomic::AtomicU64;
 
 /// An engine on a fake FM source with a ring of 0.5 s and no device. The
 /// result is the engine and the reader of the ring (the device's side).
@@ -151,4 +152,42 @@ fn the_chosen_sound_output_opens_first() {
     assert!(e.send(Command::SetAudioDevice("wasapi:vac-line-1".into())));
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(*opened.lock().unwrap(), vec!["wasapi:vac-line-1".to_owned()]);
+}
+
+/// Asks for a new offset with each block, and tells which was the last.
+struct OffsetTap(Arc<AtomicU64>);
+
+impl Tap for OffsetTap {
+    fn name(&self) -> &str {
+        "offset"
+    }
+    fn wants(&self) -> TapMask {
+        TapMask::IQ
+    }
+    fn event(&mut self, ev: &TapEvent<'_>, ctx: &mut TapCtx) {
+        if let TapEvent::Iq { .. } = ev {
+            let n = self.0.fetch_add(1, Ordering::Relaxed) + 1;
+            ctx.send(Command::SetOffset(n as f64));
+        }
+    }
+}
+
+/// A command handled just before the block whose sound waits for the device: its answer does not wait too.
+#[test]
+fn a_command_just_before_the_wait_for_a_stalled_device_is_answered() {
+    let (e, _reader) = engine(false);
+    let sent = Arc::new(AtomicU64::new(0));
+    e.add_tap(Box::new(OffsetTap(sent.clone()))).unwrap();
+    // the ring is full after 0.5 s of sound, then one block waits 0.5 s
+    // since when the command `last` waits for its answer; while the engine runs, the next one follows soon
+    let (t0, mut since, mut last) = (Instant::now(), Instant::now(), 0);
+    while t0.elapsed() < Duration::from_millis(1500) {
+        // the command of the last block is not handled before the next one
+        let handled = sent.load(Ordering::Relaxed).saturating_sub(1);
+        if handled != last || e.snapshot().offset >= handled as f64 {
+            (since, last) = (Instant::now(), handled);
+        }
+        assert!(since.elapsed() < Duration::from_millis(400), "{handled} is not shown: {}", e.snapshot().offset);
+        std::thread::sleep(Duration::from_millis(1));
+    }
 }

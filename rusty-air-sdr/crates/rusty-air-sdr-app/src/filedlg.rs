@@ -27,6 +27,9 @@ pub use rfd::FileDialog;
 #[cfg(any(target_os = "android", test))]
 pub use fallback::FileDialog;
 
+mod access;
+pub use access::*;
+
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -65,14 +68,25 @@ pub fn ask_shared_dir() -> Option<PathBuf> {
     #[cfg(target_os = "android")]
     if shared_dir().is_none() {
         static ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-        find_shared_dir(!ASKED.swap(true, std::sync::atomic::Ordering::Relaxed));
+        find_shared_dir(if ASKED.swap(true, std::sync::atomic::Ordering::Relaxed) { Ask::No } else { Ask::Once });
     }
     shared_dir()
 }
 
-/// Looks for the shared folder; `ask`: with Android's dialog for the permission.
+/// How [`find_shared_dir`] asks for the storage permission of an older Android.
 #[cfg(target_os = "android")]
-fn find_shared_dir(ask: bool) {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Ask {
+    No,
+    /// By itself, at a recording or a save: not when the user refused it for good.
+    Once,
+    /// The user pressed a button that needs it.
+    Button,
+}
+
+/// Looks for the shared folder.
+#[cfg(target_os = "android")]
+fn find_shared_dir(ask: Ask) {
     let (dir, problem) = match crate::android::shared_dir(ask) {
         Ok(d) => (Some(d), None),
         Err(e) => (None, Some(e)),
@@ -97,21 +111,23 @@ pub fn moves_done() -> u32 {
 /// at the next start.
 #[cfg(target_os = "android")]
 pub fn start_shared_dir() {
-    find_shared_dir(false);
+    find_shared_dir(Ask::No);
     let (Some(shared), Some(files)) = (shared_dir(), files_dir()) else { return };
     let data = rusty_air_sdr_store::default_root();
     let old = old_folders(&files, &data, &shared);
     // before the first frame, so that the window draws by itself until the end; an old folder is gone after its move
-    if old.iter().any(|(from, _)| from.exists()) {
+    let saved = std::fs::read_dir(&files).is_ok_and(|d| d.flatten().any(|e| e.file_type().is_ok_and(|t| t.is_file())));
+    if saved || old.iter().any(|(from, _)| from.exists()) {
         set_moving(Some(format!("Moving the recordings to {}…", shared.display())));
     }
     let r = std::thread::Builder::new().name("move-recordings".into()).spawn(move || {
         let mut done = crate::move_files::Moved::default();
+        let mut say = |d: &crate::move_files::Moved| set_moving(Some(format!("Moving the recordings to {}: {} files done…", shared.display(), d.moved)));
         for (from, to) in old {
-            crate::move_files::move_tree(&from, &to, &mut done, &mut |d| {
-                set_moving(Some(format!("Moving the recordings to {}: {} files done…", shared.display(), d.moved)));
-            });
+            crate::move_files::move_tree(&from, &to, &mut done, &mut say);
         }
+        // pictures and lists that were saved while the app had no access
+        crate::move_files::move_top(&files, &shared, &mut done, &mut say);
         MOVES.fetch_add(1, std::sync::atomic::Ordering::Release);
         if let Some(t) = moved_text(&done, &shared) {
             log::info!("{t}");
@@ -143,7 +159,7 @@ fn old_folders(files: &Path, data: &Path, shared: &Path) -> Vec<(PathBuf, PathBu
 /// What the user is told after the move (`None`: there was nothing to move).
 #[cfg(any(target_os = "android", test))]
 fn moved_text(m: &crate::move_files::Moved, shared: &Path) -> Option<String> {
-    let ok = format!("{} recording files moved to {}", m.moved, shared.display());
+    let ok = format!("{} files moved to {}", m.moved, shared.display());
     match (m.moved, m.failed) {
         (0, 0) => None,
         (_, 0) => Some(ok),
@@ -409,7 +425,7 @@ mod tests {
         assert_eq!(moved_text(&m, shared), None);
         (m.moved, m.failed, m.why) = (1, 2, "No space left on device".into());
         let t = moved_text(&m, shared).unwrap();
-        assert!(t.starts_with("1 recording files moved") && t.contains("2 stay") && t.contains("No space left"), "{t}");
+        assert!(t.starts_with("1 files moved") && t.contains("2 stay") && t.contains("No space left"), "{t}");
     }
 
     #[test]

@@ -320,6 +320,7 @@ impl Panel for VoicePanel {
         engine.add_tap(self.ring.tap());
     }
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
+        crate::filedlg::end_access_text(&mut self.msg);
         crate::widgets::sheet::phone(ui);
         ui.horizontal_wrapped(|ui| {
             for (t, n) in [

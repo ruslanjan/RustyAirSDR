@@ -247,16 +247,19 @@ impl GalleryPanel {
     }
 
     fn header_ui(&mut self, ui: &mut Ui) {
+        crate::filedlg::end_access_text(&mut self.status);
         ui.horizontal_wrapped(|ui| {
             let (n, total, cap) = {
                 let ix = self.index();
                 (ix.items.len(), ix.total_bytes(), ix.cap_mb)
             };
             ui.label(format!("{n} pictures, {:.1} MB", total as f64 / 1_048_576.0));
-            if small_button(ui, "Open folder").clicked()
-                && let Err(e) = crate::widgets::codecs::open_folder(self.dir().pictures())
-            {
-                self.status = e;
+            if small_button(ui, "Open folder").clicked() {
+                // without the access the pictures are where no file manager opens them
+                let r = crate::filedlg::ask_access().map_or(Ok(()), |why| Err(why.to_owned()));
+                if let Err(e) = r.and_then(|()| crate::widgets::codecs::open_folder(self.dir().pictures())) {
+                    self.status = e;
+                }
             }
             let mut pick = cap;
             egui::ComboBox::from_id_salt("gallery-cap").selected_text(format!("keep {cap} MB")).width(100.0).show_ui(ui, |ui| {

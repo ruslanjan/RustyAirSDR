@@ -112,6 +112,7 @@ impl Panel for TimeMachinePanel {
         engine.add_tap(self.tm.tap());
     }
     fn tick(&mut self, cx: &mut PanelCtx<'_>) {
+        crate::filedlg::end_access_text(&mut self.error);
         let r = cx.snapshot.sample_rate;
         if r != self.rate {
             self.apply(r);

@@ -12,6 +12,10 @@ use rusty_air_sdr_core::Station;
 use rusty_air_sdr_engine::Snapshot;
 use std::time::{Duration, Instant};
 
+/// `rusty_air_sdr_tx::stop_all` stops every transmission of the process, also that of a test beside it: a test that
+/// stops holds this for writing, a test whose transmission must run to its end for reading.
+pub(super) static SENDING: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
 /// Draw a panel with a test context, `wide` px wide.
 fn harness<P: Panel + 'static>(p: P, wide: f32) -> Harness<'static, P> {
     Harness::builder().with_size(egui::vec2(wide, 1400.0)).with_accessibility_check(false).build_ui_state(
@@ -74,6 +78,7 @@ fn the_page_shows_the_mode_form_targets_and_safety() {
 
 #[test]
 fn a_carrier_goes_to_the_dummy_load_and_is_logged() {
+    let _sending = SENDING.read();
     let mut p = TxPanel::default();
     p.s.what = What::Carrier;
     p.s.seconds = 0.3;
@@ -154,6 +159,7 @@ fn the_studio_makes_a_signal_and_shows_its_measurements() {
 
 #[test]
 fn a_stop_during_the_start_sends_nothing() {
+    let _alone = SENDING.write();
     let mut p = TxPanel::default();
     p.s.what = What::Carrier;
     p.s.seconds = 5.0;
@@ -195,6 +201,7 @@ fn a_stop_during_the_start_sends_nothing() {
 /// No microphone is needed: without one nothing is sent, and the button stays held all the same.
 #[test]
 fn push_to_talk_holds_for_seconds() {
+    let _alone = SENDING.write();
     let mut p = TxPanel::default();
     p.s.what = What::Voice;
     p.s.audio = AudioIn::Microphone;
@@ -213,6 +220,7 @@ fn push_to_talk_holds_for_seconds() {
 
 #[test]
 fn halt_stops_a_transmission_that_is_still_starting() {
+    let _alone = SENDING.write();
     let mut p = TxPanel::default();
     let (tx, rx) = channel::<Started>();
     (p.starting, p.on_air) = (Some(rx), (Target::DummyLoad, 145.5));

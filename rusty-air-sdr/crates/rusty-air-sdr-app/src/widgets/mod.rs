@@ -33,6 +33,7 @@ pub mod spectrum;
 pub mod spectrum_avg;
 pub mod tile_map;
 pub mod tone;
+pub mod touch_scroll;
 pub mod phone_bar;
 pub mod toolbar;
 pub mod tuner;

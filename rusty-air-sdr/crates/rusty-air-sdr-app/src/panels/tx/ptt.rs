@@ -87,6 +87,7 @@ impl TxPanel {
         // a click alone ends after 0.8 s: the hold is a drag for egui
         let b = b.sense(egui::Sense::click_and_drag());
         let r = ui.add_enabled(!busy || self.ptt_down, b);
+        crate::widgets::touch_scroll::keep_finger(ui, r.id);
         let limit = duration_s(&self.s, true).unwrap_or(PTT_MAX_S);
         r.clone().on_hover_text(format!("Stops after {limit:.0} s"));
         self.ptt.drawn = true;

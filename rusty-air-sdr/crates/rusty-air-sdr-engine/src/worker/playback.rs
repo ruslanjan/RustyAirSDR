@@ -137,6 +137,9 @@ impl Worker {
                 }
                 Wait::Again => {}
             }
+            if self.dirty {
+                self.publish(); // the answer to a command does not wait for the device
+            }
             match self.cmd_rx.recv_timeout(WAIT_SLICE) {
                 Ok(c) => {
                     if let Flow::Quit = self.handle(c) {
@@ -145,9 +148,6 @@ impl Worker {
                     if !self.running || self.source.is_none() {
                         self.forget_audio_backlog();
                         return Flow::Go;
-                    }
-                    if self.dirty {
-                        self.publish(); // the answer does not wait for the device
                     }
                 }
                 Err(RecvTimeoutError::Timeout) => {}

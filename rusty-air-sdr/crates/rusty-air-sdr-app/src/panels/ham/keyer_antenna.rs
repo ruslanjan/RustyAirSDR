@@ -165,7 +165,7 @@ impl Panel for KeyerPanel {
                 let (text, cfg, hz) = (self.text.clone(), self.s.cfg, self.s.tone_hz);
                 self.job = Job::start(move || {
                     let a = keyer_audio(&keyer_text(&text, &cfg, 0.0), hz, 48000.0, 5.0);
-                    std::fs::write(&path, wav_bytes(&a, 48000)).map_err(|e| e.to_string())?;
+                    crate::filedlg::written(&path, std::fs::write(&path, wav_bytes(&a, 48000))).map_err(|e| e.to_string())?;
                     Ok(format!(
                         "Saved {} ({:.1} s)",
                         path.display(),

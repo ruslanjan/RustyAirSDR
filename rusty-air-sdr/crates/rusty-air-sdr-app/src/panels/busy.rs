@@ -11,6 +11,7 @@ use std::cell::Cell;
 
 thread_local! {
     static IQ: Cell<bool> = const { Cell::new(false) };
+    static REC: Cell<bool> = const { Cell::new(false) };
     static TX: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -20,6 +21,15 @@ pub fn set_iq_recording(on: bool) {
 
 pub fn iq_recording() -> bool {
     IQ.with(Cell::get)
+}
+
+/// An IQ or audio recording runs: the Recording library reads its folder again when that changes.
+pub fn set_recording(on: bool) {
+    REC.with(|c| c.set(on));
+}
+
+pub fn recording() -> bool {
+    REC.with(Cell::get)
 }
 
 pub fn set_transmitting(on: bool) {

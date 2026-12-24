@@ -147,7 +147,7 @@ type Sh = Rc<RefCell<Shared>>;
 fn write_later(path: PathBuf, data: Vec<u8>) -> Receiver<Result<String, String>> {
     let (tx, rx) = channel();
     crate::panels::spawn_job(move || {
-        let r = util::write_atomic(&path, &data)
+        let r = crate::filedlg::written(&path, util::write_atomic(&path, &data))
             .map(|_| format!("saved {}", path.display()))
             .map_err(|e| format!("cannot write {}: {e}", path.display()));
         let _ = tx.send(r);
@@ -160,9 +160,18 @@ fn kept_text(path: &std::path::Path) -> String {
     util::set_aside(path).map(|p| format!("; the damaged file is kept as {}", p.display())).unwrap_or_default()
 }
 
+/// The status of a window, as wide as what is seen: on a phone the rows above can be wider than the screen.
+fn status_line(ui: &mut egui::Ui, text: &str) {
+    let w = (ui.clip_rect().right() - ui.cursor().left()).min(ui.available_width()).max(120.0);
+    ui.scope(|ui| {
+        ui.set_max_width(w);
+        ui.add(egui::Label::new(text).wrap());
+    });
+}
+
 /// Write a small export now and say how it went (for the status line).
 fn write_now(path: &std::path::Path, data: &[u8]) -> String {
-    match util::write_atomic(path, data) {
+    match crate::filedlg::written(path, util::write_atomic(path, data)) {
         Ok(_) => format!("saved {}", path.display()),
         Err(e) => format!("cannot write {}: {e}", path.display()),
     }

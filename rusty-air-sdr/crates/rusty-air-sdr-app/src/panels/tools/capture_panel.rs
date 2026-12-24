@@ -127,7 +127,7 @@ impl Panel for CapturePanel {
                     .set_file_name("capture.sigmf-data")
                     .save_file()
             {
-                self.msg = match capture::save_sigmf(&p, &c) {
+                self.msg = match crate::filedlg::written(&p, capture::save_sigmf(&p, &c)) {
                     Ok(()) => format!("Saved {}", p.display()),
                     Err(e) => e,
                 };

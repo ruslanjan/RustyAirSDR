@@ -137,7 +137,7 @@ fn ready_dir(dir: &mut String, sub: &str) -> Result<Option<String>, String> {
     }
     let moved = ready_dir_or(dir, default_dir(sub))?;
     Ok(match crate::filedlg::shared_problem() {
-        Some(why) => Some(format!("The recording goes to {dir}, which a file manager may not open. {why}")),
+        Some(why) => Some(format!("The recording goes to {}, which a file manager may not open. {why}", crate::filedlg::folder_text(dir))),
         None => moved,
     })
 }

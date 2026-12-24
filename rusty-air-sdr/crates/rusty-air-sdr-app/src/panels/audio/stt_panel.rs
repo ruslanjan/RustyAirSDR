@@ -136,7 +136,7 @@ impl TranscriptsPanel {
             // the mark makes spreadsheet programs read the file as UTF-8
             _ => format!("\u{FEFF}{}", transcripts_csv(&self.rows)),
         };
-        self.note = match std::fs::write(&path, data) {
+        self.note = match crate::filedlg::written(&path, std::fs::write(&path, data)) {
             Ok(()) => format!("Saved {}", path.display()),
             Err(e) => format!("Cannot write {}: {e}", path.display()),
         };

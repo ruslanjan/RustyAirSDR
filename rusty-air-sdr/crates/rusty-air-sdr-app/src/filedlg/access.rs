@@ -55,8 +55,32 @@ pub fn end_access_text(text: &mut String) {
     }
 }
 
+/// Android 11 and later: the app sees only its own files in the shared folder.
+pub fn own_files_only() -> bool {
+    #[cfg(target_os = "android")]
+    return shared_dir().is_some() && android_activity::AndroidApp::sdk_version() >= 30;
+    #[cfg(not(target_os = "android"))]
+    false
+}
+
+/// Text and button for a list of recordings while the app may not read the shared folder (an older Android).
+pub fn access_line(ui: &mut egui::Ui) {
+    ui.label("Recordings in Download/RustyAirSDR are not in this list: the app needs the storage access to read them.");
+    if ui.button("Allow the storage access…").clicked() {
+        ask_access();
+    }
+}
+
+/// `dir` for a text on the phone: without the root of the storage, and no path for the folder that only the app can open.
+pub fn folder_text(dir: &str) -> String {
+    match files_dir() {
+        Some(f) if cfg!(target_os = "android") && Path::new(dir).starts_with(&f) => "the app's own folder".to_owned(),
+        _ => dir.strip_prefix("/storage/emulated/0/").unwrap_or(dir).to_owned(),
+    }
+}
+
 /// Android 11 and later show an app only its own files in the shared folder, and after a reinstall none of the old ones.
-pub const EARLIER: &str = "On Android 11 and later, recordings from before a reinstall, from another app or from a computer are not in this list. They are still in the folder: pick them on the phone.";
+pub const EARLIER: &str = "Recordings from before a reinstall, from another app or from a computer are not in this list. They are still in the folder: pick them on the phone.";
 
 /// What the texts about the missing permission say.
 pub(crate) const ALLOW: &str = "allow the storage access";

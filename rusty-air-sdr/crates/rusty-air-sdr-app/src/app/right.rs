@@ -94,7 +94,7 @@ impl RustyAirSdrApp {
         else {
             return;
         };
-        self.save_message = Some(match std::fs::write(&path, tables_csv(&tables)) {
+        self.save_message = Some(match crate::filedlg::written(&path, std::fs::write(&path, tables_csv(&tables))) {
             Ok(()) => (format!("Saved {} tables to {}", tables.len(), path.display()), false),
             Err(e) => (format!("Save failed: {e}"), true),
         });

@@ -99,7 +99,7 @@ impl HistoryPanel {
         let dir = store.history_dir();
         let (tx, rx) = channel();
         crate::panels::spawn_job(move || {
-            let _ = tx.send(history_export::write(f, &dir, q, &path, &station, raw));
+            let _ = tx.send(crate::filedlg::written(&path, history_export::write(f, &dir, q, &path, &station, raw)));
         });
         self.export_job = Some(rx);
         self.status = "exporting...".into();

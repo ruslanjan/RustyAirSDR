@@ -100,7 +100,7 @@ impl Panel for LogPanel {
                 && let Some(p) = crate::filedlg::FileDialog::new().set_title("Save the hit log").set_file_name("scan-log.csv").add_filter("CSV", &["csv"]).save_file()
             {
                 let rows: Vec<HitRecord> = view(sh.log.iter(), &self.search, &self.mode, self.sort, self.desc).into_iter().cloned().collect();
-                self.note = match std::fs::write(&p, hitlog::to_csv(&rows)) {
+                self.note = match crate::filedlg::written(&p, std::fs::write(&p, hitlog::to_csv(&rows))) {
                     Ok(()) => format!("saved {}", p.display()),
                     Err(e) => format!("cannot write {}: {e}", p.display()),
                 };

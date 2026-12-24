@@ -52,7 +52,7 @@ impl CallsPanel {
             return;
         };
         let n = self.visible().len();
-        self.message = Some(match std::fs::write(&path, self.csv()) {
+        self.message = Some(match crate::filedlg::written(&path, std::fs::write(&path, self.csv())) {
             Ok(()) => (format!("Exported {n} calls to {}", path.display()), false),
             Err(e) => (format!("Export failed: {e}"), true),
         });

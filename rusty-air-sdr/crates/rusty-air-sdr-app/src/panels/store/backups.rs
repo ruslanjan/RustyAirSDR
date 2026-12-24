@@ -74,7 +74,7 @@ impl Panel for BackupPanel {
                 crate::panels::spawn_job(move || {
                     let r = backup::create(&root, &ids, env!("CARGO_PKG_VERSION"), util::now_ms())
                         .and_then(|(bytes, m)| {
-                            util::write_atomic(&path, &bytes)
+                            crate::filedlg::written(&path, util::write_atomic(&path, &bytes))
                                 .map(|_| {
                                     format!("{} files saved in {}", m.files.len(), path.display())
                                 })

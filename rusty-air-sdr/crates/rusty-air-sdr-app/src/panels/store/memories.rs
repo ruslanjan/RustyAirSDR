@@ -496,7 +496,7 @@ impl Panel for MemoriesPanel {
         if cancel {
             self.preview = None;
         }
-        ui.label(&self.status);
+        super::status_line(ui, &self.status);
         if self.dirty {
             self.save();
         }

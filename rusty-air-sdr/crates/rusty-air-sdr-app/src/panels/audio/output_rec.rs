@@ -201,6 +201,7 @@ impl Panel for RecorderPanel {
             crate::filedlg::set_notice(self.ended.clone()); // the Record section can be out of sight
         }
         crate::panels::busy::set_iq_recording(self.iq.active());
+        crate::panels::busy::set_recording(self.iq.active() || self.audio.active());
         if let Some(on) = self.calls.desk().lock().want_auto.take() {
             self.s.calls = on;
         }

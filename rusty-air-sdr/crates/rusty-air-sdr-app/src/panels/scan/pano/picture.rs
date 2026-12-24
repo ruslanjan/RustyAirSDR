@@ -138,7 +138,7 @@ impl PanoPanel {
         for i in (0..t.bins()).filter(|&i| !t.mask.get(i).copied().unwrap_or(false)) {
             csv.push_str(&format!("{:.6},{},{},{}\n", t.freq_of(i) / 1e6, db(t.cur[i]), db(t.avg[i]), db(t.max[i])));
         }
-        self.msg = match std::fs::write(&p, csv) {
+        self.msg = match crate::filedlg::written(&p, std::fs::write(&p, csv)) {
             Ok(()) => format!("Saved {}", p.display()),
             Err(e) => format!("Cannot write {}: {e}", p.display()),
         };
@@ -157,7 +157,7 @@ impl PanoPanel {
         else {
             return;
         };
-        self.msg = match crate::shot::save_png(&p, &img) {
+        self.msg = match crate::filedlg::written(&p, crate::shot::save_png(&p, &img)) {
             Ok(()) => format!("Saved {} ({} x {}, newest line on top)", p.display(), img.width(), img.height()),
             Err(e) => format!("Cannot write {e}"),
         };

@@ -32,7 +32,7 @@ impl RustyAirSdrApp {
         let Some((dir, files)) = &self.mobile.files else {
             return;
         };
-        let (mut open, mut picked, mut again, mut pick, mut allow) = (true, None, false, false, false);
+        let (mut open, mut picked, mut again, mut pick) = (true, None, false, false);
         let (error, no_access) = (&self.mobile.pick_error, self.mobile.no_access);
         let window = egui::Window::new("Open IQ file").open(&mut open).collapsible(false);
         let area = crate::widgets::sheet::area(ctx);
@@ -59,12 +59,17 @@ impl RustyAirSdrApp {
                     ui.colored_label(ui.visuals().error_fg_color, error);
                 }
                 if no_access {
-                    ui.label("Recordings in Download/RustyAirSDR are not in this list: the app needs the storage access to read them.");
-                    allow = ui.button("Allow the storage access…").clicked();
+                    // the list is read again when the user has allowed it (`picker_poll`)
+                    crate::filedlg::access_line(ui);
                 }
                 let shared = crate::filedlg::shared_dir();
-                ui.label(format!("Recordings in {}", shared.as_ref().unwrap_or(dir).display()));
-                ui.weak(if shared.is_some() { crate::filedlg::EARLIER } else { "Copy recordings to this folder with a file manager or from a computer." });
+                ui.label(format!("Recordings in {}", crate::filedlg::folder_text(&shared.as_ref().unwrap_or(dir).to_string_lossy())));
+                ui.weak(if crate::filedlg::own_files_only() {
+                    crate::filedlg::EARLIER
+                } else if no_access {
+                    // no file manager opens that folder
+                    ""
+                } else { "Copy recordings to this folder with a file manager or from a computer." });
                 again = ui.button("Read the folder again").clicked();
                 if cfg!(target_os = "android") {
                     ui.weak(crate::picker::PICK_BOTH);
@@ -86,10 +91,6 @@ impl RustyAirSdrApp {
             if let Err(why) = crate::picker::start(crate::picker::PickFor::IqFile) {
                 self.mobile.pick_error = format!("The file picker did not open: {why}.");
             }
-        }
-        if allow {
-            // the list is read again when the user has allowed it (`look_for_access`)
-            crate::filedlg::ask_access();
         }
         if again {
             let dir = dir.clone();

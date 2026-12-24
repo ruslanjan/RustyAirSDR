@@ -219,7 +219,7 @@ impl ModeBuilderPanel {
         let Some(d) = self.check() else { return };
         let g = self.s.generated.clone();
         // The message of a written file goes the same way as an error.
-        self.start_work(move || Err(save_signal(&d, &g, seed_now(), &path).unwrap_or_else(|e| e)));
+        self.start_work(move || Err(crate::filedlg::written(&path, save_signal(&d, &g, seed_now(), &path)).unwrap_or_else(|e| e)));
     }
 
     pub(super) fn start_recording_test(&mut self) {
@@ -250,7 +250,7 @@ impl ModeBuilderPanel {
             return;
         };
         if let Some(p) = crate::filedlg::FileDialog::new().set_file_name(name).save_file() {
-            self.note = match std::fs::write(&p, text) {
+            self.note = match crate::filedlg::written(&p, std::fs::write(&p, text)) {
                 Ok(()) => format!("Wrote {}", p.display()),
                 Err(e) => format!("Cannot write {}: {e}", p.display()),
             };

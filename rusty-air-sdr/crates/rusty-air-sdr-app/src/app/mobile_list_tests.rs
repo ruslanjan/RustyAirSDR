@@ -124,6 +124,9 @@ fn a_note_with_a_tag_is_saved_as_it_was_typed() {
             h.event(Event::Text(c.to_string()));
             h.run();
         }
+        // Android can end the app now, with the keyboard still open
+        assert!(rusty_air_sdr_store::saves::wait(std::time::Duration::from_secs(10)));
+        assert!(std::fs::read_to_string(dir.join("notes.json")).expect("saved while typed").contains("hill #pmr north"));
         h.get_by_label("Search the file names and the notes").click();
         h.run();
         h.run();
@@ -222,5 +225,20 @@ fn a_file_of_the_list_that_the_library_opened_is_not_under_the_library() {
     h.run();
     assert!(h.state().0.mobile.sheets.is_empty() && h.state().0.mobile.files.is_none());
     assert_eq!(h.state().0.mobile.tab, crate::widgets::phone_bar::PhoneTab::Spectrum);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_new_recording_comes_into_the_open_library() {
+    let dir = recordings("new");
+    let mut h = phone_with("rec_library", &dir, PHONE);
+    let new = "rusty_air_sdr_audio_am_9.500MHz_20261018-101500.mp3";
+    assert!(h.query_by_label_contains(new).is_none());
+    std::fs::write(dir.join(new), [0u8; 9000]).expect("file");
+    // the clock of the tests goes on with each frame
+    for _ in 0..90 {
+        h.step();
+    }
+    assert!(h.query_by_label_contains(new).is_some());
     let _ = std::fs::remove_dir_all(dir);
 }

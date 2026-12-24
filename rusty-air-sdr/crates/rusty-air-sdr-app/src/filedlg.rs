@@ -28,7 +28,9 @@ pub use rfd::FileDialog;
 pub use fallback::FileDialog;
 
 mod access;
+mod export;
 pub use access::*;
+pub use export::written;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -304,6 +306,7 @@ pub fn list_files(dir: &Path, extensions: &[&str], max: usize) -> Vec<PathBuf> {
 
 #[cfg(any(target_os = "android", test))]
 mod fallback {
+    use super::export::new_name;
     use super::{ask_shared_dir, files_dir, set_notice};
     use std::path::{Path, PathBuf};
 
@@ -312,16 +315,6 @@ mod fallback {
     pub struct FileDialog {
         file_name: Option<String>,
         dir: Option<PathBuf>,
-    }
-
-    /// A free name for a file that is saved now. No window asks here before a file is replaced, so an earlier one stays; and
-    /// two saves right after each other get two names, also while the first is not written yet.
-    fn new_name(p: &Path) -> PathBuf {
-        static GIVEN: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
-        let mut given = GIVEN.lock().unwrap_or_else(|e| e.into_inner());
-        let p = crate::move_files::free_name(p, |p| given.iter().any(|g| g == p));
-        given.push(p.clone());
-        p
     }
 
     impl FileDialog {
@@ -385,7 +378,7 @@ mod fallback {
             // only the last part of the name: the file stays in the folder
             let name = self.file_name.as_deref().and_then(|n| Path::new(n).file_name()).map_or_else(|| "rustyairsdr-file".into(), |n| n.to_owned());
             let p = new_name(&d.join(name));
-            // the caller writes the file after this, and says beside its button how that went
+            // the caller writes the file after this, and says how that went (`written`)
             set_notice(format!("The file goes to {}", p.display()));
             Some(p)
         }
@@ -408,7 +401,17 @@ mod tests {
         let save = || FolderDialog::new().in_dir(&dir).set_file_name("log.csv").save_file().unwrap();
         assert_eq!(save(), dir.join("log_2.csv"));
         std::fs::write(dir.join("log_3.csv"), "the user's").unwrap();
-        assert_eq!(save(), dir.join("log_4.csv"));
+        let p = save();
+        assert_eq!(p, dir.join("log_4.csv"));
+        // the storage is full: no empty file, and the notice says it
+        std::fs::write(&p, "").unwrap();
+        assert!(written(&p, Err::<(), _>("no space")).is_err() && !p.exists());
+        assert_eq!(take_notice().unwrap(), "Not saved: log_4.csv. no space");
+        let p = save();
+        std::fs::write(&p, "good").unwrap();
+        assert!(written(&p, Ok::<_, String>(())).is_ok() && take_notice().unwrap().starts_with("Saved to"));
+        assert!(written(&p, Err::<(), _>("later")).is_err() && p.exists(), "a good file stays");
+        assert!(written(&dir.join("log_3.csv"), Err::<(), _>("other")).is_err() && dir.join("log_3.csv").exists());
         take_notice();
         assert_eq!(FolderDialog::new().in_dir(&dir).pick_folder().as_deref(), Some(dir.as_path()));
         assert!(FolderDialog::new().in_dir(&dir).pick_file().is_none());

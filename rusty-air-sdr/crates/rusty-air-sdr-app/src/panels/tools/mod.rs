@@ -150,7 +150,7 @@ fn save_text(name: &str, ext: &str, text: &str) -> String {
     else {
         return String::new();
     };
-    match std::fs::write(&p, text) {
+    match crate::filedlg::written(&p, std::fs::write(&p, text)) {
         Ok(()) => format!("Saved {}", p.display()),
         Err(e) => format!("Cannot write {}: {e}", p.display()),
     }

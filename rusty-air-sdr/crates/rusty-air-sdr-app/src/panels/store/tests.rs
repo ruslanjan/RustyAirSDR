@@ -65,3 +65,17 @@ fn the_star_stores_and_removes_a_bookmark() {
     assert!(p.bank().is_empty());
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn a_long_status_wraps_at_the_edge_of_a_phone() {
+    use egui_kittest::kittest::Queryable;
+    let text = "saved /storage/emulated/0/Download/RustyAirSDR/rustyairsdr-frequencies_2.csv and some more words";
+    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(360.0, 300.0)).build_ui(|ui| {
+        // the frequencies window: its rows are wider than the screen
+        ui.set_min_width(560.0);
+        super::status_line(ui, text);
+    });
+    h.run();
+    let r = h.get_by_label(text).rect();
+    assert!(r.right() <= 360.0, "{r:?}");
+}

@@ -199,11 +199,11 @@ fn run(job: Job) -> Option<Done> {
             Ok(()) => return None,
             Err(e) => Done::Note(format!("cannot write the picture index: {e}")),
         },
-        Job::Export { path, px } => match write_png(&path, px.w, px.h, &px.rgba) {
+        Job::Export { path, px } => match crate::filedlg::written(&path, write_png(&path, px.w, px.h, &px.rgba)) {
             Ok(_) => Done::Note(format!("saved {}", path.display())),
             Err(e) => Done::Note(e),
         },
-        Job::Copy { from, to } => match std::fs::copy(&from, &to) {
+        Job::Copy { from, to } => match crate::filedlg::written(&to, std::fs::copy(&from, &to)) {
             Ok(_) => Done::Note(format!("saved {}", to.display())),
             Err(e) => Done::Note(format!("cannot write {}: {e}", to.display())),
         },

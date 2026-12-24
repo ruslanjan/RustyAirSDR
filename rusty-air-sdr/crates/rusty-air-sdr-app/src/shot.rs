@@ -69,7 +69,8 @@ impl Shot {
 
 /// Save an image as 8-bit RGBA PNG.
 pub fn save_png(path: &Path, img: &ColorImage) -> Result<(), String> {
-    let f = std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let name = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+    let f = std::fs::File::create(path).map_err(|e| name(&e))?;
     let mut enc = png::Encoder::new(
         std::io::BufWriter::new(f),
         img.width() as u32,
@@ -77,10 +78,10 @@ pub fn save_png(path: &Path, img: &ColorImage) -> Result<(), String> {
     );
     enc.set_color(png::ColorType::Rgba);
     enc.set_depth(png::BitDepth::Eight);
-    let mut w = enc.write_header().map_err(|e| e.to_string())?;
+    let mut w = enc.write_header().map_err(|e| name(&e))?;
     w.write_image_data(img.as_raw())
-        .map_err(|e| e.to_string())?;
-    w.finish().map_err(|e| e.to_string())
+        .map_err(|e| name(&e))?;
+    w.finish().map_err(|e| name(&e))
 }
 
 #[cfg(test)]

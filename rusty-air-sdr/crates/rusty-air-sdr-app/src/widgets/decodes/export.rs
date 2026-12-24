@@ -71,7 +71,7 @@ impl DecodePanel {
             w.flush()?;
             Ok(n)
         });
-        self.message = Some(match result {
+        self.message = Some(match crate::filedlg::written(&path, result) {
             Ok(n) => (format!("Exported {n} rows to {}", path.display()), false),
             Err(e) => (format!("Export failed: {e}"), true),
         });

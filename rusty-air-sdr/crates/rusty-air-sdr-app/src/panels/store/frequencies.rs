@@ -478,10 +478,10 @@ impl Panel for FrequenciesPanel {
                 self.all.len() - self.n_builtin,
                 self.rows.as_ref().map_or(0, Vec::len)
             ));
-            if !self.status.is_empty() {
-                ui.label(&self.status);
-            }
         });
+        if !self.status.is_empty() {
+            super::status_line(ui, &self.status);
+        }
     }
 
     fn save(&self) -> Option<String> {

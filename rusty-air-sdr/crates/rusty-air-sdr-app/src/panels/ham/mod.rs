@@ -150,7 +150,7 @@ fn save_file(title: &str, name: &str) -> Option<PathBuf> {
 }
 
 fn write_atomic(path: PathBuf, text: String) -> Result<(), String> {
-    rusty_air_sdr_store::util::write_atomic(&path, text.as_bytes()).map_err(|e| e.to_string())
+    crate::filedlg::written(&path, rusty_air_sdr_store::util::write_atomic(&path, text.as_bytes())).map_err(|e| e.to_string())
 }
 
 /// Write an export and say where it went.

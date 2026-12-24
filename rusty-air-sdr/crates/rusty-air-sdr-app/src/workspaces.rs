@@ -110,7 +110,7 @@ pub fn ui(ui: &mut egui::Ui, s: &mut Settings) {
             if ui.small_button("Export file…").clicked()
                 && let Some(p) = crate::filedlg::FileDialog::new().add_filter("Workspace", &["json"]).set_file_name("rusty-air-sdr-workspace.json").save_file()
             {
-                msg = Some(serde_json::to_string_pretty(s).map_err(|e| e.to_string()).and_then(|t| rusty_air_sdr_store::util::write_atomic(&p, t.as_bytes()).map_err(|e| e.to_string())).map(|()| "Saved the file.".to_owned()));
+                msg = Some(serde_json::to_string_pretty(s).map_err(|e| e.to_string()).and_then(|t| crate::filedlg::written(&p, rusty_air_sdr_store::util::write_atomic(&p, t.as_bytes())).map_err(|e| e.to_string())).map(|()| "Saved the file.".to_owned()));
             }
         });
         if let Some(m) = msg {

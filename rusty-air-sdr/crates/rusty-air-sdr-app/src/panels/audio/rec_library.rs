@@ -104,8 +104,10 @@ const TIP_OPEN: &str = "Makes this recording the IQ file source, as File > Open 
 #[derive(Default)]
 struct Act {
     open: Option<PathBuf>,
-    /// A note was edited.
+    /// A note was edited, and its field was left.
     save: bool,
+    /// A letter of a note was typed.
+    typed: bool,
 }
 
 pub(super) struct LibraryPanel {
@@ -128,6 +130,16 @@ pub(super) struct LibraryPanel {
     seen: (u32, bool),
     /// The folder is the shared one, and the app may not read it yet (an older Android).
     closed: bool,
+    /// When the list was drawn last (egui's clock).
+    drawn: f64,
+    /// When `files` was looked at.
+    looked: f64,
+    files: (Option<std::time::SystemTime>, bool),
+}
+
+/// When a file came or went, and if a recording runs.
+fn files_now(dir: &str) -> (Option<std::time::SystemTime>, bool) {
+    (std::fs::metadata(dir).and_then(|m| m.modified()).ok(), crate::panels::busy::recording())
 }
 
 fn now_seen() -> (u32, bool) {
@@ -140,18 +152,35 @@ fn note_id(name: &str) -> egui::Id {
 
 impl LibraryPanel {
     pub(super) fn new(dir: Arc<Mutex<String>>) -> LibraryPanel {
-        LibraryPanel { dir, shown_dir: String::new(), rows: Vec::new(), search: String::new(), loaded: false, tags: Vec::new(), selected: None, opened: false, typing: false, notes: Default::default(), error: String::new(), seen: (0, false), closed: false }
+        LibraryPanel { dir, shown_dir: String::new(), rows: Vec::new(), search: String::new(), loaded: false, tags: Vec::new(), selected: None, opened: false, typing: false, notes: Default::default(), error: String::new(), seen: (0, false), closed: false, drawn: 0.0, looked: 0.0, files: (None, false) }
     }
 
     fn reload(&mut self) {
         self.shown_dir = self.dir.lock().map(|d| d.clone()).unwrap_or_default();
         self.rows = list_recordings(Path::new(&self.shown_dir));
         self.seen = now_seen();
+        self.files = files_now(&self.shown_dir);
         self.closed = self.seen.1 && std::fs::read_dir(&self.shown_dir).is_err();
         // a file that cannot be read now would be closed to the notes until the next start
         self.notes = if self.closed { Default::default() } else { rec_notes::load(Path::new(&self.shown_dir)) };
         self.loaded = true;
         self.read_tags();
+    }
+
+    /// New recordings come into the list by themselves: when it is opened again, and while it is open. The notes stay as they
+    /// are: one may be typed in now.
+    fn look_for_files(&mut self, now: f64) {
+        let again = now - self.drawn > 1.0;
+        self.drawn = now;
+        if !again && now - self.looked < 1.0 {
+            return;
+        }
+        self.looked = now;
+        let files = files_now(&self.shown_dir);
+        if again || files != self.files {
+            self.files = files;
+            self.rows = list_recordings(Path::new(&self.shown_dir));
+        }
     }
 
     /// The row of tags follows the saved notes, not each key: a new row above the list would move the field one types in.
@@ -166,14 +195,15 @@ impl LibraryPanel {
         words.iter().all(|w| lower.contains(w))
     }
 
-    /// The note of a recording; true when it was edited and has to be saved.
-    fn note_field(&mut self, ui: &mut Ui, r: &RecRow, width: f32) -> bool {
+    /// The note of a recording; `act` says when it has to be saved.
+    fn note_field(&mut self, ui: &mut Ui, r: &RecRow, width: f32, act: &mut Act) {
         let note = self.notes.entry(r.name.clone()).or_default();
         // the file name, not the place in the list: what comes above it must not take the focus away
         let id = note_id(&r.name);
         let e = ui.add(egui::TextEdit::singleline(note).id(id).desired_width(width).hint_text("note #tag"));
         e.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, format!("Note of {}", r.name)));
-        e.lost_focus()
+        act.save |= e.lost_focus();
+        act.typed |= e.changed();
     }
 
     fn table(&mut self, ui: &mut Ui, shown: &[RecRow]) -> Act {
@@ -206,7 +236,7 @@ impl LibraryPanel {
                     ui.label(rate_text(r));
                     ui.label(center_text(r));
                     ui.label(&r.mode);
-                    act.save |= self.note_field(ui, r, 160.0);
+                    self.note_field(ui, r, 160.0, &mut act);
                     ui.end_row();
                 }
             });
@@ -242,7 +272,7 @@ impl LibraryPanel {
                     ui.weak("Audio: play it with a music app.");
                 }
             });
-            act.save |= self.note_field(ui, r, ui.available_width());
+            self.note_field(ui, r, ui.available_width(), &mut act);
             // the last recording: what the tap opened is not left below the screen
             if std::mem::take(&mut self.opened) {
                 ui.scroll_to_rect(egui::Rect::from_min_max(egui::pos2(row.rect.left(), top), ui.min_rect().max), None);
@@ -292,6 +322,7 @@ impl Panel for LibraryPanel {
         if !self.loaded || dir_now != self.shown_dir || self.seen != now_seen() {
             self.reload();
         }
+        self.look_for_files(ui.input(|i| i.time));
         let phone = crate::widgets::sheet::phone(ui);
         if !phone {
             ui.set_min_width(640.0);
@@ -304,22 +335,25 @@ impl Panel for LibraryPanel {
             if ui.button("Open folder").on_hover_text("Open the recordings folder in the file manager").clicked() {
                 crate::widgets::codecs::reveal(ui.ctx(), Path::new(&self.shown_dir));
             }
-            ui.weak(&self.shown_dir);
+            ui.weak(crate::filedlg::folder_text(&self.shown_dir));
         });
         let search = ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search the file names and the notes").desired_width(300.0_f32.min(ui.available_width())));
         search.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Search the file names and the notes"));
-        if cfg!(target_os = "android") && earlier_line(ui) {
+        if crate::filedlg::own_files_only() && earlier_line(ui) {
             cx.requests.pick_file = true;
         }
+        if self.seen.1 {
+            crate::filedlg::access_line(ui);
+        }
         if self.closed {
-            ui.label("The app needs the storage access to read this folder.");
-            if ui.button("Allow the storage access…").clicked() {
-                crate::filedlg::ask_access();
-            }
             return;
         }
         if self.rows.is_empty() {
-            ui.weak("No recordings in this folder yet. Use Record IQ or Record audio, or put a SigMF or WAV file here.");
+            ui.weak(if crate::filedlg::own_files_only() {
+                "No recordings since the app was installed. Use Record IQ or Record audio."
+            } else {
+                "No recordings in this folder yet. Use Record IQ or Record audio, or put a SigMF or WAV file here."
+            });
             return;
         }
         let words: Vec<String> = self.search.to_lowercase().split_whitespace().map(str::to_owned).collect();
@@ -352,8 +386,11 @@ impl Panel for LibraryPanel {
             if crate::filedlg::moving().is_some() {
                 rec_notes::add(&mut self.notes, rec_notes::load(Path::new(&self.shown_dir)));
             }
-            self.error = rec_notes::save(Path::new(&self.shown_dir), &mut self.notes).err().unwrap_or_default();
+            self.error = rec_notes::result(rec_notes::save(Path::new(&self.shown_dir), &self.notes));
             self.read_tags();
+        } else if act.typed && crate::filedlg::moving().is_none() {
+            // each letter: Android can end the app while the field still has the keyboard
+            let _ = rec_notes::save(Path::new(&self.shown_dir), &self.notes);
         }
         if let Some(p) = act.open {
             cx.requests.open_file = Some(p.to_string_lossy().into_owned());

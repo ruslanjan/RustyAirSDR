@@ -168,9 +168,9 @@ impl Open {
 
     /// Close the file. After the error `r` it ends where the storage surely has it, and `r` is the one to tell.
     fn close(mut self, r: Result<(), String>) -> Result<(), Failed> {
-        // a file that is gone takes the last sound without an error
-        let r = match r.and_then(|()| self.watch.check_end().map_err(|e| e.to_string())) {
-            Ok(()) => self.wav.finish_file().map_err(|e| e.to_string()),
+        let r = match r {
+            // a file that is gone takes the last sound without an error
+            Ok(()) => self.wav.finish_file().map_err(|e| e.to_string()).and_then(|()| self.watch.check_end().map_err(|e| e.to_string())),
             Err(e) => {
                 self.wav.failed();
                 Err(e)

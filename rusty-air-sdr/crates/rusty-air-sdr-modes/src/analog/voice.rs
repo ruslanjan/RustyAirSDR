@@ -178,6 +178,45 @@ const AM_FADE_SAMPLES: usize = (FS * 0.010) as usize;
 // Covers the longest full-rate channel filter (771 taps at 2 kHz).
 const AM_HISTORY: usize = 1_024;
 
+/// Estimate the envelope's mean for gain control. Cascading 31 Hz poles
+/// rejects audio, but delays the estimate enough to miss the bottom of a
+/// fade. Extrapolate the last three stages to cancel the first two orders
+/// of lag (Taylor expansion of H^-9 about H=1, H being one pole).
+#[derive(Default)]
+struct FadeTracker {
+    stages: [f64; 11],
+    settled: usize,
+}
+
+impl FadeTracker {
+    fn correct(&mut self, envelope: f32, carrier: f32, audio: f32) -> f32 {
+        if !envelope.is_finite() {
+            return audio;
+        }
+        let mut v = f64::from(envelope);
+        for stage in &mut self.stages {
+            *stage += (std::f64::consts::TAU * 31.0 / f64::from(FS)) * (v - *stage);
+            v = *stage;
+        }
+        let s = &self.stages;
+        // A large discrepancy signals a step or dropout. Use the normal
+        // detector until the filters settle, then blend over 100 ms.
+        let fast = s[1] as f32;
+        if carrier < 1e-12 || fast > 2.0 * carrier || fast < 0.2 * carrier {
+            self.settled = 0;
+            return audio;
+        }
+        self.settled = self.settled.saturating_add(1);
+        let blend = ((self.settled as f32 / FS - 0.2) * 10.0).clamp(0.0, 1.0);
+        // Limit extrapolation against the first two stages and cap the
+        // extra gain at 2.5x. Keep the original slow carrier for DC removal.
+        let predicted = (55.0 * s[8] - 99.0 * s[9] + 45.0 * s[10]) as f32;
+        let level = predicted.clamp(0.6 * fast, 1.5 * fast).max(0.4 * carrier);
+        let tracked = ((envelope - carrier) / level).clamp(-2.0, 2.0);
+        audio + blend * (tracked - audio)
+    }
+}
+
 /// AM: 10 kHz channel, envelope, DC block, AGC; carrier lock from a PLL.
 /// AMSS (the station name in the phase of the carrier) is decoded when present.
 pub struct AmReceiver {
@@ -187,6 +226,7 @@ pub struct AmReceiver {
     narrow: Option<Narrow>,
     history: VecDeque<Complex32>,
     am: AmDemod,
+    fade: FadeTracker,
     dc: DcBlocker<f32>,
     agc: Agc,
     startup_samples: usize,
@@ -225,6 +265,7 @@ impl AmReceiver {
             narrow: narrow.then(|| Narrow::new(bw)),
             history: VecDeque::new(),
             am: AmDemod::new(FS),
+            fade: FadeTracker::default(),
             // the sound of a narrow channel is below bw / 2: keep most of it
             dc: DcBlocker::new(FS, (bw / 8.0).clamp(2.0, 30.0)),
             agc: Agc::new(FS, 0.5, 0.005, 0.5, 100.0),
@@ -244,6 +285,7 @@ impl AmReceiver {
         // detector and gain running, and prime just the new channel filter.
         let history = self.history.make_contiguous();
         if bw < AM_NARROW_BELOW {
+            self.fade = FadeTracker::default();
             let mut narrow = Narrow::new(bw);
             narrow.process(history, &mut self.buf);
             self.narrow = Some(narrow);
@@ -283,7 +325,11 @@ impl Receiver for AmReceiver {
         self.audio.clear();
         for &x in &self.buf {
             self.pll.process_complex(x);
-            let a = self.am.process_sample(x);
+            let mut a = self.am.process_sample(x);
+            // Preserve sub-audio modulation on very narrow channels.
+            if self.narrow.is_none() {
+                a = self.fade.correct(x.norm(), self.am.carrier(), a);
+            }
             let a = self.dc.process_sample(a);
             let mut audio = clean(self.agc.process_sample(a));
             if self.startup_samples < 2 * AM_FADE_SAMPLES {

@@ -12,6 +12,10 @@ use rusty_air_sdr_core::{Complex32, Error, ModeId, Param, Receiver, Result, RxOu
 use rusty_air_sdr_dsp::fir::lowpass_taps;
 use rusty_air_sdr_dsp::util::mean_power;
 use rusty_air_sdr_dsp::{Agc, ComplexFir, Nco, Sideband, SsbDemod};
+use std::collections::VecDeque;
+
+// Covers the 831-tap Weaver low-pass (250 Hz transition at 48 kHz).
+const SSB_HISTORY: usize = 1_024;
 
 const SSB_LOW: f32 = 200.0;
 const SSB_HIGH: f32 = 3_000.0;
@@ -47,6 +51,7 @@ pub struct SsbReceiver {
     mode: ModeId,
     cfg: Config,
     ssb: SsbDemod,
+    history: VecDeque<Complex32>,
     cw: Option<CwPath>,
     agc: Agc,
     meter: Meter,
@@ -81,10 +86,10 @@ impl SsbReceiver {
             cw_width_hz: cfg.cw_width_hz.clamp(100.0, 1_000.0),
             cw: cfg.cw,
         };
-        let (mode, sb) = if mode == crate::analog::LSB {
-            (crate::analog::LSB, Sideband::Lower)
+        let mode = if mode == crate::analog::LSB {
+            crate::analog::LSB
         } else {
-            (crate::analog::USB, Sideband::Upper)
+            crate::analog::USB
         };
         let cw = cfg.cw.then(|| {
             let half = 0.5 * cfg.cw_width_hz;
@@ -105,7 +110,8 @@ impl SsbReceiver {
         SsbReceiver {
             mode,
             cfg,
-            ssb: SsbDemod::new(FS, sb, cfg.low_hz, cfg.high_hz),
+            ssb: Self::voice(mode, cfg),
+            history: VecDeque::new(),
             cw,
             // CW keys on and off: a slower release, so the noise does not
             // rise in every gap between two elements.
@@ -117,6 +123,15 @@ impl SsbReceiver {
             meter: Meter::new(band),
             audio: Vec::new(),
         }
+    }
+
+    fn voice(mode: ModeId, cfg: Config) -> SsbDemod {
+        let sb = if mode == crate::analog::LSB {
+            Sideband::Lower
+        } else {
+            Sideband::Upper
+        };
+        SsbDemod::new(FS, sb, cfg.low_hz, cfg.high_hz)
     }
 }
 
@@ -139,6 +154,10 @@ impl Receiver for SsbReceiver {
                 self.audio.push((b * cw.bfo.next_sample()).re);
             }
         } else {
+            let recent = &iq[iq.len().saturating_sub(SSB_HISTORY)..];
+            let discard = (self.history.len() + recent.len()).saturating_sub(SSB_HISTORY);
+            self.history.drain(..discard);
+            self.history.extend(recent);
             self.ssb.process(iq, &mut self.audio);
             // The real output holds half the power of the complex pass band.
             self.meter.update(iq, 2.0 * mean_power(&self.audio));
@@ -229,8 +248,21 @@ impl Receiver for SsbReceiver {
             }
             _ => return Err(Error::Unsupported(format!("no setting \"{key}\""))),
         }
-        if c != self.cfg {
+        if c == self.cfg {
+            return Ok(());
+        }
+        if c.cw || self.cfg.cw {
             *self = SsbReceiver::build(self.mode, c);
+        } else {
+            if c.low_hz != self.cfg.low_hz || c.high_hz != self.cfg.high_hz {
+                // Only the pass band changes. Prime the new mixers and FIR
+                // with recent IQ and keep the audio AGC at its current gain.
+                self.ssb = Self::voice(self.mode, c);
+                self.ssb
+                    .process(self.history.make_contiguous(), &mut self.audio);
+                self.meter = Meter::new(c.high_hz - c.low_hz);
+            }
+            self.cfg = c;
         }
         Ok(())
     }

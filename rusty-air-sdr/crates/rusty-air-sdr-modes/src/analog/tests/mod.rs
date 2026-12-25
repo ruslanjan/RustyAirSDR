@@ -392,6 +392,60 @@ fn am_bandwidth_drag_keeps_playing() {
 }
 
 #[test]
+fn am_flat_fades_keep_the_tone_level_steady() {
+    for fade_hz in [1.0, 2.0] {
+        let iq: Vec<_> = (0..144_000)
+            .map(|i| {
+                let phase = std::f64::consts::TAU * i as f64 / 48_000.0;
+                let carrier = 0.005 * (1.0 + 0.75 * (fade_hz * phase).sin());
+                Complex32::new((carrier * (1.0 + 0.6 * (1000.0 * phase).cos())) as f32, 0.0)
+            })
+            .collect();
+        let audio = run(&mut AmReceiver::new(), &iq, 997).audio;
+        let mut min = f32::MAX;
+        let mut max = 0.0_f32;
+        for block in audio[48_000..].chunks_exact(480) {
+            let tone = tone_amplitude(block, 48_000.0, 1000.0);
+            min = min.min(tone);
+            max = max.max(tone);
+            assert!(block.iter().all(|v| v.abs() < 1.0));
+        }
+        let variation = 20.0 * (max / min).log10();
+        assert!(
+            min > 0.3 && variation < 2.0,
+            "{fade_hz} Hz fade, {min}..{max}, {variation} dB"
+        );
+    }
+}
+
+#[test]
+fn ssb_cut_drag_keeps_playing() {
+    for (mode, sign) in [(USB, 1.0), (LSB, -1.0)] {
+        let mut rx = SsbReceiver::new(mode);
+        let iq: Vec<_> = (0..480)
+            .map(|i| Complex32::from_polar(0.005, sign * std::f32::consts::TAU * i as f32 / 48.0))
+            .collect();
+        for _ in 0..100 {
+            run(&mut rx, &iq, 480);
+        }
+        for i in 0..100 {
+            rx.set_param("high_cut_hz", &(2500 + 5 * i).to_string())
+                .unwrap();
+            rx.set_param("low_cut_hz", &(100 + i).to_string()).unwrap();
+            let audio = run(&mut rx, &iq, 61).audio;
+            assert!(
+                audio.iter().all(|v| v.abs() < 1.0),
+                "{mode:?} clipped at {i}"
+            );
+            for cycle in audio.chunks_exact(48) {
+                let tone = tone_amplitude(cycle, 48_000.0, 1000.0);
+                assert!(tone > 0.4 && tone < 0.6, "{mode:?} edit {i}, tone {tone}");
+            }
+        }
+    }
+}
+
+#[test]
 fn am_carrier_tracking_keeps_bass_distortion_low() {
     // A 90% modulated tone on carriers 60 dB apart. Let the gain settle
     // before measuring a whole number of periods.

@@ -59,7 +59,11 @@ fn hf_quick_tuning_keeps_the_station_and_coarse_step() {
     app.s.tune_step = 5_000.0;
     app.s.center = 7_100_000.0;
     app.s.offset = 137.0;
+    // The radio has settled 3 Hz above the requested centre.
+    app.sent.center = Some(app.s.center);
     app.snap = Arc::new(Snapshot {
+        running: true,
+        center: 7_100_003.0,
         mode: Some(app.s.mode),
         params: vec![
             rusty_air_sdr_core::Param::float("low_cut_hz", "Low cut", 150.0, 0.0, 1000.0),
@@ -76,7 +80,7 @@ fn hf_quick_tuning_keeps_the_station_and_coarse_step() {
     h.get_by_label("+10 Hz").click();
     h.run();
     assert_eq!(h.state().0.s.offset, 147.0);
-    for (value, text) in [(7_100_147.0, "7100148"), (2700.0, "2450")] {
+    for (value, text) in [(7_100_150.0, "7100151"), (2700.0, "2450")] {
         let field = h.get_by(|n| n.role() == egui::accesskit::Role::SpinButton && n.numeric_value() == Some(value));
         assert!(field.rect().height() >= 44.0 && field.rect().right() <= PHONE.x);
         field.click();

@@ -30,7 +30,7 @@ impl RustyAirSdrApp {
             let up = ui.button("+10 Hz").clicked();
             if down || up || edited {
                 let target = if down { dial - 10.0 } else if up { dial + 10.0 } else { hz };
-                self.tune_to(target.max(0.0), false);
+                self.tune_to_in_band(target.max(0.0), false, band);
             }
 
             if self.mobile.on {

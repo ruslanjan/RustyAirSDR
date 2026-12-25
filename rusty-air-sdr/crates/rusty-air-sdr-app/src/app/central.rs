@@ -194,13 +194,21 @@ impl RustyAirSdrApp {
     /// app: inside the band only the channel moves, else the radio centre
     /// goes there. `snap`: round to the tuning step.
     pub(super) fn tune_to(&mut self, target: Hz, snap: bool) {
+        let mut band = self.band();
+        if self.can_retune() && self.s.center.is_finite() && self.s.center > 0.0 {
+            band.center = self.s.center;
+        }
+        self.tune_to_in_band(target, snap, band);
+    }
+
+    /// Use the same centre for the dial and the offset. A radio may settle
+    /// a few Hz away from the requested centre.
+    fn tune_to_in_band(&mut self, target: Hz, snap: bool, band: Band) {
         if !target.is_finite() {
             return;
         }
-        let band = self.band();
-        let center = if self.can_retune() && self.s.center.is_finite() && self.s.center > 0.0 { self.s.center } else { band.center };
         let step = if snap { self.s.step() } else { 0.0 };
-        match tune_plan(target, center, band.rate, self.can_retune()) {
+        match tune_plan(target, band.center, band.rate, self.can_retune()) {
             TunePlan::Offset(o) => {
                 let half = band.rate / 2.0;
                 self.s.offset = snap_offset(o, step).clamp(-half, half);

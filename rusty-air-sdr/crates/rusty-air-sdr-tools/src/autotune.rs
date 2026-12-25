@@ -160,8 +160,24 @@ fn nfm(x: &[Complex32]) -> Option<Fit> {
         .collect();
     // Adjacent voice samples correlate. Phase noise on a steady carrier
     // can have a large apparent deviation but lacks this correlation.
+    let variance = f.iter().map(|v| v * v).sum::<f64>();
     let adjacent = f.windows(2).map(|w| w[0] * w[1]).sum::<f64>();
-    if adjacent <= 0.25 * f.iter().map(|v| v * v).sum::<f64>() {
+    if adjacent <= 0.25 * variance {
+        return None;
+    }
+    // Two steady carriers beat together. Their apparent deviation tracks
+    // the envelope at the middle of each five-sample phase measurement.
+    // Ignore tiny level changes from filtering a real FM signal.
+    let mut cross = 0.0;
+    let mut envelope = 0.0;
+    for (b, &swing) in y.chunks_exact(5).zip(&f) {
+        let change = b[2].norm() as f64 - level;
+        cross += change * swing;
+        envelope += change * change;
+    }
+    if envelope > (0.03 * level).powi(2) * f.len() as f64
+        && cross.abs() > 0.65 * (envelope * variance).sqrt()
+    {
         return None;
     }
     f.iter_mut().for_each(|x| *x = x.abs());
@@ -395,6 +411,33 @@ mod tests {
         ] {
             let iq = make(RATE as f64, 0.5, &[station.clone(), station2], 0.02, 37);
             assert!(measure(ModeId("am"), &iq).is_none());
+        }
+    }
+
+    #[test]
+    fn nfm_rejects_beating_carriers_but_measures_modulated_voice_channels() {
+        for hz in [1200.0, 1500.0, 1800.0] {
+            let iq: Vec<_> = (0..RATE / 2)
+                .map(|i| {
+                    let t = TAU * i as f64 / RATE as f64;
+                    Complex32::new(0.25, 0.0) + Complex32::from_polar(1.0, (hz * t) as f32)
+                })
+                .collect();
+            assert!(measure(ModeId("nfm"), &iq).is_none(), "beat at {hz} Hz");
+        }
+        let mut width = 0.0;
+        for deviation in [1500.0, 2500.0, 4000.0] {
+            let iq: Vec<_> = (0..RATE / 2)
+                .map(|i| {
+                    let t = TAU * i as f64 / RATE as f64;
+                    let phase = 312.46 * t + deviation / 750.0 * (750.0 * t).sin();
+                    Complex32::from_polar(1.0, phase as f32)
+                })
+                .collect();
+            let fit = measure(ModeId("nfm"), &iq).unwrap();
+            assert!((fit.correction_hz - 312.46).abs() <= 1.0);
+            assert!(fit.filter_hz > width);
+            width = fit.filter_hz;
         }
     }
 

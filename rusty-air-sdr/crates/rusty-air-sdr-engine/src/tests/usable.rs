@@ -109,3 +109,21 @@ fn the_edges_go_with_the_shift_the_converter_the_rate_and_the_source() {
     let s = wait_for(&e, 10.0, |s| s.usable.is_none() && !s.spectrum.is_empty());
     assert!(s.controls.is_some());
 }
+
+#[test]
+fn auto_rate_warning_uses_the_asymmetric_passband() {
+    let (mut f, _) = factories(tone_src(0.0), 0, None);
+    f.rate_follows_mode = |_| true;
+    f.open_source = Box::new(|_, _| {
+        let c = FakeCfg { rate: 768_000.0, ..tone_src(0.0) };
+        Ok(Box::new(Filtered { inner: FakeSource { c, n: 0, center: 100e6 }, tells: true }) as Box<dyn Source>)
+    });
+    let mut c = cfg(ModeId("fm"), 180_000.0, false);
+    c.source = device("airspyhf");
+    let e = Engine::spawn_with(c, true, f);
+    let s = wait_for(&e, 5.0, |s| s.usable.is_some() && s.offset == 180_000.0);
+    assert!(s.rate_note.is_none());
+    assert!(e.send(Command::SetOffset(-180_000.0)));
+    let s = wait_for(&e, 5.0, |s| s.offset == -180_000.0);
+    assert!(s.rate_note.as_deref().is_some_and(|n| n.contains("537.6 kHz")));
+}

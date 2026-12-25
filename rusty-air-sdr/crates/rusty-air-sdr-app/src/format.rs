@@ -132,13 +132,23 @@ pub fn mode_band(mode: ModeId) -> (Hz, Hz) {
 /// setting gives the width, `low_cut_hz` / `high_cut_hz` give a sideband.
 /// Without them it is [`mode_band`].
 pub fn channel_band(mode: ModeId, params: &[rusty_air_sdr_core::Param]) -> (Hz, Hz) {
+    preview_band(mode, params, None)
+}
+
+pub fn filter_control(key: &str) -> bool {
+    matches!(key, "bandwidth_khz" | "bandwidth_hz" | "low_cut_hz" | "high_cut_hz")
+}
+
+pub fn preview_band(mode: ModeId, params: &[rusty_air_sdr_core::Param], edit: Option<(&str, f64)>) -> (Hz, Hz) {
     let (lo, hi) = mode_band(mode);
-    let num = |key: &str| params.iter().find(|p| p.key == key).and_then(|p| p.value.trim().parse::<f64>().ok()).filter(|v| v.is_finite());
-    if let Some(khz) = num("bandwidth_khz").filter(|v| *v > 0.0) {
+    let num = |key: &str| edit.filter(|(k, _)| *k == key).map(|(_, v)| v)
+        .or_else(|| params.iter().find(|p| p.key == key).and_then(|p| p.value.trim().parse::<f64>().ok()))
+        .filter(|v| v.is_finite());
+    if let Some(khz) = num("bandwidth_khz").or_else(|| num("bandwidth_hz").map(|v| v / 1000.0)).filter(|v| *v > 0.0) {
         let c = (lo + hi) / 2.0;
         return (c - khz * 500.0, c + khz * 500.0);
     }
-    if let Some(high) = num("high_cut_hz").filter(|v| *v > 0.0) {
+    if let Some(high) = num("high_cut_hz").filter(|v| *v >= 1.0) {
         let low = num("low_cut_hz").unwrap_or(0.0).clamp(0.0, high - 1.0);
         return if hi <= 0.0 { (-high, -low) } else { (low, high) };
     }

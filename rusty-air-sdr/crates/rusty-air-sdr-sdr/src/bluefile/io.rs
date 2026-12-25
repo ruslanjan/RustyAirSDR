@@ -290,6 +290,10 @@ impl Source for BlueFileSource {
     fn set_center_frequency(&mut self, _f: Hz) -> Result<Hz> {
         Ok(self.center) // a file cannot retune
     }
+    fn gain_control(&self) -> Option<rusty_air_sdr_core::GainControl> {
+        Some(rusty_air_sdr_core::GainControl::fixed())
+    }
+
     fn set_gain(&mut self, _db: Option<f32>) -> Result<()> {
         Ok(())
     }

@@ -115,11 +115,20 @@ impl Source for LimeSource {
         Ok(f)
     }
 
+    fn gain_control(&self) -> Option<rusty_air_sdr_core::GainControl> {
+        let value = gain::overall(self.gain_db) as f32;
+        Some(rusty_air_sdr_core::GainControl {
+            auto: false,
+            ..rusty_air_sdr_core::GainControl::db(0.0, gain::MAX_DB as f32, 1.0, Some(value))
+        })
+    }
+
     /// dB, 0..73, split by LimeSuite over LNA, TIA and PGA; None = 40 dB
     /// (the LimeSDR has no AGC of its own).
     fn set_gain(&mut self, db: Option<f32>) -> Result<()> {
+        let before = self.gain_db;
         self.gain_db = db.map_or(gain::DEFAULT_DB, f64::from);
-        self.apply_gain()
+        self.apply_gain().inspect_err(|_| self.gain_db = before)
     }
 
     fn gain_stages(&self) -> Vec<GainStage> {

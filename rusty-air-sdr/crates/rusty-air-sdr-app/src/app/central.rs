@@ -122,8 +122,34 @@ pub(super) struct Geom {
 
 impl RustyAirSdrApp {
     /// The view of the frequency axis (zoom of the settings, pan of this run).
-    fn view(&self, band: Band) -> FreqView {
-        FreqView { zoom: self.s.zoom, pan: self.view_pan }.clamped(band, self.view_limit())
+    fn view(&mut self, band: Band) -> FreqView {
+        let requested = FreqView { zoom: self.s.zoom, pan: self.view_pan };
+        let bins = self.snap.spectrum.len();
+        let limit = self.view_limit();
+        if self.auto_view != Some(requested) {
+            self.auto_view = None;
+            return requested.clamped(band, limit);
+        }
+        // Centre on the physical passband, which can be offset by Tune beside.
+        // Only trim known receivers. A recording or network feed can already
+        // have been filtered and cropped upstream.
+        let mut view = FreqView::default();
+        if bins > 0 && let Some(source) = &self.sent.source {
+            let usable = *self.usable_fraction.get_or_insert_with(|| {
+                let profile = rusty_air_sdr_scan::fastscan::radio_for_source(source);
+                if matches!(profile.id.as_str(), "generic" | "bandsim") { 1.0 } else { profile.usable_frac }
+            });
+            if let Some((lo, hi)) = self.snap.usable.filter(|(lo, hi)| hi > lo) {
+                view = FreqView { zoom: (band.rate / (hi - lo)) as f32, pan: (hi + lo) / 2.0 }.clamped(band, limit);
+            } else if usable < 1.0 || self.snap.dc_shift != 0.0 {
+                let half = band.rate / 2.0;
+                let lo = (-self.snap.dc_shift - half * usable).max(-half);
+                let hi = (-self.snap.dc_shift + half * usable).min(half);
+                view = FreqView { zoom: (band.rate / (hi - lo)) as f32, pan: (hi + lo) / 2.0 }.clamped(band, limit);
+            }
+        }
+        self.auto_view = Some(view);
+        view
     }
 
     /// The highest zoom that the user can choose now (1 without a spectrum).
@@ -285,6 +311,7 @@ impl RustyAirSdrApp {
         let live = snap.running && !snap.failed;
         let max_zoom = self.view_limit();
         if n > 0 && let Some(z) = self.zoom_option.take() {
+            self.auto_view = None;
             self.s.zoom = z;
         }
         // a new channel that is not on the screen: bring the view to it
@@ -343,6 +370,18 @@ impl RustyAirSdrApp {
                     self.geom.inner = out.inner;
                 }
                 shade_no_signal(ui.painter(), out.response.rect, axis, data, snap.dc_shift, true);
+                if self.live_filter().is_some() {
+                    let (lo, hi) = self.channel_band();
+                    let rect = out.response.rect;
+                    let painter = ui.painter_at(rect);
+                    let channel = band.center + self.s.offset;
+                    for edge in [lo, hi] {
+                        painter.vline(axis.x(channel + edge), rect.y_range(), Stroke::new(1.5, Color32::LIGHT_BLUE));
+                    }
+                    // Also readable when the passband is narrower than one pixel.
+                    painter.text(rect.left_bottom() + vec2(8.0, -6.0), egui::Align2::LEFT_BOTTOM,
+                        format!("Filter  {}", hz_text(hi - lo)), egui::FontId::monospace(13.0), Color32::LIGHT_BLUE);
+                }
                 self.plot_overlays(&ui.painter_at(out.response.rect), out.response.rect, axis);
                 if self.s.faint_marks
                     && let Some(f) = snap.faint.as_deref()

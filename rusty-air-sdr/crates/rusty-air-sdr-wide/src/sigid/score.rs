@@ -451,12 +451,23 @@ pub(super) fn calibrate(r: &mut IdResult) {
     }
     let s1 = r.cands[0].score;
     let s2 = r.cands.get(1).map_or(0.0, |c| c.score);
+    // A continuous carrier alone cannot distinguish services. The FM
+    // fallback on one steady tone could make Weather fax "likely" just
+    // because the other rows expect several tones. Keep the suggestions
+    // for decoder verification. A known radio artefact has no mode.
+    let f = &r.f;
+    let carrier_only = matches!(f.module, Mod::Carrier | Mod::Fm | Mod::Am)
+        && f.obw_hz < 400.0
+        && f.duty >= 0.97
+        && !f.keyed
+        && f.tones <= 1
+        && f.sym_rate == 0.0;
     let mut sum = 0.0;
     for (i, c) in r.cands.iter_mut().enumerate() {
         let z = B0 + B1 * c.score / 100.0 - B2 * (s1 - c.score) / 100.0
             + if i == 0 { B3 * (s1 - s2) / 100.0 } else { 0.0 };
         c.confidence = 1.0 / (1.0 + (-z).exp());
-        if c.source == 2 {
+        if c.source == 2 || (carrier_only && c.mode.is_some()) {
             c.confidence = c.confidence.min(0.2);
         }
         sum += c.confidence;
@@ -465,6 +476,9 @@ pub(super) fn calibrate(r: &mut IdResult) {
         r.cands.iter_mut().for_each(|c| c.confidence /= sum);
     }
     let t = &r.cands[0];
+    if carrier_only && t.mode.is_some() {
+        return;
+    }
     let p2 = r.cands.get(1).map_or(0.0, |c| c.confidence);
     let tied: f64 = r
         .cands

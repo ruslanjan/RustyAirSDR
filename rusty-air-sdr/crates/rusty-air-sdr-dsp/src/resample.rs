@@ -243,10 +243,18 @@ impl<S: Sample> Polyphase<S> {
         let n = PHASES * k + 1;
         let proto = design_lowpass(cutoff / PHASES as f64, n, win, PHASES as f64);
         let mut bank = vec![0.0f32; (PHASES + 1) * k];
-        for ph in 0..=PHASES {
-            for j in 0..k {
-                let idx = j * PHASES + ph;
-                bank[ph * k + j] = proto.get(idx).copied().unwrap_or(0.0);
+        for (ph, row) in bank.chunks_exact_mut(k).enumerate() {
+            for (j, tap) in row.iter_mut().enumerate() {
+                *tap = proto[j * PHASES + ph];
+            }
+            // The prototype has unity gain on average. Each phase needs
+            // it too, or a steady carrier acquires amplitude modulation
+            // as the fractional delay advances.
+            let sum: f64 = row.iter().map(|&v| f64::from(v)).sum();
+            if sum.abs() > 1e-12 {
+                for tap in row {
+                    *tap = (f64::from(*tap) / sum) as f32;
+                }
             }
         }
         Polyphase {
@@ -401,6 +409,21 @@ mod tests {
         assert_eq!(ya.len(), yb.len());
         for (p, q) in ya.iter().zip(&yb) {
             assert!((p - q).norm() < 1e-5);
+        }
+    }
+
+    #[test]
+    fn fractional_phases_do_not_modulate_a_centered_carrier() {
+        // The radio's carrier is at DC after tuning. A gain change with
+        // fractional phase becomes an audible tone in the AM envelope.
+        for rate in [2.048e6, 2.56e6] {
+            let mut r = Resampler::new(rate, 48e3);
+            let carrier = vec![Complex32::new(1.0, 0.0); 96_000];
+            let y = run(&mut r, &carrier, 4099);
+            let tail = &y[200..];
+            let lo = tail.iter().map(|v| v.re).fold(f32::INFINITY, f32::min);
+            let hi = tail.iter().map(|v| v.re).fold(f32::NEG_INFINITY, f32::max);
+            assert!(hi - lo < 2e-6, "{rate} Hz: envelope {lo}..{hi}");
         }
     }
 

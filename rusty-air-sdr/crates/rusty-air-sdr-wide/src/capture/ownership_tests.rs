@@ -263,6 +263,60 @@ fn a_retune_keeps_the_frequency_or_ends_the_request() {
 }
 
 #[test]
+fn a_span_request_is_bound_to_the_click_even_before_the_first_block() {
+    for job in [Job::All { max_n: 4 }, Job::One { lo_hz: 0.0, hi_hz: 0.0 }] {
+        let cap = Capture::new();
+        cap.start(job, 0.5, Some(CENTER));
+        feed(
+            &mut cap.tap(),
+            &[Complex32::default(); 128],
+            &tuning(CENTER + 1e6, 250e3),
+            128,
+        );
+        assert!(matches!(cap.state(), CaptureState::Failed(Failure::Retuned)));
+    }
+}
+
+#[test]
+fn a_wrapped_carrier_does_not_take_the_last_place_in_identify_all() {
+    let rate = 250e3;
+    let mut t = tuning(CENTER, rate);
+    t.dc_shift = 40e3; // only up to +85 kHz is real
+    let mut x = tone(80_000, rate, 100e3);
+    for (v, weaker) in x.iter_mut().zip(tone(80_000, rate, -40e3)) {
+        *v += weaker * 0.25;
+    }
+    let cap = Capture::new();
+    cap.start(Job::All { max_n: 1 }, 0.3, Some(CENTER));
+    feed(&mut cap.tap(), &x, &t, 4096);
+    let r = wait_done(&cap);
+    assert_eq!(r.found.len(), 1);
+    assert!((r.found[0].0.centre_hz + 40e3).abs() < 1e3);
+}
+
+#[test]
+fn the_tuned_channel_ignores_a_stronger_carrier_beyond_the_valid_edge() {
+    let rate = 1e6;
+    for side in [-1.0, 1.0] {
+        let mut t = tuning(CENTER, rate);
+        t.dc_shift = side * 100e3;
+        let mut x = tone(650_000, rate, side * 402e3);
+        let hz = side * 398e3;
+        for (v, weaker) in x.iter_mut().zip(tone(650_000, rate, hz)) {
+            *v += weaker * 0.25;
+        }
+        let cap = Capture::new();
+        cap.start(Job::At { hz, width_hz: 12.5e3 }, 0.6, Some(CENTER));
+        feed(&mut cap.tap(), &x, &t, 4096);
+        let r = wait_done(&cap);
+        let (reg, id) = &r.found[0];
+        assert!(id.f.valid && (id.f.centre_hz - hz).abs() < 500.0, "{reg:?} {}", id.headline);
+        let (lo, hi) = t.valid_span();
+        assert!(reg.lo_hz >= lo && reg.hi_hz <= hi, "{reg:?}");
+    }
+}
+
+#[test]
 fn one_signal_gets_its_seconds_at_a_wide_rate() {
     // 10 MS/s: the whole span holds 0.42 s; one narrow signal gets all 2 s
     let (want, got, keep) = plan_seconds(

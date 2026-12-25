@@ -340,6 +340,11 @@ impl Source for FobosSource {
         self.tune(f)
     }
 
+    fn gain_control(&self) -> Option<rusty_air_sdr_core::GainControl> {
+        let value = self.agc.is_none().then(|| self.gain_db());
+        Some(rusty_air_sdr_core::GainControl::db(0.0, super::GAIN_MAX_DB, 1.0, value))
+    }
+
     fn set_gain(&mut self, db: Option<f32>) -> Result<()> {
         match db {
             None => {
@@ -347,9 +352,10 @@ impl Source for FobosSource {
                 Ok(())
             }
             Some(d) => {
-                self.agc = None;
                 let (l, v) = super::split_gain(d);
-                self.set_lna_vga(l, v)
+                self.set_lna_vga(l, v)?;
+                self.agc = None;
+                Ok(())
             }
         }
     }

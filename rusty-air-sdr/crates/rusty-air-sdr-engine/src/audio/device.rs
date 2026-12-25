@@ -255,6 +255,16 @@ fn lost(e: cpal::ErrorKind) -> bool {
     matches!(e, K::DeviceNotAvailable | K::StreamInvalidated | K::HostUnavailable)
 }
 
+/// A mix or a resampled peak can exceed full scale. Keep its headroom
+/// until after the volume control and any stereo-to-mono conversion.
+fn output_sample(v: f32, gain: f32) -> f32 {
+    if v.is_finite() {
+        (v * gain).clamp(-1.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
 fn stream<T: SizedSample + FromSample<f32>>(
     dev: &cpal::Device,
     config: cpal::StreamConfig,
@@ -269,7 +279,6 @@ fn stream<T: SizedSample + FromSample<f32>>(
             let g = ctl.gain();
             let mut out = data.chunks_mut(channels);
             for ([l, r], frame) in rx.take(out.len()).zip(&mut out) {
-                let (l, r) = (l * g, r * g);
                 for (i, s) in frame.iter_mut().enumerate() {
                     let v = match (channels, i) {
                         (1, _) => 0.5 * (l + r),
@@ -277,7 +286,7 @@ fn stream<T: SizedSample + FromSample<f32>>(
                         (_, 1) => r,
                         _ => 0.0,
                     };
-                    *s = T::from_sample(v);
+                    *s = T::from_sample(output_sample(v, g));
                 }
             }
             // underrun: silence
@@ -298,8 +307,17 @@ fn stream<T: SizedSample + FromSample<f32>>(
 
 #[cfg(test)]
 mod tests {
-    use super::{lost, media_output};
+    use super::{lost, media_output, output_sample};
     use cpal::{DeviceType as D, InterfaceType as I};
+
+    #[test]
+    fn output_limits_peaks_after_volume() {
+        assert_eq!(output_sample(1.5, 0.5), 0.75);
+        assert_eq!(output_sample(-1.5, 0.5), -0.75);
+        assert_eq!(output_sample(1.5, 1.0), 1.0);
+        assert_eq!(output_sample(-1.5, 1.0), -1.0);
+        assert_eq!(output_sample(f32::NAN, 1.0), 0.0);
+    }
 
     #[test]
     fn only_an_output_that_is_gone_opens_again() {

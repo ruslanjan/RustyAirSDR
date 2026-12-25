@@ -90,11 +90,31 @@ fn radio_settings_send_their_commands() {
 type TunerState = (Settings, TunerUi, Vec<Command>);
 
 #[test]
+fn tuner_reports_actual_rtl_rate_and_usable_bandwidth() {
+    let active = rusty_air_sdr_core::SourceKind::RtlUsb { index: 0 };
+    let mut snap = snap_rtl();
+    snap.running = true;
+    snap.sample_rate = 2.4e6;
+    snap.asked_rate = 2.0e6;
+    let mut h = Harness::builder().with_size(egui::vec2(320.0, 300.0)).build_ui_state(
+        move |ui, (s, _, out): &mut TunerState| rate_row(ui, s, &snap, Some(&active), out),
+        (Settings::default(), TunerUi::default(), Vec::new()),
+    );
+    h.run();
+    h.get_by_label("Live 2.4 Msps · 1.8 MHz usable");
+    combo(&h, "Auto (2.4 Msps)").click();
+    h.run();
+    h.get_by_label("1.024 Msps · 768 kHz usable").click();
+    h.run();
+    assert!(matches!(h.state().2.last(), Some(Command::SetSampleRate(Some(r))) if *r == 1.024e6));
+}
+
+#[test]
 fn tuner_rate_and_second_mode() {
     let snap = snap_rtl();
     let mut h = Harness::builder().with_size(egui::vec2(420.0, 500.0)).build_ui_state(
         move |ui, (s, t, out): &mut TunerState| {
-            rate_row(ui, s, &snap, out);
+            rate_row(ui, s, &snap, None, out);
             second_mode(ui, s, &snap, t, out);
         },
         (Settings::default(), TunerUi::default(), Vec::new()),
@@ -241,7 +261,7 @@ fn manual_rate_and_fit_check() {
 
     let snap = snap_rtl();
     let mut h = Harness::builder().with_size(egui::vec2(420.0, 300.0)).build_ui_state(
-        move |ui, (s, _t, out): &mut TunerState| rate_row(ui, s, &snap, out),
+        move |ui, (s, _t, out): &mut TunerState| rate_row(ui, s, &snap, None, out),
         (Settings::default(), TunerUi::default(), Vec::new()),
     );
     h.run();

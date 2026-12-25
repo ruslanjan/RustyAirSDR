@@ -146,7 +146,7 @@ impl ZoomSpectrum {
             let p = v.norm_sqr() * self.norm;
             let p = if p.is_finite() { p } else { 0.0 };
             let i = (k + half) % n;
-            if self.have_avg {
+            if self.have_avg && self.alpha < 1.0 {
                 self.avg[i] += self.alpha * (p - self.avg[i]);
             } else {
                 self.avg[i] = p;

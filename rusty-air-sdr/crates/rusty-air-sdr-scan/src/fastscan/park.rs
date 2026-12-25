@@ -57,6 +57,8 @@ pub enum Capture {
         /// The centre and rate of `samples`.
         centre_hz: f64,
         rate_hz: f64,
+        /// The radio was tuned this far below the centre of these samples.
+        dc_shift: f64,
         samples: Vec<Complex32>,
     },
     /// A hit that is not named this time, and why.
@@ -140,6 +142,8 @@ struct IdNow {
 #[derive(Debug, Default)]
 pub struct Park {
     pub cfg: ParkConfig,
+    /// The shift of this dwell, reset with the capture on any change.
+    pub(super) dc_shift: f64,
     /// Frequencies already sent to the identifier.
     asked: Vec<f64>,
     /// Identification now.
@@ -176,18 +180,22 @@ impl Park {
         if let Some(id) = self.id.as_mut() {
             id.buf.extend_from_slice(x);
             let want = (id_seconds(rate_hz) * rate_hz) as usize;
-            if id.buf.len() < want && now - id.since <= ID_TIMEOUT_S {
-                return (out, true);
-            }
-            let mut id = self.id.take().expect("set");
-            id.buf.truncate(want);
-            self.mark_asked(id.freq_hz);
-            let (session, hit, freq_hz) = (self.session, id.hit, id.freq_hz);
-            if id.buf.len() >= want / 2 {
-                out.push(Capture::Identify { session, hit, freq_hz, bw_hz: id.bw_hz, centre_hz, rate_hz, samples: id.buf });
-            } else {
-                let why = format!("only {:.2} s of samples in {ID_TIMEOUT_S} s", id.buf.len() as f64 / rate_hz);
-                out.push(Capture::NotIdentified { session, hit, freq_hz, why });
+            // Still process recording events while collecting. The first
+            // block contains the only Start event for a continuous hit.
+            if id.buf.len() >= want || now - id.since > ID_TIMEOUT_S {
+                let mut id = self.id.take().expect("set");
+                id.buf.truncate(want);
+                self.mark_asked(id.freq_hz);
+                let (session, hit, freq_hz) = (self.session, id.hit, id.freq_hz);
+                if id.buf.len() >= want / 2 {
+                    out.push(Capture::Identify {
+                        session, hit, freq_hz, bw_hz: id.bw_hz, centre_hz, rate_hz,
+                        dc_shift: self.dc_shift, samples: id.buf,
+                    });
+                } else {
+                    let why = format!("only {:.2} s of samples in {ID_TIMEOUT_S} s", id.buf.len() as f64 / rate_hz);
+                    out.push(Capture::NotIdentified { session, hit, freq_hz, why });
+                }
             }
         }
         if self.cfg.record {
@@ -342,6 +350,24 @@ mod tests {
         // the same signal again: no new identification
         let (c, stay) = p.after_step(&[HitEvent::Start(hit(2, 446.001e6))], &[], &x, 446.01e6, rate, 2.0);
         assert!(!stay && c.is_empty());
+    }
+
+    #[test]
+    fn recording_and_identifying_start_on_the_same_block() {
+        let mut p = Park::new(ParkConfig { identify: true, record: true, ..ParkConfig::default() });
+        let rate = 100_000.0;
+        let x = vec![Complex32::new(0.1, 0.0); 20_000];
+        let (c, stay) = p.after_step(&[HitEvent::Start(hit(7, 100e6))], &[], &x, 100e6, rate, 0.0);
+        assert!(stay);
+        assert!(matches!(&c[..], [Capture::RecordStart { hit: 7, .. }, Capture::RecordChunk { hit: 7, .. }]));
+        let mut named = false;
+        for i in 1..10 {
+            let (c, _) = p.after_step(&[], &[], &x, 100e6, rate, i as f64 * 0.2);
+            named |= c.iter().any(|c| matches!(c, Capture::Identify { hit: 7, .. }));
+            assert!(c.iter().any(|c| matches!(c, Capture::RecordChunk { hit: 7, .. })));
+        }
+        assert!(named);
+        assert_eq!(p.stop(), vec![Capture::RecordEnd { hit: 7 }]);
     }
 
     #[test]

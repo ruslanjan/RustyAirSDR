@@ -97,7 +97,8 @@ impl Worker {
         }
         let mut frames = std::mem::take(&mut self.audio_frames);
         frames.clear();
-        frames.extend(self.mix.frames.drain(..n).map(|f| f.map(|v| v.clamp(-1.0, 1.0))));
+        // Keep the floating-point sum. The device limits it after volume.
+        frames.extend(self.mix.frames.drain(..n));
         self.move_places(|at| at.saturating_sub(n));
         if let Some(c) = self.cleanup.as_mut() {
             c.process(frames.as_flattened_mut());

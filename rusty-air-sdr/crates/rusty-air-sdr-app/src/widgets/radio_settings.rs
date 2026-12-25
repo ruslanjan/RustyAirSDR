@@ -76,7 +76,7 @@ pub fn radio_settings(ui: &mut Ui, s: &mut Settings, snap: &Snapshot, r: &mut Ra
     } else {
         ui.weak(AMBER_NOT_RTL);
     }
-    ui.checkbox(&mut s.gain_auto, "Tuner AGC")
+    ui.add_enabled(s.gain_range().auto, egui::Checkbox::new(&mut s.gain_auto, "Tuner AGC"))
         .on_hover_text("The tuner sets its own gain (the Gain section shows it as Radio AGC). Off: the gain of the Gain section.");
     ui.separator();
     converter_part(ui, &mut s.radio.converter, s.center + s.offset);

@@ -200,6 +200,14 @@ impl Source for SoundCardSource {
     }
 
     /// A software gain in dB (None = 0 dB).
+    fn gain_control(&self) -> Option<rusty_air_sdr_core::GainControl> {
+        let value = lock(&self.cfg).gain_db;
+        Some(rusty_air_sdr_core::GainControl {
+            auto: false,
+            ..rusty_air_sdr_core::GainControl::db(-60.0, 60.0, 0.5, Some(value))
+        })
+    }
+
     fn set_gain(&mut self, db: Option<f32>) -> Result<()> {
         lock(&self.cfg).gain_db = db
             .filter(|d| d.is_finite())

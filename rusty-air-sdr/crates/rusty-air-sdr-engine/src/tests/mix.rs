@@ -14,7 +14,9 @@ use std::sync::Mutex;
 /// The levels of the first mode, the second mode and the two channels.
 const FIRST: f32 = 0.4;
 const SECOND: f32 = 0.05;
-const CHANNELS: [f32; 2] = [0.1, 0.2];
+// Each level fits. Their sum exceeds one, so this also checks that
+// the mix preserves peaks until the device applies playback volume.
+const CHANNELS: [f32; 2] = [0.55, 0.60];
 
 /// As much sound as signal, at a level of its own; held back until `burst` samples are there.
 struct LevelRx {

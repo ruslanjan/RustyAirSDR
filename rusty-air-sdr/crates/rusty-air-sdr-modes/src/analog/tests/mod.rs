@@ -358,6 +358,87 @@ fn dominant_tone(audio: &[f32], candidates: &[f64]) -> (f64, f32) {
 }
 
 #[test]
+fn am_startup_and_reset_do_not_clip() {
+    let mut iq = vec![Complex32::default(); 1_200];
+    iq.extend(generate(&mut AmGenerator::default(), 0.5));
+    let mut rx = AmReceiver::new();
+    // The input may still be silent while the radio retunes.
+    for (input, chunk) in [(&iq[1_200..], 997), (&iq[..], 61)] {
+        let audio = run(&mut rx, input, chunk).audio;
+        assert_eq!(audio.len(), input.len());
+        let clips = audio.iter().filter(|x| x.abs() >= 1.0).count();
+        assert_eq!(clips, 0);
+        let tail = &audio[audio.len() - 12_000..];
+        let tone = tone_amplitude(tail, 48_000.0, AM_TONE_HZ as f32);
+        assert!((tone - 0.363).abs() < 0.01, "tone amplitude {tone}");
+        rx.reset();
+    }
+}
+
+#[test]
+fn am_bandwidth_drag_keeps_playing() {
+    let iq = generate(&mut AmGenerator::default(), 0.5);
+    let mut rx = AmReceiver::new();
+    run(&mut rx, &iq[..19_200], 127);
+    // Three periods of the test tone per update, faster than tune-in.
+    for (i, chunk) in iq[19_200..].chunks_exact(144).enumerate() {
+        let width = 8.0 + 0.1 * i as f32;
+        rx.set_param("bandwidth_khz", &width.to_string()).unwrap();
+        let audio = run(&mut rx, chunk, 61).audio;
+        let tone = tone_amplitude(&audio, 48_000.0, AM_TONE_HZ as f32);
+        assert!(tone > 0.2, "width {width}, tone {tone}");
+        assert!(audio.iter().all(|v| v.abs() < 1.0));
+    }
+}
+
+#[test]
+fn am_carrier_tracking_keeps_bass_distortion_low() {
+    // A 90% modulated tone on carriers 60 dB apart. Let the gain settle
+    // before measuring a whole number of periods.
+    for carrier in [0.5, 0.0005] {
+        let iq: Vec<_> = (0..48_000)
+            .map(|i| {
+                let phase = std::f64::consts::TAU * 100.0 * i as f64 / 48_000.0;
+                Complex32::new(carrier * (1.0 + 0.9 * phase.sin() as f32), 0.0)
+            })
+            .collect();
+        let r = run(&mut AmReceiver::new(), &iq, 997);
+        let a = &r.audio[24_000..];
+        let fundamental = tone_amplitude(a, 48_000.0, 100.0);
+        let harmonic = tone_amplitude(a, 48_000.0, 200.0);
+        let h2_db = 20.0 * (harmonic / fundamental).log10();
+        assert!(fundamental > 0.3);
+        assert!(
+            h2_db < -60.0,
+            "carrier {carrier}, second harmonic {h2_db} dBc"
+        );
+    }
+}
+
+#[test]
+fn am_rejects_strong_adjacent_station() {
+    // The neighbouring carrier is 50 dB stronger. Even its nearer sideband
+    // (6.2 kHz) lies outside the 10 kHz channel and its transition band.
+    let iq: Vec<_> = (0..48_000)
+        .map(|i| {
+            let t = std::f64::consts::TAU * i as f64 / 48_000.0;
+            let wanted = 0.001 * (1.0 + 0.6 * (700.0 * t).sin());
+            let other = 0.316 * (1.0 + 0.8 * (2_800.0 * t).sin());
+            let (s, c) = (9_000.0 * t).sin_cos();
+            Complex32::new((wanted + other * c) as f32, (other * s) as f32)
+        })
+        .collect();
+    let r = run(&mut AmReceiver::new(), &iq, 997);
+    let a = &r.audio[24_000..];
+    let wanted = tone_amplitude(a, 48_000.0, 700.0);
+    let beat = tone_amplitude(a, 48_000.0, 9_000.0);
+    let side = tone_amplitude(a, 48_000.0, 6_200.0);
+    let worst_db = 20.0 * (beat.max(side) / wanted).log10();
+    assert!(wanted > 0.3);
+    assert!(worst_db < -50.0, "adjacent station leakage {worst_db} dBc");
+}
+
+#[test]
 fn am_tone_recovered() {
     let clean = generate(&mut AmGenerator::default(), 3.0);
     for hz in [0.0, 1_000.0, -1_000.0] {

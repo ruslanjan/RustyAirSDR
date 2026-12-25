@@ -48,11 +48,12 @@ pub struct FwSweepPlan {
 }
 
 /// True when the firmware sweep can do this scan: a radio that sweeps by
-/// itself, no recording of hits, and a range wider than one step.
+/// itself, no recording or identification of hits (both need a stay),
+/// and a range wider than one step.
 pub fn firmware_sweep_applies(s: &FastScanStart) -> bool {
     let wide =
         span_of(&parse_ranges(&s.profile.bands, 6.25)).is_some_and(|sp| sp.width() > FW_STEP_HZ);
-    s.radio.native_sweep && !s.park.record && wide
+    s.radio.native_sweep && !s.park.record && !s.park.identify && wide
 }
 
 /// The firmware range and the scan to run with it: one range from a whole

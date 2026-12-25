@@ -30,17 +30,22 @@ pub(super) fn zoom_at(
     let to_span = hz + sl.shift_hz;
     let z = baseband(x, fs, hz, zr);
     let half = 0.5 * width_hz;
+    let (lo, hi) = sl.valid_offsets(radio);
+    let (lo, hi) = (lo - hz, hi - hz);
+    let valid = |r: &Region| r.lo_hz >= lo && r.hi_hz <= hi;
     let inside = |r: &&Region| r.hi_hz > -half && r.lo_hz < half;
-    let regs = find_regions(&z, zr, 64, 6.0);
+    let mut regs = find_regions(&z, zr, usize::MAX, 6.0);
+    regs.retain(valid);
+    regs.truncate(64);
     let fine = regs
         .iter()
         .filter(inside)
         .max_by(|a, b| a.power_db.total_cmp(&b.power_db))
         .copied()
         .unwrap_or(Region {
-            lo_hz: -half,
-            hi_hz: half,
-            bw_hz: width_hz,
+            lo_hz: (-half).max(lo),
+            hi_hz: half.min(hi),
+            bw_hz: half.min(hi) - (-half).max(lo),
             ..Region::default()
         });
     // the other tone of an FSK pair with a wide shift (RTTY 450 / 850 Hz)
@@ -55,7 +60,8 @@ pub(super) fn zoom_at(
         // its carrier and sidebands: in bins of 40 Hz they are one signal
         // again, where its pieces come and go together (a row of FT8 or
         // CW signals side by side is keyed each on its own)
-        let spans = psd(&z, zr, COARSE_BIN).span_regions(6.0);
+        let mut spans = psd(&z, zr, COARSE_BIN).span_regions(6.0);
+        spans.retain(valid);
         let coarse = joined(spans.clone(), COARSE_GAP)
             .into_iter()
             .filter(|r| r.hi_hz > -half && r.lo_hz < half)
@@ -193,10 +199,11 @@ fn name_in(
     radio: &RadioInfo,
 ) -> IdResult {
     let pad = (reg.bw_hz * 0.15).max(zr / 4096.0 * 2.0);
+    let (lo, hi) = sl.valid_offsets(radio);
     let o = Options {
         rf_hz: sl.rf_hz + sl.shift_hz + hz,
-        lo_hz: reg.lo_hz - pad,
-        hi_hz: reg.hi_hz + pad,
+        lo_hz: (reg.lo_hz - pad).max(lo - hz),
+        hi_hz: (reg.hi_hz + pad).min(hi - hz),
         whole,
     };
     let mut r = identify_verified(z, zr, &o, MAX_TRIES);

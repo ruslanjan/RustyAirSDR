@@ -43,6 +43,14 @@ cargo build --profile small --no-default-features --features lite -p rusty-air-s
 
 Sources: built-in test signal of each mode, IQ files (`.cu8 .cs8 .cs16/.ci16 .cu16 .cf32/.fc32`, two-channel WAV, SigMF), rtl_tcp and an RTL-SDR on USB (own driver, no librtlsdr; Windows: install WinUSB with Zadig).
 
+## Tuning a live radio
+
+* **Tuner → RATE** changes the capture rate and briefly reopens the radio. The live readout shows the actual rate and an estimate of the usable bandwidth. For example, an HF+ at 912 kS/s shows about 725 kHz after allowing for its filter edges.
+* **Spectrum → Display bandwidth** zooms the spectrum and waterfall while reception continues. On a phone, open **Display** on the Spectrum tab. **Fit** follows the usable passband and accounts for offset tuning. **Full view** (**All** on a phone) shows the entire capture, including filter roll-off.
+* **Mode settings** control the audio you hear. Drag the bandwidth in AM or narrow FM, or the low and high cuts in SSB. The filter edges move as you drag. On a phone, the readout on the Results tab shows both edges relative to the tuned frequency.
+
+The HF+ starts with low-threshold AGC unless the source arguments specify gain or AGC. With Auto gain off, the slider controls the attenuator in 6 dB steps. A setting of 48 dB means zero attenuation. The preamp is independent. RTL-SDR gain choices depend on the tuner.
+
 ## Android and small screens
 
 The same program runs on Android, with a phone layout (tabs at the bottom, touch gestures on the spectrum) and USB radios

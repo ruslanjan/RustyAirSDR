@@ -286,7 +286,9 @@ impl SpectrumView {
             self.levels_of = levels_of;
             self.levels.new_band();
         }
-        if new && let Some((f, pk)) = floor_and_peak(src, trace.span, self.inner) {
+        // The level controller confirms changes and smooths them itself.
+        // Feeding it the display average would stretch a click across frames.
+        if new && let Some((f, pk)) = floor_and_peak(trace.db, trace.span, self.inner) {
             self.levels.update(f, pk, steps);
         }
         let (spec_range, wf_range) = match self.levels.shown() {

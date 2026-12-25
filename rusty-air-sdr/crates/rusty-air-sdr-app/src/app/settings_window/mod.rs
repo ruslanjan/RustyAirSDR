@@ -133,6 +133,7 @@ impl RustyAirSdrApp {
         let defaults = Settings::default();
         let w = &mut self.settings_window;
         let s = &mut self.s;
+        let previous_gain = s.gain_db;
         let phone = crate::widgets::sheet::area(ctx).is_some();
         let mut close = false;
         let window = egui::Window::new("Settings").id(egui::Id::unique("settings-window")).open(&mut open).default_size([900.0, 560.0]).resizable(true);
@@ -148,6 +149,9 @@ impl RustyAirSdrApp {
             self.apply_source();
         }
         open &= !close;
+        if self.s.gain_db != previous_gain {
+            self.release_gain_stages();
+        }
         if !open {
             self.settings_window.open = false;
         }
@@ -245,7 +249,7 @@ pub fn reset_page(s: &mut Settings, cat: Category) {
             (s.prefs.hide_grid, s.prefs.floor_line) = (false, false);
         }
         Category::Radio => {
-            s.gain_auto = d.gain_auto;
+            s.gain_auto = s.gain_range().auto && d.gain_auto;
             s.gain_db = d.gain_db;
             s.stage_gains.clear();
             (s.dc_removal, s.prefs.dc_remove_only) = (d.dc_removal, false);

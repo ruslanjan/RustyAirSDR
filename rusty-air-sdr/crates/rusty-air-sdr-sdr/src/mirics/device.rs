@@ -384,13 +384,23 @@ impl Source for MiricsSource {
         Ok(f)
     }
 
+    fn gain_control(&self) -> Option<rusty_air_sdr_core::GainControl> {
+        let g = self.gain();
+        let total = g.if_db + i32::from(g.lna) * 24 + i32::from(g.mixer) * 19;
+        Some(rusty_air_sdr_core::GainControl {
+            auto: false,
+            ..rusty_air_sdr_core::GainControl::db(0.0, MAX_GAIN_DB as f32, 1.0, Some(total as f32))
+        })
+    }
+
     /// dB, 0..102; None = 40 dB (the tuner has no automatic gain).
     fn set_gain(&mut self, db: Option<f32>) -> Result<()> {
+        let before = (self.cfg.gain, self.stages, self.fe.att);
         self.cfg.gain = db.map_or(40.0, f64::from);
         self.stages = None;
         // the overall gain rules every stage again, the RSP1B's pad too
         self.fe.att = 0;
-        self.program()
+        self.program().inspect_err(|_| (self.cfg.gain, self.stages, self.fe.att) = before)
     }
 
     fn gain_stages(&self) -> Vec<GainStage> {

@@ -124,7 +124,10 @@ fn fake_dongle_streams_tunes_and_sets_gain() {
         assert_eq!(s.set_center_frequency(100.1e6).unwrap(), 100.1e6);
         assert_eq!(s.center_frequency(), 100.1e6);
         s.set_gain(None).unwrap();
+        assert_eq!(s.gain_control().unwrap().value, None);
         s.set_gain(Some(12.5)).unwrap();
+        let control = s.gain_control().unwrap();
+        assert_eq!(control.value, Some(control.snap(12.5)));
         assert_eq!(s.set_sample_rate(2_048_000.0).unwrap(), 2_048_000.0);
         assert_eq!(s.sample_rate(), 2_048_000.0);
         assert!(s.set_sample_rate(500_000.0).is_err());
@@ -147,6 +150,46 @@ fn fake_dongle_streams_tunes_and_sets_gain() {
 }
 
 #[test]
+fn failed_gain_write_restores_the_previous_tuner_mode_and_value() {
+    for previous in [None, Some(297)] {
+        let mut current = previous;
+        let mut writes = Vec::new();
+        let result = change_tuner_gain(&mut current, Some(496), |gain| {
+            writes.push(gain);
+            if gain == Some(496) { Err("tuner gain failed") } else { Ok(()) }
+        });
+        assert_eq!(result.unwrap_err(), "tuner gain failed");
+        assert_eq!(writes, [Some(496), previous]);
+        assert_eq!(current, previous);
+    }
+    let mut current = None;
+    let e = change_tuner_gain(&mut current, Some(297), |_| Err("unplugged")).unwrap_err();
+    assert!(e.contains("Failed to restore previous gain"));
+}
+
+#[test]
+fn gain_is_replayed_when_leaving_direct_sampling() {
+    let cfg = RtlUsbConfig { center: 7.1e6, gain: Some(29.0), ..Default::default() };
+    let (mut s, _tx) = fake_source(FakeChip::R820T, &cfg);
+    assert_eq!(s.gain_control().unwrap(), rusty_air_sdr_core::GainControl::fixed());
+    s.set_center_frequency(100e6).unwrap();
+    assert_eq!(lock(&s.shared.dev).as_ref().unwrap().get_tuner_gain(), 297);
+    assert_eq!(s.gain_control().unwrap().value, Some(29.7));
+    s.set_gain_stage("rtl.vga", 7.0).unwrap();
+    let stages = s.gain_stages();
+    assert_eq!(stages[2].value, 7.0);
+    s.set_center_frequency(99e6).unwrap();
+    assert_eq!(s.gain_stages(), stages);
+    s.set_ppm(5).unwrap();
+    assert_eq!(s.gain_stages(), stages);
+    s.set_center_frequency(7.1e6).unwrap();
+    assert!(s.gain_stages().is_empty());
+    s.set_center_frequency(100e6).unwrap();
+    assert_eq!(s.gain_stages(), stages);
+    assert!(s.gain_control().unwrap().manual_stages);
+}
+
+#[test]
 fn manual_gain_picks_a_tuner_step() {
     let cfg = RtlUsbConfig {
         gain: Some(29.0),
@@ -155,6 +198,7 @@ fn manual_gain_picks_a_tuner_step() {
     let (s, _tx) = fake_source(FakeChip::R820T, &cfg);
     let g = lock(&s.shared.dev).as_ref().unwrap().get_tuner_gain();
     assert_eq!(g, 297);
+    assert_eq!(s.gain_control().unwrap().value, Some(29.7));
     assert_eq!(s.tuner(), Tuner::R820T);
 }
 

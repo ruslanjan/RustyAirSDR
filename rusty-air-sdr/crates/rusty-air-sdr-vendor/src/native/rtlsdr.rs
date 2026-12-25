@@ -219,6 +219,7 @@ pub struct Device {
     ended: Arc<Mutex<Option<String>>>,
     bias: bool,
     gains: Vec<c_int>,
+    gain: Option<c_int>,
 }
 
 // SAFETY: librtlsdr's handle may be used from any thread; the setters run
@@ -261,6 +262,7 @@ impl Device {
             ended: Arc::new(Mutex::new(None)),
             bias: false,
             gains: Vec::new(),
+            gain: None,
         };
         d.gains = d.read_gains();
         Ok(d)
@@ -318,16 +320,19 @@ impl Device {
     /// tuner's own automatic gain with None.
     pub fn set_gain(&mut self, tenths: Option<c_int>) -> Result<(), String> {
         let d = self.dev.0;
-        // SAFETY: an open handle
-        unsafe {
-            match tenths {
-                None => check("automatic gain", (self.api.set_tuner_gain_mode)(d, 0)),
-                Some(g) => {
-                    check("manual gain", (self.api.set_tuner_gain_mode)(d, 1))?;
-                    check("tuner gain", (self.api.set_tuner_gain)(d, g))
+        let api = self.api;
+        rusty_air_sdr_source::rtlusb::change_tuner_gain(&mut self.gain, tenths, |value| {
+            // SAFETY: an open handle
+            unsafe {
+                match value {
+                    None => check("automatic gain", (api.set_tuner_gain_mode)(d, 0)),
+                    Some(g) => {
+                        check("manual gain", (api.set_tuner_gain_mode)(d, 1))?;
+                        check("tuner gain", (api.set_tuner_gain)(d, g))
+                    }
                 }
             }
-        }
+        })
     }
 
     /// The RTL2832U's digital AGC.

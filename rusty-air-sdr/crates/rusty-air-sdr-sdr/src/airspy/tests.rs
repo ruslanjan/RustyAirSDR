@@ -48,6 +48,9 @@ fn gain_arguments() {
         AirspyGain::Step { step, sensitivity }
     );
     assert_eq!(gain(""), AirspyGain::Auto);
+    assert_eq!(gain("gain=12").control().value, Some(12.0));
+    assert!(gain("mixer=2").control().manual_stages);
+    assert!(!gain("").control().manual_stages);
     // a stage that is not named keeps the radio's AGC, not a made-up value
     let (lna, mixer) = (Some(14), None);
     assert_eq!(

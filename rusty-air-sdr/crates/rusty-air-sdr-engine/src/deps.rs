@@ -149,6 +149,7 @@ pub struct AudioResampler {
     out_rate: u32,
     in_rate: u32,
     trim: f64,
+    was_mono: bool,
     channels: [rusty_air_sdr_dsp::AudioResampler; 2],
     input: [Vec<f32>; 2],
     output: [Vec<f32>; 2],
@@ -164,6 +165,7 @@ impl AudioResampler {
             out_rate,
             in_rate: 0,
             trim: 1.0,
+            was_mono: false,
             channels: [r(), r()],
             input: [Vec::new(), Vec::new()],
             output: [Vec::new(), Vec::new()],
@@ -187,7 +189,12 @@ impl AudioResampler {
             let (i, o) = (f64::from(block.rate), f64::from(self.out_rate));
             let r = || rusty_air_sdr_dsp::AudioResampler::adjustable(i, o);
             self.channels = [r(), r()];
+        } else if self.was_mono && ch > 1 {
+            // Mono runs only the left filter. When stereo starts, the
+            // right needs its history and fractional clock phase too.
+            self.channels[1] = self.channels[0].clone();
         }
+        self.was_mono = ch == 1;
         for c in &mut self.channels {
             c.set_trim(self.trim);
         }
@@ -259,6 +266,22 @@ mod tests {
             );
             assert!(out[4000..].iter().all(|f| (f[0] - 0.5).abs() < 1e-2));
         }
+    }
+
+    #[test]
+    fn mono_then_stereo_keeps_the_same_filter_history_and_timing() {
+        let mut a = AudioResampler::new(44_100);
+        let mut out = Vec::new();
+        for channels in [1, 2, 1, 2] {
+            let b = AudioBlock {
+                rate: 48_000,
+                channels,
+                samples: vec![0.5; 501 * channels as usize],
+            };
+            a.process(&b, &mut out);
+        }
+        assert!(out.iter().all(|[l, r]| l == r), "mono image shifted");
+        assert_eq!(out.len(), (4_usize * 501 * 441).div_ceil(480));
     }
 
     #[test]

@@ -391,16 +391,21 @@ impl Source for RtlTcpSource {
         Ok(f64::from(hz))
     }
 
+    fn gain_control(&self) -> Option<rusty_air_sdr_core::GainControl> {
+        // rtl_tcp accepts tenths but its greeting only supplies a count.
+        let value = lock(&self.shared.settings).gain.map(|g| g as f32 / 10.0);
+        Some(rusty_air_sdr_core::GainControl::db(0.0, 100.0, 0.1, value))
+    }
+
     fn set_gain(&mut self, db: Option<f32>) -> Result<()> {
-        match db {
-            None => self.update(|s| s.gain = None, &command_bytes(cmd::GAIN_MODE, 0)),
-            Some(db) => {
-                let t = gain_tenths(db);
-                let mut b = command_bytes(cmd::GAIN_MODE, 1).to_vec();
-                b.extend_from_slice(&command_bytes(cmd::GAIN, t));
-                self.update(|s| s.gain = Some(t), &b)
-            }
+        let gain = db.map(gain_tenths);
+        let mut bytes = command_bytes(cmd::GAIN_MODE, u32::from(gain.is_some())).to_vec();
+        if let Some(t) = gain {
+            bytes.extend_from_slice(&command_bytes(cmd::GAIN, t));
         }
+        self.shared.send(&bytes)?;
+        lock(&self.shared.settings).gain = gain;
+        Ok(())
     }
 
     fn read(&mut self, out: &mut [Complex32]) -> Result<usize> {

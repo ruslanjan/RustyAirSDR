@@ -68,6 +68,7 @@ impl FmDemod {
 #[derive(Debug, Clone)]
 pub struct AmDemod {
     carrier: f32,
+    level: f32,
     alpha: f32,
 }
 
@@ -76,6 +77,7 @@ impl AmDemod {
     pub fn new(sample_rate: f32) -> Self {
         AmDemod {
             carrier: 0.0,
+            level: 0.0,
             alpha: one_pole_alpha(sample_rate, 0.05),
         }
     }
@@ -88,17 +90,26 @@ impl AmDemod {
         }
         if self.carrier <= 0.0 {
             self.carrier = env;
+            self.level = env;
         } else {
             self.carrier += self.alpha * (env - self.carrier);
+            // Residual bass in the carrier estimate would modulate the
+            // gain and generate harmonics. Smooth it again for division
+            // only, keeping the original DC removal response.
+            self.level += self.alpha * (self.carrier - self.level);
+            // At tune-in or during a fade the two estimates can differ
+            // substantially. Limit the extra lag to about 1 dB so the
+            // smoothed level cannot cause prolonged clipping or muting.
+            self.level = self.level.clamp(0.9 * self.carrier, 1.1 * self.carrier);
         }
-        if !self.carrier.is_finite() {
-            self.carrier = 0.0;
+        if !self.carrier.is_finite() || !self.level.is_finite() {
+            self.reset();
             return 0.0;
         }
-        if self.carrier < 1e-12 {
+        if self.level < 1e-12 {
             return 0.0;
         }
-        ((env - self.carrier) / self.carrier).clamp(-2.0, 2.0)
+        ((env - self.carrier) / self.level).clamp(-2.0, 2.0)
     }
     /// Demodulate a block into `out` (cleared first).
     pub fn process(&mut self, input: &[Complex32], out: &mut Vec<f32>) {
@@ -113,6 +124,7 @@ impl AmDemod {
     /// Clear the state.
     pub fn reset(&mut self) {
         self.carrier = 0.0;
+        self.level = 0.0;
     }
 }
 
@@ -416,6 +428,19 @@ mod tests {
         d.process(&x, &mut y);
         let a = tone_amplitude(&y[10_000..], fs as f32, 700.0);
         assert!((a - 0.5).abs() < 0.03, "{a}");
+    }
+
+    #[test]
+    fn am_gain_recovers_from_a_carrier_step() {
+        let mut d = AmDemod::new(48_000.0);
+        d.process_sample(Complex32::new(0.001, 0.0));
+        // One time constant after a large step the unmodulated carrier
+        // should yield about (1/e) / (1 - 1/e), with little extra gain.
+        let mut y = 0.0;
+        for _ in 0..2400 {
+            y = d.process_sample(Complex32::new(0.5, 0.0));
+        }
+        assert!((0.5..0.7).contains(&y), "{y}");
     }
 
     #[test]

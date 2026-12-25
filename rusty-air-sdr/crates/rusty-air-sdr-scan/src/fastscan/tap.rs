@@ -30,6 +30,7 @@ pub(super) enum St {
     Idle,
     NeedRate,
     Tuning { since: f64, from: f64 },
+    Interrupted { since: f64 },
     Settling { left: usize },
     Measuring,
 }
@@ -118,26 +119,74 @@ impl FastScanTap {
             self.command(c, out);
         }
         match ev {
-            TapEvent::Tuned(t) => {
-                self.tuning = Some(**t);
-                if let St::Tuning { .. } = self.st
-                    && (t.center - self.centre).abs() <= self.tol()
-                {
-                    self.centre = t.center;
-                    self.tuned();
-                    self.st = St::Settling {
-                        left: self.settle_samples(),
-                    };
-                }
+            TapEvent::Started => self.restart_dwell(),
+            TapEvent::Stopped | TapEvent::EndOfInput => {
+                self.tuning = None;
+                self.interrupt_scan("The sweep stopped because the input ended.", out);
             }
-            TapEvent::Iq { samples, tuning } => {
-                self.tuning = Some(**tuning);
-                self.on_iq(samples, tuning, now, out);
+            TapEvent::Tuned(t) | TapEvent::Iq { tuning: t, .. } => {
+                if self.tuning.is_some_and(|old| old.dc_shift != t.dc_shift) {
+                    self.restart_dwell();
+                }
+                self.tuning = Some(**t);
+                self.follow_tuning(t, now, out);
+                if let TapEvent::Iq { samples, .. } = ev {
+                    self.on_iq(samples, t, now, out);
+                }
             }
             _ => {}
         }
         self.poll(now, out);
         self.publish(now, force);
+    }
+
+    // A reopened input or a changed shift breaks continuity even at the same
+    // displayed centre. A new dwell must contain only samples from that input.
+    fn restart_dwell(&mut self) {
+        if matches!(self.st, St::Settling { .. } | St::Measuring) {
+            self.buf.clear();
+            let caps = self.park.interrupt();
+            self.send_captures(caps);
+            self.st = St::Settling { left: self.settle_samples() };
+        }
+    }
+
+    // A brief change of tuning breaks the continuity of both measurements and
+    // recordings. Give the radio time to come back and settle before using IQ.
+    fn follow_tuning(&mut self, t: &Tuning, now: f64, out: &mut Vec<Command>) {
+        if matches!(self.st, St::Idle | St::NeedRate) {
+            return;
+        }
+        if self.sc.as_ref().is_some_and(|s| s.plan().rate_hz != t.source_rate) {
+            self.interrupt_scan("The sample rate changed. Start the sweep again.", out);
+            return;
+        }
+        let on_centre = (t.center - self.centre).abs() <= self.tol();
+        match self.st {
+            St::Tuning { .. } | St::Interrupted { .. } if on_centre => {
+                self.centre = t.center;
+                if matches!(self.st, St::Tuning { .. }) {
+                    self.tuned();
+                }
+                self.st = St::Settling { left: self.settle_samples() };
+            }
+            St::Settling { .. } | St::Measuring if !on_centre => {
+                self.buf.clear();
+                let caps = self.park.interrupt();
+                self.send_captures(caps);
+                self.st = St::Interrupted { since: now };
+            }
+            _ => {}
+        }
+    }
+
+    // Never restore a tuning over an external change or on a different source.
+    fn interrupt_scan(&mut self, why: &str, out: &mut Vec<Command>) {
+        if self.st != St::Idle {
+            self.snap.note = why.into();
+            self.before = None;
+            self.stop(out);
+        }
     }
 
     fn tol(&self) -> f64 {
@@ -184,8 +233,14 @@ impl FastScanTap {
                 }
             }
             FastScanCmd::ClearChannels => {
+                self.buf.clear();
+                let caps = self.park.stop();
+                self.send_captures(caps);
+                let session = self.park.session + 1;
+                self.park = Park::new(self.park.cfg);
+                self.park.session = session;
                 if let Some(s) = self.sc.as_mut() {
-                    s.tracker_mut().clear();
+                    s.clear_hits();
                 }
             }
         }
@@ -376,20 +431,9 @@ impl FastScanTap {
     }
 
     fn on_iq(&mut self, x: &[Complex32], t: &Tuning, now: f64, out: &mut Vec<Command>) {
-        let on_centre = self.fixed || (t.center - self.centre).abs() <= self.tol();
-        if self.st == St::Measuring && !on_centre {
-            // a retune the scan did not ask for: the samples so far and the
-            // capture of a stay are not continuous with what comes
-            self.buf.clear();
-            let caps = self.park.interrupt();
-            self.send_captures(caps);
-            return;
-        }
+        self.park.dc_shift = t.dc_shift;
         let mut x = x;
         if let St::Settling { left } = self.st {
-            if !on_centre {
-                return;
-            }
             let k = left.min(x.len());
             x = &x[k..];
             self.st = if left > k {
@@ -455,6 +499,11 @@ impl FastScanTap {
                     self.begin(now, out);
                 }
             }
+            St::Interrupted { since } => {
+                if self.sc.as_ref().is_some_and(|s| now - since >= s.config().tune_timeout_s) {
+                    self.interrupt_scan("The radio was retuned. Start the sweep again.", out);
+                }
+            }
             St::Tuning { since, from } => {
                 let timeout = self.sc.as_ref().map_or(0.5, |s| s.config().tune_timeout_s);
                 if now - since < timeout {
@@ -482,6 +531,9 @@ impl FastScanTap {
     pub(super) fn stop(&mut self, out: &mut Vec<Command>) {
         if self.st == St::Idle {
             return;
+        }
+        if matches!(self.st, St::Interrupted { .. }) {
+            self.before = None;
         }
         self.st = St::Idle;
         if let Some(sc) = self.sc.as_mut() {

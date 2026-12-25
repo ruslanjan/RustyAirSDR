@@ -119,6 +119,18 @@ fn send(to: Values, now: &mut Values, port: &mut dyn GainPort) -> Result<()> {
 }
 
 impl AirspyGain {
+    pub(crate) fn control(self) -> rusty_air_sdr_core::GainControl {
+        let value = match self {
+            Self::Step { step, .. } => Some(step as f32),
+            _ => None,
+        };
+        rusty_air_sdr_core::GainControl {
+            unit: "",
+            manual_stages: matches!(self, Self::Stages { .. }),
+            ..rusty_air_sdr_core::GainControl::db(0.0, 21.0, 1.0, value)
+        }
+    }
+
     /// (lna, mixer, vga); None where the radio's AGC sets the value, which
     /// the radio does not tell.
     pub fn values(self) -> Values {

@@ -46,6 +46,37 @@ fn high_side_lnb_mirrors_the_spectrum_back() {
 }
 
 #[test]
+fn auto_rate_checks_the_channel_while_manual_and_decimated_rates_still_warn() {
+    let mut src = tone_src(0.0);
+    src.rate = 768_000.0;
+    let (mut f, _) = factories(src, 1, None);
+    f.rate_follows_mode = crate::deps::rate_follows_mode;
+    let mut c = cfg(ModeId("fm"), 0.0, false);
+    c.source = SourceKind::Device { driver: "airspyhf".into(), args: String::new() };
+    let e = Engine::spawn_with(c, true, f);
+    let s = wait_for(&e, 5.0, |s| s.sample_rate == 768_000.0);
+    assert_eq!(s.asked_rate, 2.4e6);
+    assert_eq!(s.rate_note, None);
+    // The 200 kHz station now extends beyond the HF+ usable edge at 307.2 kHz.
+    assert!(e.send(Command::SetOffset(220_000.0)));
+    let s = wait_for(&e, 5.0, |s| s.offset == 220_000.0);
+    assert!(s.rate_note.is_some());
+    assert!(e.send(Command::SetOffset(0.0)));
+    assert!(e.send(Command::SetSampleRate(Some(1.024e6))));
+    // During reopen the snapshot may still carry the previous sample rate.
+    // The receiver cannot report a mismatch until the source is open.
+    let s = wait_for(&e, 5.0, |s| !s.starting && s.rate_request == Some(1.024e6) && s.sample_rate == 768_000.0);
+    assert!(s.rate_note.as_deref().is_some_and(|n| n.contains("1.024 Msps")));
+    assert!(e.send(Command::SetRadioSettings(RadioSettings {
+        decimation: 2,
+        ..Default::default()
+    })));
+    assert!(e.send(Command::SetSampleRate(None)));
+    let s = wait_for(&e, 5.0, |s| !s.starting && s.asked_rate == 4.8e6 && s.sample_rate == 768_000.0);
+    assert!(s.rate_note.is_some());
+}
+
+#[test]
 fn chosen_rate_and_decimation_reopen_the_radio() {
     let rates = Arc::new(std::sync::Mutex::new(Vec::new()));
     let r2 = rates.clone();

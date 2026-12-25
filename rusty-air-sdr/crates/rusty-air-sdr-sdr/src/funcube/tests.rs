@@ -224,6 +224,9 @@ fn pro_gain_tables() {
         &[cmd::SET_LNA_GAIN, 13]
     );
     assert_eq!(s.gains().lna, 25.0);
+    let c = s.gain_control().unwrap();
+    assert_eq!(c.tenths.len(), proto::PRO_LNA.len());
+    assert_eq!((c.snap(22.5), c.snap(27.5)), (20.0, 25.0));
     s.set_gain_stage("fcd.if2", 7.0).unwrap();
     assert_eq!(
         &log.lock().unwrap().last().unwrap()[..2],

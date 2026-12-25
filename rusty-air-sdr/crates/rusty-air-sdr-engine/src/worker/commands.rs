@@ -16,9 +16,15 @@ impl Worker {
                     // antenna power too: DC goes to another radio's antenna only
                     // when the user turns it on there
                     self.bias_tee = None;
-                    // automatic gain asked of the radio of before must not take
-                    // away a gain in the arguments of this one
-                    self.auto_gain = false;
+                    // Gain units and stages belong to one radio. Changing
+                    // the generated test mode keeps the same virtual source.
+                    if !matches!((&self.kind, &k), (SourceKind::TestSignal(_), SourceKind::TestSignal(_))) {
+                        self.gain = None;
+                        self.gain_request = None;
+                        self.gain_override = false;
+                        self.gain_deferred = false;
+                        self.stage_gains.clear();
+                    }
                 }
                 // the samples of the new input have nothing to do with those of
                 // the old one: open() starts the receivers again
@@ -115,12 +121,23 @@ impl Worker {
             Command::SetParam { key, value } => self.set_param(key, value),
             Command::ResetParam { key } => self.reset_param(key),
             Command::SetGain(g) => {
+                self.gain_request = Some(g);
+                if g.is_some_and(|v| !v.is_finite()) {
+                    self.error = Some("gain: expected a finite value".into());
+                    return Flow::Go;
+                }
+                if let Some(s) = self.source.as_mut() {
+                    if let Err(e) = radio::set_gain(s.as_mut(), g) {
+                        self.error = Some(format!("gain: {e}"));
+                        return Flow::Go;
+                    }
+                    self.source_name = s.describe();
+                }
                 self.gain = g;
-                self.auto_gain = g.is_none();
-                if let Some(s) = self.source.as_mut()
-                    && let Err(e) = s.set_gain(g)
-                {
-                    self.error = Some(format!("gain: {e}"));
+                self.gain_override = true;
+                self.gain_deferred = false;
+                if self.error.as_deref().is_some_and(|e| e.starts_with("gain:")) {
+                    self.error = None;
                 }
                 self.apply_gain_stages();
             }
@@ -254,12 +271,16 @@ impl Worker {
                         Err(e) => self.error = Some(format!("tune: {e}")),
                     }
                 }
-                if (self.gain.is_some() || self.auto_gain)
-                    && let Err(e) = s.set_gain(self.gain)
-                {
+                self.gain_deferred = self.gain_override && radio::tuner_bypassed(&self.kind, s.as_ref());
+                if !self.gain_override {
+                    self.gain = s.gain_control().and_then(|c| c.value);
+                } else if !self.gain_deferred && let Err(e) = radio::set_gain(s.as_mut(), self.gain) {
                     self.error = Some(format!("gain: {e}"));
+                    self.gain = None;
+                    self.gain_override = false;
                 }
-                if let Some(e) = radio::apply_gain_stages(s.as_mut(), self.gain, &self.stage_gains)
+                if !self.gain_deferred
+                    && let Some(e) = radio::apply_gain_stages(s.as_mut(), self.gain, &self.stage_gains)
                 {
                     self.error = Some(e);
                 }

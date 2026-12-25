@@ -235,6 +235,12 @@ impl RustyAirSdrApp {
             }
             Tab::Params => {
                 let params: &[_] = if snap.mode.is_none_or(|m| m == mode) { &snap.params } else { &[] };
+                // On phones the spectrum is on a different tab. Keep the
+                // filter edges and width visible beside the tuning controls.
+                if self.mobile.on && params.iter().any(|p| crate::format::filter_control(&p.key)) {
+                    let (lo, hi) = self.channel_band();
+                    ui.monospace(format!("Filter {:.0} Hz   {lo:+.0} to {hi:+.0} Hz", hi - lo));
+                }
                 if scan
                     && ui
                         .add(egui::Button::new("Band scan: find multiplexes…").min_size(egui::vec2(0.0, if self.mobile.on { 44.0 } else { 0.0 })))

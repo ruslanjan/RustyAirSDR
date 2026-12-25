@@ -163,21 +163,13 @@ impl RtlLibSource {
         };
         s.apply_radio(center)?;
         s.center = s.dev.set_freq(freq_u32(center)).map_err(dev)?;
-        s.apply_gain()?;
+        s.set_gain(gain)?;
         let f = s.feed.clone();
         let mut conv = Cu8Converter::default();
         s.dev
             .start(Box::new(move |b: &[u8]| f.push(conv.convert(b))))
             .map_err(dev)?;
         Ok(s)
-    }
-
-    fn apply_gain(&mut self) -> Result<()> {
-        let tenths = match self.gain {
-            None => None,
-            Some(db) => lib::nearest_gain(self.dev.gains(), db),
-        };
-        self.dev.set_gain(tenths).map_err(dev)
     }
 
     /// Direct sampling, RTL AGC and offset tuning for a tune to `f`; only
@@ -223,9 +215,22 @@ impl Source for RtlLibSource {
     }
 
     /// Tuner gain in dB (the nearest step), None for the tuner's own AGC.
+    fn gain_control(&self) -> Option<rusty_air_sdr_core::GainControl> {
+        Some(if self.ds != Some(0) {
+            rusty_air_sdr_core::GainControl::fixed()
+        } else {
+            rusty_air_sdr_core::GainControl::rtl(self.dev.gains().to_vec(), self.gain)
+        })
+    }
+
     fn set_gain(&mut self, db: Option<f32>) -> Result<()> {
-        self.gain = db;
-        self.apply_gain()
+        let tenths = db.map(|g| {
+            lib::nearest_gain(self.dev.gains(), g)
+                .ok_or_else(|| Error::Unsupported("RTL-SDR: no tuner gains".into()))
+        }).transpose()?;
+        self.dev.set_gain(tenths).map_err(dev)?;
+        self.gain = tenths.map(|g| g as f32 / 10.0);
+        Ok(())
     }
 
     fn read(&mut self, out: &mut [Complex32]) -> Result<usize> {

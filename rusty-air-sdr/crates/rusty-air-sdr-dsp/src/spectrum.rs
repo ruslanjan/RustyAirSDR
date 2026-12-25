@@ -268,7 +268,9 @@ impl Spectrum {
             let p = if p.is_finite() { p } else { 0.0 };
             *a = 0.0;
             *raw = p;
-            if self.have_avg {
+            // At unity weight use the new power directly. Subtracting a
+            // large impulse first would round a weak following bin to zero.
+            if self.have_avg && self.alpha < 1.0 {
                 *avg += self.alpha * (p - *avg);
             } else {
                 *avg = p;
@@ -321,6 +323,17 @@ impl Spectrum {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unity_weight_preserves_weak_bins_immediately_after_a_pulse() {
+        let mut s = Spectrum::new(1024, 30720.0, 30.0);
+        s.set_averaging(1.0);
+        for (amp, expected) in [(1.0, 0.0), (1e-5, -100.0)] {
+            s.push(&[Complex32::new(amp, 0.0); 1024]);
+            let level = s.take().unwrap()[512];
+            assert!((level - expected).abs() < 0.01, "{level}");
+        }
+    }
     use std::f64::consts::TAU;
 
     #[test]

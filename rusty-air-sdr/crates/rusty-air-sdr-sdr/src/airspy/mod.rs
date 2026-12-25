@@ -382,6 +382,10 @@ impl Source for AirspySource {
         Ok(self.center)
     }
 
+    fn gain_control(&self) -> Option<rusty_air_sdr_core::GainControl> {
+        Some(self.cfg.gain.control())
+    }
+
     /// `db` is a step 0..21 of the linearity table; None = the radio's AGC.
     fn set_gain(&mut self, db: Option<f32>) -> Result<()> {
         let g = match db {

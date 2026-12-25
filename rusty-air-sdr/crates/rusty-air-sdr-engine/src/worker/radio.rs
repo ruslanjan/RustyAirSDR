@@ -117,6 +117,38 @@ impl Worker {
             return None;
         }
         let got = s.sample_rate();
+        // Auto's source rate is a preference. The channelizer resamples a
+        // complete channel even when the radio offers a lower capture rate.
+        // Keep the manual mismatch and decimation diagnostics below.
+        if self.rate_request.is_none() && self.radio.decimation() == 1 {
+            // Same receiver margins as fastscan. The scan crate depends on
+            // the engine, so we cannot import its radio profiles here.
+            let fraction = match &self.kind {
+                SourceKind::Device { driver, .. } if driver == "airspyhf" => Some(0.80),
+                SourceKind::RtlUsb { .. } | SourceKind::RtlTcp { .. } => Some(0.75),
+                SourceKind::Device { driver, .. } if driver == "rtlsdr" => Some(0.75),
+                _ => None,
+            };
+            if let (Some(frac), Some(info)) = (fraction, self.mode_info())
+                && info.bandwidth > 0.0
+            {
+                let (lo, hi) = info.band();
+                let (from, to) = self.usable_now().unwrap_or_else(|| {
+                    let edge = got * frac * 0.5;
+                    (-edge - self.beside.shift, edge - self.beside.shift)
+                });
+                if self.offset + lo >= from && self.offset + hi <= to {
+                    return None;
+                }
+                if self.mode == ModeId("fm") {
+                    return Some(format!(
+                        "The {:.0} kHz FM channel extends beyond the usable {:.1} kHz. Centre the station or choose a higher rate.",
+                        info.bandwidth / 1e3,
+                        (to - from) / 1e3
+                    ));
+                }
+            }
+        }
         if let Some(n) = self.narrow_note(got) {
             return Some(n);
         }
@@ -171,9 +203,9 @@ impl Worker {
                 && self.gain.is_some()
                 && let Some(s) = self.source.as_mut()
             {
-                let r = s.set_gain(self.gain);
-                let e = apply_gain_stages(s.as_mut(), self.gain, &self.stage_gains);
-                if let Some(e) = r.err().map(|e| format!("gain: {e}")).or(e) {
+                if let Err(e) = set_gain(s.as_mut(), self.gain) {
+                    self.error = Some(format!("gain: {e}"));
+                } else if let Some(e) = apply_gain_stages(s.as_mut(), self.gain, &self.stage_gains) {
                     self.error = Some(e);
                 }
             }
@@ -185,6 +217,7 @@ impl Worker {
             && let Err(e) = s.set_gain_stage(&key, v)
         {
             self.error = Some(format!("gain: {e}"));
+            return;
         }
         self.stage_gains.insert(key, v);
     }
@@ -192,7 +225,9 @@ impl Worker {
     /// The radio fields of the snapshot.
     pub(super) fn radio_snapshot(&self, snap: &mut Snapshot) {
         snap.radio = self.radio.clone();
-        snap.gain = self.gain;
+        snap.gain_control = self.source.as_ref().and_then(|s| s.gain_control());
+        snap.gain_request = self.gain_request;
+        snap.gain = self.source.as_ref().and_then(|_| snap.gain_control.as_ref().map_or(self.gain, |g| g.value));
         snap.gain_stages = self
             .source
             .as_ref()
@@ -214,6 +249,21 @@ impl Worker {
     }
 }
 
+pub(super) fn tuner_bypassed(kind: &SourceKind, s: &dyn Source) -> bool {
+    (matches!(kind, SourceKind::RtlUsb { .. })
+        || matches!(kind, SourceKind::Device { driver, .. } if driver == "rtlsdr"))
+        && s.gain_control().is_some_and(|c| !c.auto && c.max <= c.min)
+}
+
+pub(super) fn set_gain(s: &mut dyn Source, gain: Option<f32>) -> rusty_air_sdr_core::Result<()> {
+    if let Some(c) = s.gain_control()
+        && (if gain.is_none() { !c.auto } else { c.max <= c.min })
+    {
+        return Err(Error::Unsupported("this source does not support that gain mode".into()));
+    }
+    s.set_gain(gain)
+}
+
 /// Gives the radio the kept stages that it has, when the gain is set by
 /// hand (automatic gain rules all stages). Returns the first error.
 pub(super) fn apply_gain_stages(
@@ -221,7 +271,8 @@ pub(super) fn apply_gain_stages(
     gain: Option<f32>,
     kept: &std::collections::BTreeMap<String, f32>,
 ) -> Option<String> {
-    if gain.is_none() || kept.is_empty() {
+    // A radio opened with individual stages has no overall value either.
+    if kept.is_empty() || (gain.is_none() && !s.gain_control().is_some_and(|c| c.manual_stages)) {
         return None;
     }
     let mut error = None;

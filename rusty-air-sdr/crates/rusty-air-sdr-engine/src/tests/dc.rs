@@ -166,3 +166,41 @@ fn a_tune_error_goes_back_to_the_centre_without_a_shift() {
         s.error
     );
 }
+
+#[test]
+fn replay_keeps_the_centered_am_carrier_unless_removal_is_explicit() {
+    let (f, _) = factories(tone_src(0.0), 0, None);
+    let mut c = cfg(ModeId("am"), 0.0, false);
+    c.source = SourceKind::File {
+        path: "centered.iq".into(),
+        rate: Some(RATE),
+        center: Some(100e6),
+        looped: true,
+    };
+    let e = Engine::spawn_with(c, true, f);
+    let first = wait_for(&e, 10.0, |s| s.spectrum_seq > 15);
+    assert_eq!(first.dc_shift, 0.0);
+    assert!(!first.dc_removal);
+    assert!(centre_db(&first) > -1.0, "carrier {} dB", centre_db(&first));
+    assert!(e.send(Command::SetOffset(50_000.0)));
+    wait_for(&e, 10.0, |s| s.offset == 50_000.0 && s.dc_removal);
+    assert!(e.send(Command::SetOffset(0.0)));
+    assert!(e.send(Command::SetDcMode(DcMode::Remove)));
+    let removed = wait_for(&e, 10.0, |s| s.dc_mode == DcMode::Remove && s.spectrum_seq > first.spectrum_seq + 20);
+    assert!(removed.dc_removal);
+    assert!(centre_db(&removed) < -30.0, "carrier {} dB", centre_db(&removed));
+}
+
+#[test]
+fn low_rate_am_keeps_a_carrier_when_the_guard_will_not_fit() {
+    let mut src = tone_src(0.0);
+    src.rate = 48_000.0;
+    let (f, _) = factories(src, 0, None);
+    let mut c = cfg(ModeId("am"), 0.0, false);
+    c.source = SourceKind::Device { driver: "fake".into(), args: String::new() };
+    let e = Engine::spawn_with(c, true, f);
+    let s = wait_for(&e, 10.0, |s| s.spectrum_seq > 10);
+    assert_eq!(s.dc_shift, 0.0);
+    assert!(!s.dc_removal);
+    assert!(centre_db(&s) > -1.0);
+}

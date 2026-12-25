@@ -97,6 +97,20 @@ pub(super) fn tune(
 }
 
 impl Worker {
+    /// A recording cannot retune, and at low rates the guard may not
+    /// fit. Preserve the carrier if an AM receiver covers unshifted DC.
+    /// Explicit Remove still notches DC even in that case.
+    pub(super) fn remove_dc_now(&self) -> bool {
+        if self.beside.mode != DcMode::TuneBeside || self.beside.shift != 0.0 {
+            return self.dc_remove;
+        }
+        let crosses_dc = |mode: ModeId, offset: Hz| {
+            mode == ModeId("am") && registry::info(mode).is_some_and(|info| offset.abs() <= info.bandwidth / 2.0)
+        };
+        !crosses_dc(self.mode, self.offset)
+            && !(self.second_state.active && self.second_state.spec.is_some_and(|s| crosses_dc(s.mode, s.freq - self.tuned_center())))
+    }
+
     /// `Command::SetDcMode`.
     pub(super) fn set_dc_mode(&mut self, m: DcMode) {
         self.beside.mode = m;

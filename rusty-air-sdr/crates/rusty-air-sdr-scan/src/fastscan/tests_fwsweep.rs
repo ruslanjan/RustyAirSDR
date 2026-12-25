@@ -83,6 +83,9 @@ fn the_plan_has_whole_steps_and_excludes_the_gaps() {
     assert_eq!(f.profile.exclusions, "137-400, 470-478");
     assert_eq!(f.settle_s, Some(0.0));
     assert!(!f.park.record && !f.auto_params);
+    s.park.identify = true;
+    assert!(!firmware_sweep_applies(&s), "identification needs a longer stay");
+    s.park.identify = false;
     s.park.record = true;
     assert!(!firmware_sweep_applies(&s));
     assert!(!firmware_sweep_applies(&FastScanStart::bands(

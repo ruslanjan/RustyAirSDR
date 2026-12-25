@@ -356,6 +356,9 @@ impl Panel for FastPanel {
     }
     fn attach(&mut self, engine: &mut EngineHost<'_>) {
         let (tap, h) = rusty_air_sdr_scan::fastscan::FastScanTap::new();
+        // A new engine starts numbering sweeps from one again.
+        self.extras.reset_identification();
+        self.extras.session = 0;
         self.handle = engine.add_tap(Box::new(tap)).map(|_| h);
         self.snap = FastScanSnapshot::default();
     }

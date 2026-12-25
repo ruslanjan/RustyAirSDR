@@ -183,24 +183,29 @@ impl RustyAirSdrApp {
     }
 
     fn gain_part(&mut self, ui: &mut Ui) {
+        let control = self.s.gain_range();
+        if control.max <= control.min && self.snap.gain_stages.is_empty() {
+            ui.weak("Gain unavailable on this input");
+            return;
+        }
         egui::Grid::new("side-gain").num_columns(2).show(ui, |ui| {
-            ui.weak("Auto gain");
-            egui::ComboBox::from_id_salt("side-auto-gain")
-                .selected_text(if self.s.gain_auto { "Radio AGC" } else { "Off" })
-                .width(140.0)
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.s.gain_auto, false, "Off");
-                    ui.selectable_value(&mut self.s.gain_auto, true, "Radio AGC");
-                })
-                .response
-                .on_hover_text("Off: the gain below. Radio AGC: the radio sets its own gain.");
-            ui.end_row();
+            if control.auto {
+                ui.weak("Auto gain");
+                egui::ComboBox::from_id_salt("side-auto-gain")
+                    .selected_text(if self.s.gain_auto { "Radio AGC" } else { "Off" })
+                    .width(140.0)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.s.gain_auto, false, "Off");
+                        ui.selectable_value(&mut self.s.gain_auto, true, "Radio AGC");
+                    });
+                ui.end_row();
+            }
             if !self.snap.gain_stages.is_empty() {
                 gain_stages::stage_rows(ui, &mut self.s, &self.snap.gain_stages);
                 return;
             }
             ui.weak("Gain");
-            gain_stages::gain_slider(ui, &mut self.s, self.snap.gain);
+            gain_stages::gain_slider(ui, &mut self.s);
             ui.end_row();
         });
     }

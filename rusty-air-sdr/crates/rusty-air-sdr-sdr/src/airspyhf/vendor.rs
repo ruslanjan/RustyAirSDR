@@ -60,6 +60,7 @@ pub struct AirspyHfLibSource {
     center: Hz,
     has_bias: bool,
     att_steps: Vec<f32>,
+    rates: Vec<u32>,
 }
 
 /// Opens the HF+ that `args` names through libairspyhf.
@@ -132,6 +133,7 @@ pub fn open(args: &Args, rate: f64) -> Result<AirspyHfLibSource> {
         cfg,
         has_bias,
         att_steps,
+        rates,
     })
 }
 
@@ -159,6 +161,16 @@ impl Source for AirspyHfLibSource {
         self.dev.set_freq(f).map_err(dev)?;
         self.center = f;
         Ok(f)
+    }
+
+    fn sample_rates(&self) -> Vec<f64> {
+        self.rates.iter().copied().map(f64::from).collect()
+    }
+
+    fn gain_control(&self) -> Option<rusty_air_sdr_core::GainControl> {
+        let table = self.att_steps.iter().map(|a| ((48.0 - a) * 10.0).round() as i32).collect();
+        let value = self.cfg.agc.is_none().then(|| att_for(&self.att_steps, self.cfg.gain).1);
+        Some(rusty_air_sdr_core::GainControl::rtl(table, value))
     }
 
     /// `db`: 0..48 (the attenuator); None = the radio's AGC.

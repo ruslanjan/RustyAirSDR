@@ -252,6 +252,10 @@ impl Source for SdrppSource {
     }
 
     /// The gain lives in the server's own menu (not driven from here).
+    fn gain_control(&self) -> Option<rusty_air_sdr_core::GainControl> {
+        Some(rusty_air_sdr_core::GainControl::fixed())
+    }
+
     fn set_gain(&mut self, _db: Option<f32>) -> Result<()> {
         Ok(())
     }

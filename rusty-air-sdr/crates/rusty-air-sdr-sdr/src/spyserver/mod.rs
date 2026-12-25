@@ -367,6 +367,19 @@ impl Source for SpyServerSource {
         Ok(f64::from(hz))
     }
 
+    fn gain_control(&self) -> Option<rusty_air_sdr_core::GainControl> {
+        let info = self.info();
+        if !info.can_control {
+            return Some(rusty_air_sdr_core::GainControl::fixed());
+        }
+        let value = lock(&self.sh.wanted).gain.unwrap_or(info.gain).min(info.max_gain_index);
+        Some(rusty_air_sdr_core::GainControl {
+            auto: false,
+            unit: "",
+            ..rusty_air_sdr_core::GainControl::db(0.0, info.max_gain_index as f32, 1.0, Some(value as f32))
+        })
+    }
+
     /// `db` is the server's gain index (0..max); None keeps the server's gain.
     fn set_gain(&mut self, db: Option<f32>) -> Result<()> {
         let g = db.map(|d| {
@@ -376,13 +389,13 @@ impl Source for SpyServerSource {
                 0
             }
         });
-        lock(&self.sh.wanted).gain = g;
         let info = self.info();
         if let Some(g) = g
-            && info.can_control
+            && (!info.can_control || !send_setting(&self.sh.writer, setting::GAIN, g.min(info.max_gain_index)))
         {
-            send_setting(&self.sh.writer, setting::GAIN, g.min(info.max_gain_index));
+            return Err(Error::Device("SpyServer: cannot set gain".into()));
         }
+        lock(&self.sh.wanted).gain = g;
         Ok(())
     }
 

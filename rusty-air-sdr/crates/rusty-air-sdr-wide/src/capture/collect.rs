@@ -29,12 +29,13 @@ pub(super) fn follow(g: &mut Inner, t: &Tuning) -> bool {
         return true;
     }
     let moved = g.plan.is_some();
-    if moved && !req.job.has_place() {
-        // "the strongest" or "all": of the span that was asked about
+    let rf_ref = *req.rf_ref.get_or_insert(center);
+    if !req.job.has_place() && (moved || rf_ref != center) {
+        // "The strongest" and "all" belong to the requested span, even
+        // when the radio moved between the click and the first block.
         fail(g, Failure::Retuned);
         return false;
     }
-    let rf_ref = *req.rf_ref.get_or_insert(center);
     let job = req.job.moved(rf_ref - center);
     let secs = req.secs;
     match plan(job, secs, center, rate, span) {

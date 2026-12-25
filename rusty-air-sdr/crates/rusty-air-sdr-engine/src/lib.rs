@@ -280,12 +280,15 @@ pub struct Snapshot {
     /// Highest sample magnitude of the radio since the last snapshot, in
     /// dBFS (the ADC level; None when no samples came).
     pub adc_peak_db: Option<f32>,
-    /// The gain the engine gives the radio (`Command::SetGain`): dB, or
-    /// None for automatic gain. The app shows this one (B5).
+    /// Last accepted overall gain, in the driver's units.
     pub gain: Option<f32>,
+    pub gain_control: Option<rusty_air_sdr_core::GainControl>,
+    /// Last request handled, even on failure. A missing request leaves
+    /// the source's own opening settings intact.
+    pub gain_request: Option<Option<f32>>,
     /// The gain stages of the open radio with their values now (empty: it has only the one gain).
     pub gain_stages: Vec<rusty_air_sdr_core::GainStage>,
-    /// The engine removes or avoids the DC spike (`dc_mode` is not `Off`).
+    /// Whether the DC filter is active for this input and tuning.
     pub dc_removal: bool,
     /// What the engine does about the DC spike (`Command::SetDcMode`).
     pub dc_mode: DcMode,
@@ -330,7 +333,8 @@ pub enum DcMode {
     Remove,
     /// The C++ default: for a narrow mode whose channel is near the
     /// centre, tune the radio beside the channel and mix the samples back,
-    /// so the spike falls outside the channel. Else as `Remove`.
+    /// so the spike falls outside the channel. Without a shift, keep the
+    /// carrier when an AM channel covers DC. Else as `Remove`.
     #[default]
     TuneBeside,
     /// Keep the samples as the radio gives them.

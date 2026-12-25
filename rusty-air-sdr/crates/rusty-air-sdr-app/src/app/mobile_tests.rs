@@ -50,6 +50,102 @@ mod favourites;
 
 const PHONE: egui::Vec2 = vec2(390.0, 800.0);
 
+#[test]
+fn phone_filter_readout_shows_both_edges_with_the_controls() {
+    let mut app = new_app();
+    app.s.mode = ModeId("am");
+    app.snap = Arc::new(Snapshot {
+        mode: Some(app.s.mode),
+        params: vec![rusty_air_sdr_core::Param::float("bandwidth_khz", "Bandwidth", 6.0, 1.0, 20.0)],
+        ..Snapshot::default()
+    });
+    app.show_phone_tab(PhoneTab::Results);
+    app.tab = Tab::Params;
+    let mut h = harness(app, PHONE);
+    h.run();
+    let rect = h.get_by_label("Filter 6000 Hz   -3000 to +3000 Hz").rect();
+    assert!(rect.right() <= PHONE.x && rect.bottom() <= PHONE.y);
+}
+
+#[test]
+fn phone_tuner_shows_live_hf_bandwidth_and_selects_a_radio_rate() {
+    let mut app = new_app();
+    app.s.source.kind = crate::settings::SourceType::Device;
+    app.s.source.device_driver = "airspyhf".into();
+    app.sent.source = app.s.source.to_kind().ok();
+    app.snap = Arc::new(Snapshot {
+        running: true,
+        sample_rate: 768_000.0,
+        asked_rate: 2.4e6,
+        auto_rate: 2.4e6,
+        rates: vec![768_000.0, 192_000.0],
+        ..Snapshot::default()
+    });
+    app.show_phone_tab(PhoneTab::Radio);
+    app.more.show = Some("tuner".into());
+    let mut h = harness(app, PHONE);
+    h.run();
+    let live = h.get_by_label("Live 768 ksps · 652.8 kHz usable").rect();
+    assert!(live.right() <= PHONE.x && live.bottom() <= PHONE.y);
+    h.get_by_label("Changing the rate reopens the radio.");
+    h.get_by(|n| n.role() == egui::accesskit::Role::ComboBox && n.value().is_some_and(|v| v == "Auto (768 ksps)")).click();
+    h.run();
+    let choice = h.get_by_label("192 ksps · 127.68 kHz usable");
+    assert!(choice.rect().right() <= PHONE.x && choice.rect().height() >= 22.0);
+    choice.click();
+    h.run();
+    assert_eq!(h.state().0.s.sample_rate, Some(192_000.0));
+}
+
+#[test]
+fn phone_radio_uses_hf_plus_gain_steps() {
+    let mut app = new_app();
+    app.s.source.kind = crate::settings::SourceType::Device;
+    app.s.source.device_driver = "airspyhf".into();
+    app.s.gain_auto = false;
+    app.s.gain_db = 42.0;
+    let mut h = harness(app, PHONE);
+    h.run();
+    h.get_by_label("Radio").click();
+    h.run();
+    let slider = h.get_by(|node| node.role() == egui::accesskit::Role::Slider
+        && node.numeric_value() == Some(42.0));
+    assert!(slider.rect().right() <= PHONE.x);
+    let c = h.state().0.s.gain_range();
+    assert_eq!((c.min, c.max, c.step), (0.0, 48.0, 6.0));
+}
+
+#[test]
+fn radio_view_tracks_usable_passband_until_manual_zoom() {
+    let mut r = Rig::new();
+    r.app.sent.source = Some(SourceKind::Device { driver: "airspyhf".into(), args: String::new() });
+    let snap = Arc::make_mut(&mut r.app.snap);
+    snap.sample_rate = 768_000.0;
+    snap.dc_shift = 30_000.0;
+    r.run(vec![]);
+    assert!((r.view().rate - 614_400.0).abs() < 1.0);
+    assert_eq!(r.view().center, 100e6 - 30_000.0);
+    Arc::make_mut(&mut r.app.snap).dc_shift = -30_000.0;
+    r.run(vec![]);
+    assert_eq!(r.view().center, 100e6 + 30_000.0);
+    let snap = Arc::make_mut(&mut r.app.snap);
+    snap.sample_rate = 192_000.0;
+    snap.dc_shift = 30_000.0;
+    r.run(vec![]);
+    assert!((r.view().lo() - (100e6 - 96_000.0)).abs() < 1.0);
+    assert!((r.view().hi() - (100e6 + 46_800.0)).abs() < 1.0);
+    // A measured passband wins over the generic radio profile.
+    Arc::make_mut(&mut r.app.snap).usable = Some((-93_000.0, 32_000.0));
+    r.run(vec![]);
+    assert!((r.view().rate - 125_000.0).abs() < 1.0);
+    assert_eq!(r.view().center, 100e6 - 30_500.0);
+    r.app.s.zoom = 1.0; // All
+    r.run(vec![]);
+    r.run(vec![]);
+    assert_eq!(r.view().rate, 192_000.0);
+    assert_eq!(r.view().center, 100e6);
+}
+
 fn new_app() -> RustyAirSdrApp {
     let ctx = egui::Context::default();
     let cc = eframe::CreationContext::_new_kittest(ctx);

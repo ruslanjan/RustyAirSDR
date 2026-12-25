@@ -185,6 +185,10 @@ impl Source for HydraLibSource {
         Ok(self.center)
     }
 
+    fn gain_control(&self) -> Option<rusty_air_sdr_core::GainControl> {
+        Some(self.cfg.gain.control())
+    }
+
     /// As the own driver: a step 0..21 of the linearity table, None = AGC.
     fn set_gain(&mut self, db: Option<f32>) -> Result<()> {
         let g = match db {

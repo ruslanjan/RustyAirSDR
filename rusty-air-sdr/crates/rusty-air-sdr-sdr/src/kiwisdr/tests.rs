@@ -120,6 +120,9 @@ fn loopback_kiwi() {
     assert!(cmds.contains(&agc_cmd(false, 30)));
     assert_eq!(cmds.last().unwrap(), &tune_cmd(10e6, 5000));
     server.join().unwrap();
+    k.sh.ws.close();
+    assert!(k.set_gain(Some(90.0)).is_err());
+    assert_eq!(k.gain_control().unwrap().value, Some(30.0));
 }
 
 #[test]

@@ -39,6 +39,13 @@ pub struct Slice {
 }
 
 impl Slice {
+    /// Edges of real signal relative to this slice. Mixing a slice or zoom
+    /// to baseband does not make the radio's wrapped bins valid again.
+    pub(super) fn valid_offsets(&self, radio: &RadioInfo) -> (f64, f64) {
+        let (lo, hi) = rusty_air_sdr_engine::valid_span(self.span_rate, -radio.dc_hz.unwrap_or(0.0));
+        (lo - self.shift_hz, hi - self.shift_hz)
+    }
+
     /// Samples of the whole span.
     pub fn whole(rf_hz: f64, fs: f64) -> Slice {
         Slice {
@@ -145,7 +152,8 @@ pub fn identify_signal(
 
 fn identify_signal_in(x: &[Complex32], fs: f64, s: &Slice, reg: &Region, radio: &RadioInfo) -> IdResult {
     let pad = (reg.bw_hz * 0.15).max(fs / 4096.0 * 2.0);
-    identify_region_in(x, fs, s, reg.lo_hz - pad, reg.hi_hz + pad, radio)
+    let (lo, hi) = s.valid_offsets(radio);
+    identify_region_in(x, fs, s, (reg.lo_hz - pad).max(lo), (reg.hi_hz + pad).min(hi), radio)
 }
 
 /// Name the signal at `hz` (a click, the tuned channel, a scan hit). The
@@ -180,11 +188,28 @@ pub fn identify_at_in(
     width_hz: f64,
     radio: &RadioInfo,
 ) -> (Region, IdResult) {
+    let (lo, hi) = s.valid_offsets(radio);
+    if !(lo..=hi).contains(&hz) {
+        // A clipped empty region must never become a request for the
+        // strongest signal. This also covers direct callers such as scans.
+        let centre_hz = s.shift_hz + hz;
+        let mut id = IdResult::default();
+        id.f.centre_hz = centre_hz;
+        id.headline = "Outside the captured band.".into();
+        let reg = Region { centre_hz, lo_hz: centre_hz, hi_hz: centre_hz, ..Region::default() };
+        return (reg, id);
+    }
     let zr = (4.0 * width_hz).max(ZOOM_MIN_RATE);
     if width_hz <= ZOOM_MAX_WIDTH && zr <= 0.5 * fs {
         return zoom_at(x, fs, s, hz, width_hz, zr, radio);
     }
-    let reg = region_at(x, fs, hz, width_hz.max(fs / 4096.0 * 8.0));
+    let mut reg = region_at(x, fs, hz, width_hz.max(fs / 4096.0 * 8.0));
+    if reg.lo_hz < lo || reg.hi_hz > hi {
+        reg.lo_hz = reg.lo_hz.max(lo);
+        reg.hi_hz = reg.hi_hz.min(hi);
+        reg.bw_hz = reg.hi_hz - reg.lo_hz;
+        reg.centre_hz = 0.5 * (reg.lo_hz + reg.hi_hz);
+    }
     let r = identify_signal_in(x, fs, s, &reg, radio);
     let reg = Region {
         lo_hz: reg.lo_hz + s.shift_hz,
@@ -207,10 +232,12 @@ pub fn identify_all(
 ) -> Vec<(Region, IdResult)> {
     let hf = rf_hz > 0.0 && rf_hz < HF_TOP;
     let mut out: Vec<(Region, IdResult)> = Vec::new();
-    for reg in regions_of_span(x, fs, rf_hz, max_n, 8.0) {
-        if !keep(&reg) {
-            continue;
-        }
+    // A strong carrier in the wrapped part must not displace a genuine
+    // one. Limit the expensive identifications after filtering the peaks.
+    let regions = regions_of_span(x, fs, rf_hz, usize::MAX, 8.0);
+    let (lo, hi) = Slice::whole(rf_hz, fs).valid_offsets(radio);
+    let inside = |r: &Region| r.lo_hz >= lo && r.hi_hz <= hi && keep(r);
+    for reg in regions.into_iter().filter(inside).take(max_n) {
         if hf && reg.bw_hz <= ZOOM_MAX_WIDTH {
             // as "Tuned channel" on it: in fine bins, the two tones of
             // an FSK pair as one signal (each tone was named apart)

@@ -309,6 +309,18 @@ fn voice_tabs_draw_and_the_marker_follows_the_bandwidth() {
     assert_eq!(app.channel_band(), (-6_250.0, 6_250.0));
     Arc::make_mut(&mut app.snap).params = vec![Param::float("bandwidth_khz", "Bandwidth (kHz)", 25.0, 1.0, 40.0)];
     assert_eq!(app.channel_band(), (-12_500.0, 12_500.0));
+    // No engine response yet. Both plot and waterfall must already reflect the drag.
+    app.s.mode = ModeId("nfm");
+    Arc::make_mut(&mut app.snap).mode = Some(app.s.mode);
+    app.set_param("bandwidth_khz".into(), "8.5".into());
+    assert_eq!(app.channel_band(), (-4250.0, 4250.0));
+    app.set_param("width".into(), "6.25 kHz".into());
+    assert_eq!(app.channel_band(), (-3125.0, 3125.0));
+    app.set_param("bandwidth_khz".into(), "8.5".into());
+    assert_eq!(app.s.params["nfm"]["bandwidth_khz"], "8.5");
+    assert!(!app.s.params["nfm"].contains_key("width"));
+    app.filter_edit.as_mut().unwrap().3 -= Duration::from_secs(1);
+    assert_eq!(app.channel_band(), (-12_500.0, 12_500.0));
 }
 
 // Mode settings from the Settings window reach the receiver, also when

@@ -365,6 +365,19 @@ impl Source for FunCubeSource {
 
     /// Pro+: the IF gain (0..59 dB); the LNA and mixer switches keep their
     /// state. Pro: the LNA gain (-5..30 dB). None: Pro+ IF 30 dB, Pro LNA 20 dB.
+    fn gain_control(&self) -> Option<rusty_air_sdr_core::GainControl> {
+        use rusty_air_sdr_core::GainControl;
+        let mut control = match self.model {
+            Model::ProPlus => GainControl::db(0.0, 59.0, 1.0, Some(self.gains.if1)),
+            Model::Pro => {
+                let tenths = proto::PRO_LNA.iter().map(|(_, db)| (db * 10.0) as i32).collect();
+                GainControl::rtl(tenths, Some(self.gains.lna))
+            }
+        };
+        control.auto = false;
+        Some(control)
+    }
+
     fn set_gain(&mut self, db: Option<f32>) -> Result<()> {
         match self.model {
             Model::ProPlus => {

@@ -8,8 +8,9 @@
 use crate::settings::Settings;
 use crate::widgets::mode_picker::{around_inline, mode_picker_inline};
 use crate::widgets::phone_bar::{TOUCH_H, is_touch};
+use crate::widgets::toolbar::step_text;
 use egui::Ui;
-use rusty_air_sdr_core::{Hz, ModeId};
+use rusty_air_sdr_core::{Hz, ModeId, SourceKind};
 use rusty_air_sdr_engine::{Command, SecondSpec, Snapshot};
 use rusty_air_sdr_modes::registry;
 use serde::{Deserialize, Serialize};
@@ -100,9 +101,42 @@ pub fn msps(r: f64) -> String {
 }
 
 /// The RATE row.
-pub fn rate_row(ui: &mut Ui, s: &mut Settings, snap: &Snapshot, out: &mut Vec<Command>) {
-    let auto = if snap.auto_rate > 0.0 { snap.auto_rate } else { registry::info(s.mode).map_or(2.4e6, |i| i.source_rate) };
+pub fn rate_row(ui: &mut Ui, s: &mut Settings, snap: &Snapshot, active: Option<&SourceKind>, out: &mut Vec<Command>) {
+    // A pending edit to Source must not change the live radio's profile.
+    let configured = if active.is_none() { s.source.to_kind().ok() } else { None };
+    let source = active.or(configured.as_ref());
+    let radio = matches!(source, Some(SourceKind::RtlUsb { .. } | SourceKind::RtlTcp { .. } | SourceKind::Device { .. }));
+    let live = radio && snap.running && snap.sample_rate.is_finite() && snap.sample_rate > 0.0;
+    let usable = source.and_then(|kind| {
+        let profile = rusty_air_sdr_scan::fastscan::radio_for_source(kind);
+        (!matches!(profile.id.as_str(), "generic" | "bandsim")).then_some(profile.usable_frac)
+    });
+    let hf_plus = matches!(source, Some(SourceKind::Device { driver, .. }) if driver == "airspyhf");
+    let rate_and_width = |r: f64| {
+        let width = if hf_plus {
+            rusty_air_sdr_sdr::airspyhf::band::usable_hz(r, false, -rusty_air_sdr_sdr::airspyhf::IF_SHIFT_HZ)
+                .map(|(lo, hi)| f64::from(hi - lo))
+        } else {
+            usable.map(|fraction| r * fraction)
+        };
+        match width {
+            Some(width) => format!("{} · {} usable", msps(r), step_text(width)),
+            None => msps(r),
+        }
+    };
+    let decim = f64::from(s.radio.decimation());
+    let auto = if live && snap.rate_request.is_none() {
+        snap.sample_rate / decim
+    } else if snap.auto_rate > 0.0 {
+        snap.auto_rate
+    } else {
+        registry::info(s.mode).map_or(2.4e6, |i| i.source_rate)
+    };
+    let phone = crate::widgets::sheet::area(ui.ctx()).is_some();
     ui.horizontal(|ui| {
+        if phone {
+            ui.spacing_mut().interact_size.y = crate::widgets::phone_bar::TOUCH_H;
+        }
         let l = ui.weak("RATE");
         let shown = match s.sample_rate {
             Some(r) => msps(r),
@@ -117,9 +151,12 @@ pub fn rate_row(ui: &mut Ui, s: &mut Settings, snap: &Snapshot, out: &mut Vec<Co
                 if ui.selectable_label(s.sample_rate.is_none(), format!("Auto ({})", msps(auto))).clicked() {
                     pick = Some(None);
                 }
-                for &r in rates {
+                for &hardware in rates {
+                    // The driver lists hardware rates. The engine multiplies
+                    // the requested base rate by the decimation on open.
+                    let r = hardware / decim;
                     let sel = s.sample_rate.is_some_and(|c| (c - r).abs() <= 1.0);
-                    if ui.selectable_label(sel, msps(r)).clicked() {
+                    if ui.selectable_label(sel, rate_and_width(hardware)).clicked() {
                         pick = Some(Some(r));
                     }
                 }
@@ -131,34 +168,37 @@ pub fn rate_row(ui: &mut Ui, s: &mut Settings, snap: &Snapshot, out: &mut Vec<Co
             })
             .response
             .labelled_by(l.id)
-            .on_hover_text("Sample rate of the radio for this mode. Auto is the mode's own rate.");
+            .on_hover_text("Auto requests the mode's preferred rate. Higher rates show more spectrum and use more USB bandwidth and CPU time.");
         if let Some(p) = pick
             && p != s.sample_rate
         {
             s.sample_rate = p;
             out.push(Command::SetSampleRate(p));
         }
-        let mut more = String::new();
-        if let Some(i) = registry::info(s.mode) {
-            more.push_str(&format!("This mode asks for {}.\n", msps(i.source_rate)));
+        if decim > 1.0 {
+            ui.weak(format!("×{decim}"));
         }
-        more.push_str(
-            "A higher rate shows more spectrum but needs more USB bandwidth and processor time: when the status bar reports samples lost on the radio side, choose a lower rate.",
-        );
-        if snap.running && snap.asked_rate > 0.0 {
-            more.push_str(&format!("\nThe radio runs at {}.", msps(snap.asked_rate)));
-        }
-        ui.weak("About the sample rate").on_hover_text(more);
     });
+    if live {
+        let live_width = match snap.usable {
+            Some((lo, hi)) if hi > lo => format!("{} · {} usable", msps(snap.sample_rate), step_text(hi - lo)),
+            _ => rate_and_width(snap.sample_rate),
+        };
+        ui.label(format!("Live {live_width}"));
+        ui.weak("Changing the rate reopens the radio.");
+    }
     // "Manual…": a typed rate in Msps
     if let Some(mut buf) = ui.data(|d| d.get_temp::<String>(manual_id())) {
         let mut done = false;
         ui.horizontal(|ui| {
+            if phone {
+                ui.spacing_mut().interact_size.y = crate::widgets::phone_bar::TOUCH_H;
+            }
             let l = ui.weak("Rate");
             let r = ui.add(egui::TextEdit::singleline(&mut buf).desired_width(70.0).hint_text("2.4")).labelled_by(l.id);
             ui.weak("Msps");
             let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if (ui.small_button("Set").clicked() || enter)
+            if (ui.button("Set").clicked() || enter)
                 && let Some(rate) = manual_rate(&buf)
             {
                 if s.sample_rate != Some(rate) {
@@ -167,7 +207,7 @@ pub fn rate_row(ui: &mut Ui, s: &mut Settings, snap: &Snapshot, out: &mut Vec<Co
                 }
                 done = true;
             }
-            done |= ui.small_button("Cancel").clicked();
+            done |= ui.button("Cancel").clicked();
         });
         ui.data_mut(|d| {
             if done {

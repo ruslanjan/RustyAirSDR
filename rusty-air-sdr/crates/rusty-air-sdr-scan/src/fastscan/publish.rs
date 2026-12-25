@@ -20,7 +20,7 @@ impl FastScanTap {
         self.snap.phase = match self.st {
             St::Idle => ScanPhase::Idle,
             St::NeedRate => ScanPhase::WaitingForSource,
-            St::Tuning { .. } => ScanPhase::Tuning,
+            St::Tuning { .. } | St::Interrupted { .. } => ScanPhase::Tuning,
             St::Settling { .. } => ScanPhase::Settling,
             St::Measuring => ScanPhase::Measuring,
         };

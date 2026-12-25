@@ -385,6 +385,11 @@ impl Source for KiwiSource {
         Ok(f)
     }
 
+    fn gain_control(&self) -> Option<rusty_air_sdr_core::GainControl> {
+        let value = lock(&self.sh.wanted).gain.map(|g| g as f32);
+        Some(rusty_air_sdr_core::GainControl::db(0.0, 120.0, 1.0, value))
+    }
+
     fn set_gain(&mut self, db: Option<f32>) -> Result<()> {
         let g = db.map(|d| {
             if d.is_finite() {
@@ -393,8 +398,10 @@ impl Source for KiwiSource {
                 0
             }
         });
+        if !self.sh.ws.send_text(&agc_cmd(g.is_none(), g.unwrap_or(50))) {
+            return Err(Error::Device("KiwiSDR: gain command failed".into()));
+        }
         lock(&self.sh.wanted).gain = g;
-        self.sh.ws.send_text(&agc_cmd(g.is_none(), g.unwrap_or(50)));
         Ok(())
     }
 

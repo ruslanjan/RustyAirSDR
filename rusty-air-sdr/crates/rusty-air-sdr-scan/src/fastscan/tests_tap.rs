@@ -27,6 +27,7 @@ pub(super) struct World {
     /// pauses of 0.4 s in each second.
     speech: bool,
     pub(super) centre: f64,
+    pub(super) dc_shift: f64,
     offset: f64,
     /// The radio follows `SetCenter`.
     retunes: bool,
@@ -55,6 +56,7 @@ impl World {
             dev: 0.0,
             speech: false,
             centre,
+            dc_shift: 0.0,
             offset: 0.0,
             retunes,
             fails: 0..0,
@@ -75,7 +77,7 @@ impl World {
             offset: self.offset,
             source_rate: self.rate,
             channel_rate: 48e3,
-            dc_shift: 0.0,
+            dc_shift: self.dc_shift,
         }
     }
     fn noise(&mut self) -> f32 {
@@ -262,6 +264,43 @@ fn stop_in_the_middle_restores_centre() {
     assert_eq!(w.centre, 97.1e6);
     assert_eq!(w.offset, 1234.0);
     assert_eq!(s.restored_center, Some(97.1e6));
+}
+
+#[test]
+fn a_sweep_does_not_wait_forever_on_a_different_frequency() {
+    let (c, t) = clock();
+    let (mut tap, h) = FastScanTap::with_clock(c);
+    let mut w = World::new(&TONES, 98e6, true);
+    h.start(start("100-101", 0));
+    run(&mut tap, &h, &mut w, &t, 30);
+    assert!(h.snapshot().running);
+    w.centre = 120e6;
+    run(&mut tap, &h, &mut w, &t, 150);
+    let s = h.snapshot();
+    assert!(!s.running && s.note.contains("retuned"), "{:?}", s.phase);
+    assert_eq!(w.centre, 120e6, "leave the new tuning alone");
+    assert_eq!(s.restored_center, None);
+}
+
+#[test]
+fn a_sweep_ends_when_its_input_ends_or_changes_rate() {
+    let new_rate = World::new(&[], 120e6, false).tuning();
+    for ev in [TapEvent::EndOfInput, TapEvent::Stopped, TapEvent::Tuned(&new_rate)] {
+        let (c, t) = clock();
+        let (mut tap, h) = FastScanTap::with_clock(c);
+        let mut w = World::new(&TONES, 98e6, true);
+        w.rate = 1e6;
+        h.start(start("100-101", 0));
+        run(&mut tap, &h, &mut w, &t, 30);
+        assert!(h.snapshot().running);
+        let mut out = Vec::new();
+        tap.step(&ev, &mut out);
+        let s = h.snapshot();
+        assert!(!s.running && !s.note.is_empty(), "{:?}", s.phase);
+        assert_eq!(s.stats.active_hits, 0);
+        assert!(out.is_empty());
+        assert!(h.take_events(100).contains(&FastScanEvent::Stopped));
+    }
 }
 
 #[test]

@@ -301,11 +301,21 @@ impl Source for Rx888Source {
         Ok(f)
     }
 
+    fn gain_control(&self) -> Option<rusty_air_sdr_core::GainControl> {
+        let value = self.stages.is_none().then_some(self.cfg.gain.clamp(0.0, GAIN_MAX_DB) as f32);
+        Some(rusty_air_sdr_core::GainControl {
+            auto: false,
+            manual_stages: self.stages.is_some(),
+            ..rusty_air_sdr_core::GainControl::db(0.0, GAIN_MAX_DB as f32, 0.5, value)
+        })
+    }
+
     /// dB; None = 30 dB (the radio has no automatic gain).
     fn set_gain(&mut self, db: Option<f32>) -> Result<()> {
+        let before = (self.cfg.gain, self.stages);
         self.cfg.gain = db.map_or(30.0, f64::from);
         self.stages = None;
-        self.apply()
+        self.apply().inspect_err(|_| (self.cfg.gain, self.stages) = before)
     }
 
     fn gain_stages(&self) -> Vec<GainStage> {

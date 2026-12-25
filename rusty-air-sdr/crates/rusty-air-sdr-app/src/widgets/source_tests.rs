@@ -72,6 +72,9 @@ fn saved_radio_with_options_and_one_not_plugged_in() {
     let mut h = harness(s);
     h.run();
     combo(&h, "HackRF One 925f");
+    h.state_mut().0.source.device_args = "gain=20".into();
+    h.run();
+    combo(&h, "HackRF One 925f");
     h.state_mut().0.source.device_args = "serial=zzzz".into();
     h.run();
     combo(&h, "HackRF (not found)");

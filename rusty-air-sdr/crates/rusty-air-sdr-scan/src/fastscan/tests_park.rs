@@ -83,6 +83,54 @@ fn a_named_signal_gets_every_sample_of_the_stay() {
 }
 
 #[test]
+fn clearing_channels_discards_the_in_progress_identification() {
+    let (c, t) = clock();
+    let (mut tap, h) = FastScanTap::with_clock(c);
+    let mut w = World::new(&[(100.5e6, 0.05)], 99e6, true);
+    (w.rate, w.lag) = (RATE, LAG);
+    let mut s = start("100-101", 0);
+    s.park.identify = true;
+    h.start(s);
+    run(&mut tap, &h, &mut w, &t, 40);
+    let old = h.snapshot().channels[0].hit.id;
+    h.send(FastScanCmd::ClearChannels);
+    run(&mut tap, &h, &mut w, &t, 220);
+    let fresh = h.snapshot().channels[0].hit.id;
+    assert_ne!(fresh, old, "a queued name still refers to the old hit");
+    let ids: Vec<_> = captures(&h).into_iter().filter_map(|c| match c {
+        Capture::Identify { hit, .. } => Some(hit),
+        _ => None,
+    }).collect();
+    assert_eq!(ids, [fresh]);
+}
+
+#[test]
+fn the_identifier_gets_one_continuous_capture_with_its_own_tuning() {
+    let (c, t) = clock();
+    let (mut tap, h) = FastScanTap::with_clock(c);
+    let mut w = World::new(&[(100.5e6, 0.05)], 99e6, true);
+    (w.rate, w.lag, w.keep) = (RATE, LAG, true);
+    let mut s = start("100-101", 0);
+    s.park.identify = true;
+    h.start(s);
+    run(&mut tap, &h, &mut w, &t, 40);
+    tap.step(&rusty_air_sdr_engine::TapEvent::Started, &mut Vec::new());
+    run(&mut tap, &h, &mut w, &t, 40);
+    w.dc_shift = 35e3;
+    w.kept.clear();
+    run(&mut tap, &h, &mut w, &t, 220);
+    let caps = captures(&h);
+    let interrupted = caps.iter().filter(|c| matches!(c, Capture::NotIdentified { .. })).count();
+    assert_eq!(interrupted, 2);
+    let (shift, x) = caps.iter().find_map(|c| match c {
+        Capture::Identify { dc_shift, samples, .. } => Some((*dc_shift, samples)),
+        _ => None,
+    }).expect("name it again with the new tuning");
+    assert_eq!(shift, w.dc_shift);
+    assert!(find_piece(&w.kept, x).is_some());
+}
+
+#[test]
 fn a_retune_during_the_stay_names_the_signal_at_the_next_look() {
     let (c, t) = clock();
     let (mut tap, h) = FastScanTap::with_clock(c);

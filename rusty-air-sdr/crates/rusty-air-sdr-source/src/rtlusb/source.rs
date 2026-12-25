@@ -51,6 +51,7 @@ impl RtlUsbSource {
             )
         };
         let mut radio = RtlRadio {
+            gain: TunerGain::Auto,
             base: model::model_from_strings(&vendor, &product),
             settings: cfg.radio.clone(),
             ds: 0,
@@ -58,9 +59,18 @@ impl RtlUsbSource {
             offset: false,
             notes: Vec::new(),
         };
-        apply_radio(&mut dev, &mut radio, tuner, f64::from(freq))?;
-        tune(&mut dev, &mut radio, freq)?;
-        apply_gain(&mut dev, cfg.gain)?;
+        apply_radio(&mut dev, &mut radio, tuner, freq, true)?;
+        let n = dev.get_tuner_gains(None).max(0) as usize;
+        let mut gains = vec![0; n];
+        dev.get_tuner_gains(Some(&mut gains));
+        let gain = rusty_air_sdr_core::GainControl::rtl(gains, cfg.gain);
+        let initial = tuner_gain(&gain.tenths, cfg.gain)?;
+        if radio.ds == 0 {
+            change_tuner_gain(&mut radio.gain, initial, |g| apply_gain(&mut dev, g))
+                .map_err(Error::Device)?;
+        } else {
+            radio.gain = initial;
+        }
         dev.reset_buffer();
         log::info!(
             "{name}: opened ({}), {} S/s, {:.3} MHz",
@@ -89,6 +99,7 @@ impl RtlUsbSource {
             .name("rusty-air-sdr-rtlusb".into())
             .spawn(move || reader(sh, stream))?;
         Ok(RtlUsbSource {
+            gain,
             shared,
             thread: Some(thread),
         })
@@ -143,15 +154,20 @@ impl RtlUsbSource {
     /// Frequency correction in ppm.
     pub fn set_ppm(&mut self, ppm: i32) -> Result<()> {
         // librtlsdr answers -2 when the value is already set: that is not an error.
+        let radio = lock(&self.shared.radio);
         self.with_dev(|d| {
             retry_once(d, "frequency correction", |d| {
                 match d.set_freq_correction(ppm) {
                     -2 => 0,
                     r => r,
                 }
-            })
+            })?;
+            // Changing the clock correction retunes the R82xx.
+            if radio.ds == 0 && matches!(radio.gain, TunerGain::Stages(..)) {
+                apply_gain(d, radio.gain)?;
+            }
+            Ok(())
         })
-        .map(|_| ())
     }
 
     /// Antenna power (bias-T on GPIO 0; RTL-SDR Blog V3 / V4).
@@ -161,9 +177,19 @@ impl RtlUsbSource {
     }
 }
 
+fn tuner_gain(gains: &[i32], db: Option<f32>) -> Result<TunerGain> {
+    match db {
+        None => Ok(TunerGain::Auto),
+        Some(db) => nearest_gain(gains, db)
+            .map(TunerGain::Tenths)
+            .ok_or_else(|| Error::Unsupported("RTL-SDR: no tuner gains".into())),
+    }
+}
+
 /// Direct sampling, offset tuning and the RTL AGC for frequency `f` (port
 /// of the C++ `RtlSource::configure`). Only what changed is written.
-fn apply_radio(d: &mut Dev, r: &mut RtlRadio, tuner: Tuner, f: f64) -> Result<()> {
+fn apply_radio(d: &mut Dev, r: &mut RtlRadio, tuner: Tuner, hz: u32, retune: bool) -> Result<()> {
+    let f = f64::from(hz);
     if r.settings.treat_as_v4
         && tuner == Tuner::R828D
         && !d.check_dongle_model("RTLSDRBlog", "Blog V4")
@@ -179,7 +205,6 @@ fn apply_radio(d: &mut Dev, r: &mut RtlRadio, tuner: Tuner, f: f64) -> Result<()
             ["off", "on (I input)", "on (Q input)"][ds.clamp(0, 2) as usize],
             f / 1e6
         );
-        r.ds = ds;
         if ds != 0 {
             r.offset = false; // refused while direct sampling is on
         }
@@ -194,7 +219,17 @@ fn apply_radio(d: &mut Dev, r: &mut RtlRadio, tuner: Tuner, f: f64) -> Result<()
         retry_once(d, "RTL AGC", |d| d.set_agc_mode(on))?;
         r.agc = on;
     }
+    let was_direct = r.ds != 0;
+    r.ds = ds;
     r.notes = model::notes(tuner, m, ds, f);
+    if retune {
+        tune(d, r, hz)?;
+    }
+    // Leaving direct sampling reinitializes the tuner. R82xx tuning also
+    // writes VGA step 8, so replay custom stages after the final retune.
+    if ds == 0 && (was_direct || (retune && matches!(r.gain, TunerGain::Stages(..)))) {
+        apply_gain(d, r.gain)?;
+    }
     Ok(())
 }
 
@@ -236,8 +271,7 @@ impl Source for RtlUsbSource {
         let tuner = self.shared.tuner;
         let mut radio = lock(&self.shared.radio);
         let used = self.with_dev(|d| {
-            apply_radio(d, &mut radio, tuner, f64::from(hz))?;
-            tune(d, &mut radio, hz)?;
+            apply_radio(d, &mut radio, tuner, hz, true)?;
             Ok(d.get_center_freq())
         })?;
         lock(&self.shared.settings).freq = used;
@@ -247,13 +281,33 @@ impl Source for RtlUsbSource {
         Ok(f64::from(used))
     }
 
+    fn gain_control(&self) -> Option<rusty_air_sdr_core::GainControl> {
+        let radio = lock(&self.shared.radio);
+        Some(if radio.ds == 0 {
+            let mut control = self.gain.clone();
+            control.manual_stages = matches!(radio.gain, TunerGain::Stages(..));
+            control.value = match radio.gain {
+                TunerGain::Tenths(g) => Some(g as f32 / 10.0),
+                _ => None,
+            };
+            control
+        } else {
+            rusty_air_sdr_core::GainControl::fixed()
+        })
+    }
+
     fn set_gain(&mut self, db: Option<f32>) -> Result<()> {
-        self.with_dev(|d| apply_gain(d, db))
+        let next = tuner_gain(&self.gain.tenths, db)?;
+        let mut radio = lock(&self.shared.radio);
+        self.with_dev(|d| change_tuner_gain(&mut radio.gain, next, |g| apply_gain(d, g)).map_err(Error::Device))
     }
 
     /// The LNA, the mixer and the VGA of an R820T / R828D by their steps
     /// (0..15); another tuner has only the one gain.
     fn gain_stages(&self) -> Vec<rusty_air_sdr_core::GainStage> {
+        if lock(&self.shared.radio).ds != 0 {
+            return Vec::new();
+        }
         let Ok(Some((l, m, v))) = self.with_dev(|d| Ok(d.get_tuner_stage_gains())) else {
             return Vec::new();
         };
@@ -275,6 +329,7 @@ impl Source for RtlUsbSource {
         } else {
             0
         };
+        let mut radio = lock(&self.shared.radio);
         self.with_dev(|d| {
             let (mut l, mut m, mut v) = match (key, d.get_tuner_stage_gains()) {
                 ("rtl.lna" | "rtl.mixer" | "rtl.vga", Some(g)) => g,
@@ -285,7 +340,8 @@ impl Source for RtlUsbSource {
                 "rtl.mixer" => m = x,
                 _ => v = x,
             }
-            retry_once(d, "set gain stage", |d| d.set_tuner_stage_gains(l, m, v)).map(|_| ())
+            change_tuner_gain(&mut radio.gain, TunerGain::Stages(l, m, v), |g| apply_gain(d, g))
+                .map_err(Error::Device)
         })
     }
 
@@ -326,10 +382,10 @@ impl Source for RtlUsbSource {
 
     fn apply_radio_settings(&mut self, s: &rusty_air_sdr_core::RadioSettings) -> Result<()> {
         let tuner = self.shared.tuner;
-        let f = f64::from(lock(&self.shared.settings).freq);
+        let f = lock(&self.shared.settings).freq;
         let mut radio = lock(&self.shared.radio);
         radio.settings = s.clone();
-        self.with_dev(|d| apply_radio(d, &mut radio, tuner, f))
+        self.with_dev(|d| apply_radio(d, &mut radio, tuner, f, false))
     }
 
     fn sample_rates(&self) -> Vec<f64> {

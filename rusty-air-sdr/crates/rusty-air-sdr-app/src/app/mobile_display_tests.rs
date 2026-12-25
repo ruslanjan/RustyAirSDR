@@ -23,7 +23,7 @@ fn the_display_pop_up_keeps_what_is_used_while_looking() {
     h.get_by_label("Display").click();
     h.run();
     for label in
-        ["Peak hold", "Labels", "Spectrum averaging", "Waterfall contrast", "Waterfall speed", "1 / s", "Colours", "All display settings…"]
+        ["Display bandwidth", "Fit", "Peak hold", "Labels", "Spectrum averaging", "Waterfall contrast", "Waterfall speed", "1 / s", "Colours", "All display settings…"]
     {
         on_screen(&h, label);
     }

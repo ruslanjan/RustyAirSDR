@@ -131,6 +131,30 @@ fn ais_test_signal() {
 }
 
 #[test]
+fn a_narrow_continuous_signal_does_not_prove_a_mode() {
+    // Measurements from a 10 kHz pick on HF. The FM fallback gave
+    // Weather fax 68% confidence with no evidence of fax modulation.
+    let o = Options {
+        rf_hz: 5.83e6,
+        ..Options::default()
+    };
+    for module in [Mod::Fm, Mod::Carrier, Mod::Am] {
+        let mut r = IdResult::default();
+        r.f.valid = true;
+        r.f.rf_hz = o.rf_hz;
+        r.f.module = module;
+        r.f.obw_hz = 98.0;
+        r.f.duty = 1.0;
+        r.f.tones = 1;
+        score(&mut r, signatures(), &o, None, None, false);
+        r.cands.sort_by(|a, b| b.score.total_cmp(&a.score));
+        calibrate(&mut r);
+        assert_eq!(r.verdict, Verdict::Unknown, "{module:?}: {}", to_text(&r));
+        assert!(r.cands[0].confidence <= 0.2, "{}", to_text(&r));
+    }
+}
+
+#[test]
 fn a_carrier_and_noise() {
     let fs = 48e3;
     let n = 96_000;
@@ -141,6 +165,7 @@ fn a_carrier_and_noise() {
     }
     let r = identify(&x, fs, &Options::default());
     assert_eq!(r.f.module, Mod::Carrier, "{}", to_text(&r));
+    assert_eq!(r.verdict, Verdict::Unknown, "{}", to_text(&r));
     assert!((r.f.centre_hz - 3000.0).abs() < 50.0);
     let r = identify(&noise(n, 0.1, 5), fs, &Options::default());
     assert!(!r.f.valid);

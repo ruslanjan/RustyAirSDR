@@ -119,6 +119,11 @@ fn native_options(persist_window: bool, size: Option<(f32, f32)>) -> eframe::Nat
         .with_inner_size([w, h])
         // a narrow window uses the phone layout (`app::mobile`)
         .with_min_inner_size([340.0, 480.0]);
+    if !persist_window {
+        // eframe restores the last window geometry even with saving disabled.
+        // Keep --size independent of a maximised desktop receiver.
+        viewport = viewport.with_app_id("rustyairsdr-screenshot");
+    }
     if let Some(icon) = logo::window_icon() {
         viewport = viewport.with_icon(icon);
     }

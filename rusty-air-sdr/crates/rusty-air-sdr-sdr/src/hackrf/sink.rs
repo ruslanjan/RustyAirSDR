@@ -23,6 +23,11 @@ impl Source for HackRfSource {
         Ok(self.center)
     }
 
+    fn gain_control(&self) -> Option<rusty_air_sdr_core::GainControl> {
+        let value = self.cfg.gain.map(|g| (g.lna + g.vga) as f32);
+        Some(rusty_air_sdr_core::GainControl::db(0.0, 102.0, 2.0, value))
+    }
+
     fn set_gain(&mut self, db: Option<f32>) -> Result<()> {
         match db {
             None => {

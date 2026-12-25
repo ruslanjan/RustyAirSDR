@@ -393,7 +393,7 @@ pub enum SourceKind {
 }
 
 mod gain_stage;
-pub use gain_stage::GainStage;
+pub use gain_stage::{GainControl, GainStage};
 
 /// A source of complex samples.
 pub trait Source: Send {
@@ -401,7 +401,12 @@ pub trait Source: Send {
     fn center_frequency(&self) -> Hz;
     /// Ask for a new centre frequency. Return the frequency that is in use now.
     fn set_center_frequency(&mut self, f: Hz) -> Result<Hz>;
-    /// Ask for a gain in dB, or None for automatic gain.
+    /// The overall gain supported and last accepted by this driver. None
+    /// means the driver has no readback or range information.
+    fn gain_control(&self) -> Option<GainControl> {
+        None
+    }
+    /// Ask for a gain in the driver's units, or None for automatic gain.
     fn set_gain(&mut self, db: Option<f32>) -> Result<()>;
     /// Read the next samples into `out`. Return the count read (0 = no data now).
     /// Return Err(EndOfStream) at the end of a file that does not loop.

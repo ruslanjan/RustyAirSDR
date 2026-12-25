@@ -26,14 +26,37 @@ pub fn stored(ctx: &egui::Context) -> Vec<GainStage> {
     ctx.data(|d| d.get_temp::<Vec<GainStage>>(stages_id())).unwrap_or_default()
 }
 
-/// The one Gain slider. `now`: the gain the radio reports.
-pub fn gain_slider(ui: &mut Ui, s: &mut Settings, now: Option<f32>) -> egui::Response {
-    ui.add_enabled(!s.gain_auto, egui::Slider::new(&mut s.gain_db, 0.0..=50.0).suffix(" dB").step_by(0.5))
-        .on_hover_text(match now {
-            Some(g) if !s.gain_auto && (g - s.gain_db).abs() > 0.25 => format!("Gain of the radio. The radio has {g:.1} dB now."),
-            _ => "Gain of the radio (sent at most 5 times per second while you drag)".to_owned(),
-        })
-        .on_disabled_hover_text("Set Auto gain to Off to set the gain")
+/// The same control in the left panel, phone and Settings. Use an index
+/// for irregular tuner tables so a single arrow key always changes a step.
+pub fn gain_slider(ui: &mut Ui, s: &mut Settings) {
+    let c = s.gain_range();
+    if c.max <= c.min {
+        ui.weak("Unavailable");
+        return;
+    }
+    let mut v = c.snap(s.gain_db);
+    let mut index = c.tenths.iter().position(|&g| g as f32 / 10.0 == v).unwrap_or(0);
+    let mut slider = if c.tenths.is_empty() {
+        let suffix = if c.unit.is_empty() { "" } else { " dB" };
+        egui::Slider::new(&mut v, c.min..=c.max).step_by(f64::from(c.step)).suffix(suffix)
+    } else {
+        egui::Slider::new(&mut index, 0..=c.tenths.len() - 1)
+            .custom_formatter(|i, _| format!("{:.1} dB", c.tenths[(i as usize).min(c.tenths.len() - 1)] as f32 / 10.0))
+            .custom_parser(|text| {
+                let g = c.snap(text.trim_end_matches(" dB").parse().ok()?);
+                c.tenths.iter().position(|&v| v as f32 / 10.0 == g).map(|i| i as f64)
+            })
+    };
+    if c.manual_stages || s.gain_auto {
+        slider = slider.show_value(false);
+    }
+    let changed = ui.add_enabled(!s.gain_auto, slider)
+        .on_hover_text("Set receiver gain")
+        .on_disabled_hover_text("Turn off automatic gain to set a manual gain")
+        .changed();
+    if changed {
+        s.gain_db = c.tenths.get(index).map_or(v, |&g| g as f32 / 10.0);
+    }
 }
 
 /// One slider for each gain stage, as rows of a two-column grid (name,
@@ -83,7 +106,7 @@ pub fn stage_rows(ui: &mut Ui, s: &mut Settings, stages: &[GainStage]) {
 pub fn settings_row(ui: &mut Ui, s: &mut Settings) {
     let stages = stored(ui.ctx());
     if stages.is_empty() {
-        gain_slider(ui, s, None);
+        gain_slider(ui, s);
     } else {
         egui::Grid::new("settings-gain-stages").num_columns(2).show(ui, |ui| stage_rows(ui, s, &stages));
     }

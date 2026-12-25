@@ -26,8 +26,14 @@ impl Source for StageSource {
     fn set_center_frequency(&mut self, f: Hz) -> Result<Hz> {
         self.inner.set_center_frequency(f)
     }
+    fn gain_control(&self) -> Option<rusty_air_sdr_core::GainControl> {
+        (self.center_frequency() == 7.1e6).then(rusty_air_sdr_core::GainControl::fixed)
+    }
     fn set_gain(&mut self, db: Option<f32>) -> Result<()> {
         self.calls.lock().unwrap().push(format!("gain {db:?}"));
+        if db == Some(99.0) {
+            return Err(Error::Device("gain rejected".into()));
+        }
         if let Some(db) = db {
             (self.lna, self.vga) = (db / 2.0, db / 2.0);
         }
@@ -64,6 +70,35 @@ fn values(s: &crate::Snapshot) -> Vec<f32> {
 }
 
 #[test]
+fn rtl_rate_reopen_while_bypassed_defers_gain_until_tuner_returns() {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let logged = calls.clone();
+    let (mut f, _) = factories(tone_src(0.0), 1, None);
+    f.rate_follows_mode = |_| true;
+    f.open_source = Box::new(move |_, _| Ok(Box::new(StageSource {
+        inner: FakeSource { c: tone_src(0.0), n: 0, center: 100e6 },
+        lna: 0.0,
+        vga: 0.0,
+        calls: logged.clone(),
+    })));
+    let mut config = cfg(ModeId("ais"), 0.0, false);
+    config.source = SourceKind::RtlUsb { index: 0 };
+    let e = Engine::spawn_with(config, true, f);
+    assert!(e.send(Command::SetGain(Some(20.0))));
+    assert!(e.send(Command::SetGainStage { key: "fake.lna".into(), value: Some(32.0) }));
+    wait_for(&e, 5.0, |s| values(s) == [32.0, 10.0]);
+    calls.lock().unwrap().clear();
+    assert!(e.send(Command::SetCenter(7.1e6)));
+    assert!(e.send(Command::SetSampleRate(Some(1_024_000.0))));
+    let s = wait_for(&e, 5.0, |s| s.asked_rate == 1_024_000.0 && s.gain_control.is_some());
+    assert!(s.error.is_none(), "{:?}", s.error);
+    assert!(calls.lock().unwrap().is_empty());
+    assert!(e.send(Command::SetCenter(100e6)));
+    wait_for(&e, 5.0, |s| values(s) == [32.0, 10.0]);
+    assert_eq!(*calls.lock().unwrap(), ["gain Some(20.0)", "fake.lna 32"]);
+}
+
+#[test]
 fn stages_are_set_one_by_one_and_kept_over_a_gain_and_a_reopen() {
     let calls = Arc::new(Mutex::new(Vec::new()));
     let c2 = calls.clone();
@@ -85,6 +120,7 @@ fn stages_are_set_one_by_one_and_kept_over_a_gain_and_a_reopen() {
     let e = Engine::spawn_with(cfg(ModeId("ais"), 0.0, false), true, f);
     // automatic gain: the snapshot shows the stages, a kept stage waits
     let s = wait_for(&e, 5.0, |s| s.gain_stages.len() == 2);
+    assert!(calls.lock().unwrap().is_empty(), "opening must preserve the source default");
     assert_eq!(s.gain_stages[0].key, "fake.lna");
     assert!(e.send(Command::SetGain(Some(40.0))));
     wait_for(&e, 5.0, |s| values(s) == [20.0, 20.0]);
@@ -121,4 +157,18 @@ fn stages_are_set_one_by_one_and_kept_over_a_gain_and_a_reopen() {
     assert!(e.send(Command::SetGain(None)));
     wait_for(&e, 5.0, |_| calls.lock().unwrap().len() >= 2);
     assert_eq!(*calls.lock().unwrap(), ["fake.lna 8", "gain None"]);
+    calls.lock().unwrap().clear();
+    assert!(e.send(Command::SetSource(SourceKind::TestSignal(ModeId("nfm")))));
+    wait_for(&e, 5.0, |_| !calls.lock().unwrap().is_empty());
+    assert_eq!(*calls.lock().unwrap(), ["gain None"], "explicit AGC survives a reopen");
+    assert!(e.send(Command::SetGain(Some(20.0))));
+    wait_for(&e, 5.0, |s| s.gain == Some(20.0));
+    calls.lock().unwrap().clear();
+    assert!(e.send(Command::SetGain(Some(99.0))));
+    let s = wait_for(&e, 5.0, |s| s.gain_request == Some(Some(99.0)));
+    assert!(s.error.as_deref().unwrap().contains("gain rejected"));
+    assert_eq!(s.gain, Some(20.0));
+    assert_eq!(*calls.lock().unwrap(), ["gain Some(99.0)"]);
+    assert!(e.send(Command::SetGain(None)));
+    wait_for(&e, 5.0, |s| s.gain.is_none() && s.error.is_none());
 }

@@ -47,6 +47,15 @@ impl Worker {
         let Some(src) = self.source.as_mut() else {
             return Flow::Go;
         };
+        if self.gain_deferred && !radio::tuner_bypassed(&self.kind, src.as_ref()) {
+            self.gain_deferred = false;
+            if let Err(e) = radio::set_gain(src.as_mut(), self.gain) {
+                self.error = Some(format!("gain: {e}"));
+            } else if let Some(e) = radio::apply_gain_stages(src.as_mut(), self.gain, &self.stage_gains) {
+                self.error = Some(e);
+            }
+            self.dirty = true;
+        }
         let n = match src.read(&mut self.buf) {
             Ok(n) => n.min(self.buf.len()),
             Err(Error::EndOfStream) => {
@@ -87,7 +96,7 @@ impl Worker {
         }
         // One pass: finite samples, the peak and the DC removal. The
         // blocks after it (spectrum, channelizer, taps) get finite samples.
-        let dc = self.dc_remove.then_some(&mut self.dc);
+        let dc = self.remove_dc_now().then_some(&mut self.dc);
         let peak = condition(&mut self.buf[..n], dc);
         self.adc_peak = Some(self.adc_peak.map_or(peak, |p| p.max(peak)));
         if self.radio.converter.inverts() {
@@ -334,7 +343,7 @@ impl Worker {
                 .adc_peak
                 .take()
                 .map(|p| (20.0 * p.max(1e-6).log10()).clamp(-120.0, 20.0)),
-            dc_removal: self.dc_remove,
+            dc_removal: self.remove_dc_now(),
             station_search: self.search.on,
             spectrum_rbw_hz: self.spectrum.rbw_hz(),
             fft_auto: self.fft_auto,

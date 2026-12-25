@@ -18,6 +18,7 @@ pub(super) struct Sent {
     pub(super) center: Option<Hz>,
     pub(super) offset: Option<Hz>,
     pub(super) gain: Option<Option<f32>>,
+    pub(super) gain_pending: Option<Option<f32>>,
     /// The gain stages as the engine has them (`Command::SetGainStage`).
     pub(super) stages: std::collections::BTreeMap<String, f32>,
     pub(super) volume: Option<f32>,

@@ -202,7 +202,11 @@ pub fn rows() -> Vec<Row> {
             keys: "agc gain",
             differs: |s, d| s.gain_auto != d.gain_auto,
             ui: |ui, s| {
-                crate::widgets::named_checkbox(ui, &mut s.gain_auto, "Automatic gain");
+                if s.gain_range().auto {
+                    crate::widgets::named_checkbox(ui, &mut s.gain_auto, "Automatic gain");
+                } else {
+                    ui.weak("Unavailable on this input");
+                }
             },
         },
         Row {

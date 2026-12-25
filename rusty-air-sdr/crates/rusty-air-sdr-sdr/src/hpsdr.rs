@@ -297,6 +297,14 @@ impl Source for HpsdrSource {
     }
 
     /// The LNA gain, -12..+48 dB (HL2); None keeps it.
+    fn gain_control(&self) -> Option<rusty_air_sdr_core::GainControl> {
+        let value = f32::from(lock(&self.sh.regs).lna) - 12.0;
+        Some(rusty_air_sdr_core::GainControl {
+            auto: false,
+            ..rusty_air_sdr_core::GainControl::db(-12.0, 48.0, 1.0, Some(value))
+        })
+    }
+
     fn set_gain(&mut self, db: Option<f32>) -> Result<()> {
         if let Some(d) = db.filter(|d| d.is_finite()) {
             lock(&self.sh.regs).lna = (d.clamp(-12.0, 48.0).round() + 12.0) as u8;

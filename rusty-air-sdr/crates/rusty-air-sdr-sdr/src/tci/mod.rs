@@ -435,6 +435,10 @@ impl Source for TciSource {
     }
 
     /// TCI has no receive gain (the AGC stays the server's).
+    fn gain_control(&self) -> Option<rusty_air_sdr_core::GainControl> {
+        Some(rusty_air_sdr_core::GainControl::fixed())
+    }
+
     fn set_gain(&mut self, _db: Option<f32>) -> Result<()> {
         Ok(())
     }

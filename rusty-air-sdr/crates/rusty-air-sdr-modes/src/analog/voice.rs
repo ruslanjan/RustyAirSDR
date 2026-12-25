@@ -13,9 +13,10 @@ use rusty_air_sdr_core::{
     AudioBlock, Complex32, Decode, Error, ModeId, Param, ParamKind, Receiver, Result, RxOutput,
     RxStatus,
 };
-use rusty_air_sdr_dsp::fir::lowpass_taps;
+use rusty_air_sdr_dsp::fir::{Window, lowpass_taps_with};
 use rusty_air_sdr_dsp::util::{mean_power, power_to_db};
 use rusty_air_sdr_dsp::{Agc, AmDemod, ComplexFir, DcBlocker, Pll, Resampler};
+use std::collections::VecDeque;
 
 pub(super) const FS: f32 = 48_000.0;
 pub(super) const RATE: u32 = 48_000;
@@ -104,6 +105,16 @@ const AM_BW: (f32, f32) = (40.0, 20_000.0);
 /// Below this width the AM channel is filtered at a lower rate (see [`Narrow`]).
 const AM_NARROW_BELOW: f32 = 2_000.0;
 
+/// Reject strong adjacent carriers and their sidebands before the
+/// envelope detector turns them into audible beats.
+fn am_channel(bw: f32, rate: f32) -> ComplexFir {
+    ComplexFir::new(lowpass_taps_with(
+        0.5 * bw / rate,
+        0.2 * bw / rate,
+        Window::Kaiser { atten_db: 100.0 },
+    ))
+}
+
 /// A channel narrower than [`AM_NARROW_BELOW`]: the 48 kHz samples go down
 /// to about 8 times the width, through the channel filter there (a filter
 /// this narrow at 48 kHz would need tens of thousands of taps) and back up
@@ -122,7 +133,7 @@ impl Narrow {
         let rate = FS / factor;
         Narrow {
             down: Resampler::new(f64::from(FS), f64::from(rate)),
-            chan: ComplexFir::new(lowpass_taps(0.5 * bw / rate, 0.2 * bw / rate)),
+            chan: am_channel(bw, rate),
             up: Resampler::new(f64::from(rate), f64::from(FS)),
             low: Vec::new(),
             filtered: Vec::new(),
@@ -160,6 +171,13 @@ pub(super) fn float_param(key: &str, label: &str, value: f32, min: f32, max: f32
 
 // ---------------------------------------------------------------- AM
 
+// Give the gain detector two 5 ms attack times to settle, then fade in
+// over the same interval. Keep processing every sample during tune-in.
+const AM_FADE_SAMPLES: usize = (FS * 0.010) as usize;
+
+// Covers the longest full-rate channel filter (771 taps at 2 kHz).
+const AM_HISTORY: usize = 1_024;
+
 /// AM: 10 kHz channel, envelope, DC block, AGC; carrier lock from a PLL.
 /// AMSS (the station name in the phase of the carrier) is decoded when present.
 pub struct AmReceiver {
@@ -167,9 +185,11 @@ pub struct AmReceiver {
     chan: ComplexFir,
     /// The channel filter of a narrow channel, in place of `chan`.
     narrow: Option<Narrow>,
+    history: VecDeque<Complex32>,
     am: AmDemod,
     dc: DcBlocker<f32>,
     agc: Agc,
+    startup_samples: usize,
     pll: Pll,
     amss: AmssDecoder,
     /// The AMSS service and label that were reported last.
@@ -200,13 +220,15 @@ impl AmReceiver {
             chan: if narrow {
                 ComplexFir::new(vec![1.0])
             } else {
-                ComplexFir::new(lowpass_taps(0.5 * bw / FS, 0.2 * bw / FS))
+                am_channel(bw, FS)
             },
             narrow: narrow.then(|| Narrow::new(bw)),
+            history: VecDeque::new(),
             am: AmDemod::new(FS),
             // the sound of a narrow channel is below bw / 2: keep most of it
             dc: DcBlocker::new(FS, (bw / 8.0).clamp(2.0, 30.0)),
             agc: Agc::new(FS, 0.5, 0.005, 0.5, 100.0),
+            startup_samples: 0,
             pll: Pll::new(FS, 0.0, 30.0, 3_000.0),
             amss: AmssDecoder::new(f64::from(FS)),
             amss_seen: (0, String::new()),
@@ -215,6 +237,28 @@ impl AmReceiver {
             buf: Vec::new(),
             audio: Vec::new(),
         }
+    }
+
+    fn change_bandwidth(&mut self, bw: f32) {
+        // A bandwidth drag can update faster than the AGC attack. Keep the
+        // detector and gain running, and prime just the new channel filter.
+        let history = self.history.make_contiguous();
+        if bw < AM_NARROW_BELOW {
+            let mut narrow = Narrow::new(bw);
+            narrow.process(history, &mut self.buf);
+            self.narrow = Some(narrow);
+        } else {
+            self.narrow = None;
+            self.chan = am_channel(bw, FS);
+            let start = history.len().saturating_sub(self.chan.taps().len());
+            self.chan.process(&history[start..], &mut self.buf);
+        }
+        let cutoff = |width: f32| (width / 8.0).clamp(2.0, 30.0);
+        if cutoff(self.bandwidth_hz) != cutoff(bw) {
+            self.dc = DcBlocker::new(FS, cutoff(bw));
+        }
+        self.meter = Meter::new(bw);
+        self.bandwidth_hz = bw;
     }
 }
 
@@ -227,6 +271,10 @@ impl Receiver for AmReceiver {
         if iq.is_empty() {
             return;
         }
+        let recent = &iq[iq.len().saturating_sub(AM_HISTORY)..];
+        let discard = (self.history.len() + recent.len()).saturating_sub(AM_HISTORY);
+        self.history.drain(..discard);
+        self.history.extend(recent);
         match self.narrow.as_mut() {
             Some(n) => n.process(iq, &mut self.buf),
             None => self.chan.process(iq, &mut self.buf),
@@ -237,7 +285,16 @@ impl Receiver for AmReceiver {
             self.pll.process_complex(x);
             let a = self.am.process_sample(x);
             let a = self.dc.process_sample(a);
-            self.audio.push(clean(self.agc.process_sample(a)));
+            let mut audio = clean(self.agc.process_sample(a));
+            if self.startup_samples < 2 * AM_FADE_SAMPLES {
+                // Leading silence (including filter delay) cannot train the AGC.
+                if self.startup_samples != 0 || a != 0.0 {
+                    self.startup_samples += 1;
+                }
+                let pos = self.startup_samples.saturating_sub(AM_FADE_SAMPLES);
+                audio *= pos as f32 / AM_FADE_SAMPLES as f32;
+            }
+            self.audio.push(audio);
         }
         push_audio(out, &self.audio);
         self.amss.feed(&self.buf);
@@ -301,7 +358,7 @@ impl Receiver for AmReceiver {
             "bandwidth_khz" => {
                 let bw = 1e3 * number(key, value, AM_BW.0 / 1e3, AM_BW.1 / 1e3)?;
                 if bw != self.bandwidth_hz {
-                    *self = AmReceiver::with_bandwidth(bw);
+                    self.change_bandwidth(bw);
                 }
                 Ok(())
             }

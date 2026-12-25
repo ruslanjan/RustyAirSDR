@@ -187,6 +187,7 @@ struct Running {
     tuner: Tuner,
     mix: Arc<Mix>,
     att_steps: Vec<f32>,
+    rates: Vec<u32>,
     has_bias: bool,
     bias_on: bool,
 }
@@ -201,6 +202,7 @@ pub struct AirspyHfSource {
     center: Hz,
     mix: Arc<Mix>,
     att_steps: Vec<f32>,
+    rates: Vec<u32>,
     has_bias: bool,
     bias_on: bool,
 }
@@ -233,6 +235,7 @@ impl AirspyHfSource {
                 center: cfg.center,
                 cfg,
                 att_steps: r.att_steps,
+                rates: r.rates,
                 rate: r.rate,
                 tuner: r.tuner,
                 mix: r.mix,
@@ -325,6 +328,7 @@ impl AirspyHfSource {
             tuner,
             mix,
             att_steps,
+            rates,
             has_bias,
             bias_on,
         })
@@ -363,6 +367,16 @@ impl Source for AirspyHfSource {
         self.mix.set(off, moved);
         self.center = f;
         Ok(f)
+    }
+
+    fn sample_rates(&self) -> Vec<f64> {
+        self.rates.iter().copied().map(f64::from).collect()
+    }
+
+    fn gain_control(&self) -> Option<rusty_air_sdr_core::GainControl> {
+        let table = self.att_steps.iter().map(|a| ((48.0 - a) * 10.0).round() as i32).collect();
+        let value = self.cfg.agc.is_none().then(|| att_for(&self.att_steps, self.cfg.gain).1);
+        Some(rusty_air_sdr_core::GainControl::rtl(table, value))
     }
 
     /// `db`: 0..48 (the attenuator); None = the radio's AGC.

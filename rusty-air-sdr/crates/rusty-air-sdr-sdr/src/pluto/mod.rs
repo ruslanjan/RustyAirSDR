@@ -335,6 +335,11 @@ impl Source for PlutoSource {
     }
 
     /// None: the radio's own AGC ("slow_attack"); Some: manual gain in dB.
+    fn gain_control(&self) -> Option<rusty_air_sdr_core::GainControl> {
+        let (min, max) = self.gain_range;
+        Some(rusty_air_sdr_core::GainControl::db(min, max, 1.0, self.gain))
+    }
+
     fn set_gain(&mut self, db: Option<f32>) -> Result<()> {
         match db {
             Some(d) => self.manual_gain(if d.is_finite() { d } else { 0.0 }),

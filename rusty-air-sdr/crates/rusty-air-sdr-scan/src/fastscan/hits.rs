@@ -265,9 +265,10 @@ impl HitTracker {
         }
     }
     pub fn clear(&mut self) {
+        // Queued identifications still refer to these ids until drained.
+        // Only a new scan (its own session) may reuse them.
         self.hits.clear();
         self.st.clear();
-        self.next_id = 1;
     }
 
     fn find(&self, hz: f64, bw: f64) -> Option<usize> {

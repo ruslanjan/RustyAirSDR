@@ -72,7 +72,7 @@ impl RustyAirSdrApp {
     pub(super) fn tuner_rate(&mut self, ui: &mut Ui) {
         let snap = Arc::clone(&self.snap);
         let mut out = Vec::new();
-        rate_row(ui, &mut self.s, &snap, &mut out);
+        rate_row(ui, &mut self.s, &snap, self.sent.source.as_ref(), &mut out);
         self.send_more(out);
     }
 

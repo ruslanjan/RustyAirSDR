@@ -29,7 +29,7 @@ pub fn usable_hz(rate: f64, low_if: bool, offset: f64) -> Option<(i32, i32)> {
     // the rest of the kHz rounding, the calibration and so on: too little to move the part at each retune
     let moved = usual - offset;
     let moved = if moved.abs() < 2e3 { 0.0 } else { moved };
-    let at = |f: f64| ((f - 0.5) * rate + moved).clamp(-rate / 2.0, rate / 2.0) as i32;
+    let at = |f: f64| ((f - 0.5) * rate + moved).clamp(-rate / 2.0, rate / 2.0).round() as i32;
     let part = (at(lo), at(hi));
     (part.1 > part.0).then_some(part)
 }

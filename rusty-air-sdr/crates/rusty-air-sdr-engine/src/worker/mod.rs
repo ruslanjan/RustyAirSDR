@@ -57,8 +57,10 @@ const BACKOFF_MAX: Duration = Duration::from_secs(10);
 const PUBLISH_EVERY: Duration = Duration::from_millis(100);
 /// Wait for commands at most this long when idle.
 const IDLE_WAIT: Duration = Duration::from_millis(100);
-/// Weight of a new FFT frame in the published spectrum (rusty-air-sdr-dsp averaging).
-const SPECTRUM_AVERAGING: f32 = 0.5;
+/// Average FFT blocks within the frame. The trace, waterfall and meter
+/// each smooth across frames independently. A second power average here
+/// would stretch a short impulse across many updates of all three.
+const SPECTRUM_AVERAGING: f32 = 1.0;
 /// A paced source that is this far behind real time restarts its clock.
 const PACE_SLACK: Duration = Duration::from_millis(500);
 /// Most time a file waits for room in the sound card's ring (a stalled
@@ -153,9 +155,11 @@ pub(crate) struct Worker {
     offset: Hz,
     center: Option<Hz>,
     gain: Option<f32>,
-    /// `SetGain(None)` came for this radio: automatic gain is then set at each
-    /// open too. Else the arguments and the default of the driver rule.
-    auto_gain: bool,
+    /// Replay only an explicit setting, including an explicit switch to AGC.
+    gain_override: bool,
+    /// A rate change reopened the RTL receiver with its tuner bypassed.
+    gain_deferred: bool,
+    gain_request: Option<Option<f32>>,
     /// The gain stages the user set one by one (`Command::SetGainStage`), by key.
     stage_gains: std::collections::BTreeMap<String, f32>,
 

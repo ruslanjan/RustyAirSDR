@@ -359,6 +359,10 @@ impl Source for PerseusSource {
 
     /// The attenuator is a setting (`atten=`): the gain slider does not move
     /// it, so the radio's relays do not click on automatic gain.
+    fn gain_control(&self) -> Option<rusty_air_sdr_core::GainControl> {
+        Some(rusty_air_sdr_core::GainControl::fixed())
+    }
+
     fn set_gain(&mut self, _db: Option<f32>) -> Result<()> {
         Ok(())
     }

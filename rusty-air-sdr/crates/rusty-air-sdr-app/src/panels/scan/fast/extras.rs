@@ -75,8 +75,7 @@ pub(in crate::panels::scan) struct Extras {
     pub note: String,
     /// Captures dropped because the queue was full (this scan).
     pub dropped: u64,
-    /// The radio of the scan: which clock spurs it can show (where it is
-    /// tuned inside a capture is left open).
+    /// The radio model of the scan. Each capture supplies its tuning.
     pub radio: RadioInfo,
 }
 
@@ -199,7 +198,7 @@ impl Extras {
 
     pub fn take(&mut self, c: Capture) {
         match c {
-            Capture::Identify { session, hit, freq_hz, bw_hz, centre_hz, rate_hz, samples } => {
+            Capture::Identify { session, hit, freq_hz, bw_hz, centre_hz, rate_hz, dc_shift, samples } => {
                 if !self.of_session(session) {
                     return;
                 }
@@ -208,7 +207,8 @@ impl Extras {
                     self.names.insert(hit, Naming::Missed(format!("dropped: {MAX_WAITING} signals were waiting for the identifier")));
                 } else {
                     self.names.insert(hit, Naming::Waiting);
-                    self.backlog.push_back(((session, hit), freq_hz, bw_hz, centre_hz, rate_hz, samples, self.radio));
+                    let radio = self.radio.tuned_at(-dc_shift);
+                    self.backlog.push_back(((session, hit), freq_hz, bw_hz, centre_hz, rate_hz, samples, radio));
                 }
                 self.pump();
             }
@@ -289,6 +289,18 @@ mod tests {
     }
 
     #[test]
+    fn the_identifier_uses_the_tuning_of_the_hit() {
+        let (tx, rx) = bounded::<Job>(1);
+        let mut e = Extras { id_tx: Some(tx), ..Extras::default() };
+        e.take(Capture::Identify {
+            session: 1, hit: 2, freq_hz: 99.99e6, bw_hz: 12.5e3,
+            centre_hz: 100e6, rate_hz: 250e3, dc_shift: 40e3, samples: Vec::new(),
+        });
+        let (.., radio) = rx.try_recv().unwrap();
+        assert_eq!(radio.dc_hz, Some(-40e3));
+    }
+
+    #[test]
     fn a_carrier_is_named_and_a_hit_is_written_as_iq() {
         // a plain carrier 10 kHz above the centre
         let rate = 250_000.0;
@@ -318,7 +330,7 @@ mod tests {
     fn names_are_kept_per_scan_and_hit_and_a_full_queue_is_told() {
         let rate = 250_000.0;
         let x: Vec<Complex32> = (0..60_000).map(|i| Complex32::new((i as f32 * 0.3).cos(), (i as f32 * 0.3).sin())).collect();
-        let cap = |session, hit: u64| Capture::Identify { session, hit, freq_hz: 100e6 + hit as f64 * 1e3, bw_hz: 5e3, centre_hz: 100e6, rate_hz: rate, samples: x.clone() };
+        let cap = |session, hit: u64| Capture::Identify { session, hit, freq_hz: 100e6 + hit as f64 * 1e3, bw_hz: 5e3, centre_hz: 100e6, rate_hz: rate, dc_shift: 0.0, samples: x.clone() };
         let mut e = Extras::default();
         for hit in 1..=10 {
             e.take(cap(1, hit));

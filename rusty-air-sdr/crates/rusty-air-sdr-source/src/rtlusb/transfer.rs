@@ -327,7 +327,7 @@ pub(super) fn nearest_gain(gains: &[i32], db: f32) -> Option<i32> {
     } else {
         0
     };
-    gains.iter().copied().min_by_key(|g| (g - want).abs())
+    gains.iter().copied().min_by_key(|g| g.abs_diff(want))
 }
 
 /// Calls `f`; a negative result is tried once more after a short wait.
@@ -350,20 +350,18 @@ pub(super) fn retry_once(
     }
 }
 
-pub(super) fn apply_gain(dev: &mut Dev, db: Option<f32>) -> Result<()> {
-    match db {
-        None => {
+pub(super) fn apply_gain(dev: &mut Dev, gain: TunerGain) -> Result<()> {
+    match gain {
+        TunerGain::Auto => {
             retry_once(dev, "automatic gain", |d| d.set_tuner_gain_mode(0))?;
             retry_once(dev, "automatic gain", |d| d.settle_vga_gain()).map(|_| ())
         }
-        Some(db) => {
-            let n = dev.get_tuner_gains(None).max(0) as usize;
-            let mut gains = vec![0i32; n];
-            dev.get_tuner_gains(Some(&mut gains));
+        TunerGain::Stages(l, m, v) => {
+            retry_once(dev, "set gain stage", |d| d.set_tuner_stage_gains(l, m, v)).map(|_| ())
+        }
+        TunerGain::Tenths(g) => {
             retry_once(dev, "manual gain mode", |d| d.set_tuner_gain_mode(1))?;
-            if let Some(g) = nearest_gain(&gains, db) {
-                retry_once(dev, "set gain", |d| d.set_tuner_gain(g))?;
-            }
+            retry_once(dev, "set gain", |d| d.set_tuner_gain(g))?;
             Ok(())
         }
     }

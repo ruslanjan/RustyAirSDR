@@ -61,9 +61,9 @@ use crate::widgets::waterfall::Waterfall;
 use right::Tab;
 use sent::Sent;
 use egui::{Panel, Ui};
-use rusty_air_sdr_core::{Decode, Hz, TextOut};
+use rusty_air_sdr_core::{Decode, Hz, ModeId, TextOut};
 #[cfg(test)]
-use rusty_air_sdr_core::ModeId;
+use rusty_air_sdr_core::SourceKind;
 use rusty_air_sdr_engine::Snapshot;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -130,6 +130,8 @@ pub struct RustyAirSdrApp {
     decodes: DecodePanel,
     tab: Tab,
     params: ParamsPanel,
+    /// Local filter edit while the receiver snapshot catches up.
+    filter_edit: Option<(ModeId, String, f64, Instant)>,
     calls: crate::widgets::calls::CallsPanel,
     /// The Aircraft tab (every aviation decode feeds it, whatever the tab).
     aircraft: crate::widgets::aircraft::AircraftPanel,
@@ -165,7 +167,11 @@ pub struct RustyAirSdrApp {
     last_center_send: Option<Instant>,
     /// Pan of the spectrum view: the view centre minus the band centre, Hz.
     view_pan: Hz,
-    /// The offset that the view last followed (a new offset that is not on the screen moves the view).
+    /// Last automatic view. Manual zoom or pan relinquishes control.
+    auto_view: Option<crate::widgets::view::FreqView>,
+    usable_fraction: Option<f64>,
+    /// The offset that the view last followed (a new offset that is not on
+    /// the screen moves the view).
     followed_offset: Option<Hz>,
     /// Part of a wheel step that a touch pad has made so far.
     wheel_acc: f32,
@@ -268,6 +274,7 @@ impl RustyAirSdrApp {
             decodes: DecodePanel::default(),
             tab: Tab::default(),
             params: ParamsPanel::default(),
+            filter_edit: None,
             calls: crate::widgets::calls::CallsPanel::with_desk(crate::widgets::calls::desk::CallDesk::default()),
             aircraft: Default::default(),
             receiver: Default::default(),
@@ -292,6 +299,8 @@ impl RustyAirSdrApp {
             last_device_send: None,
             last_center_send: None,
             view_pan: 0.0,
+            auto_view: Some(Default::default()),
+            usable_fraction: None,
             followed_offset: None,
             wheel_acc: 0.0,
             egui_ctx: ctx.clone(),
@@ -367,7 +376,17 @@ impl RustyAirSdrApp {
     /// The channel marker: the mode's band, or the receiver's own width.
     fn channel_band(&self) -> (Hz, Hz) {
         let own = self.snap.mode == Some(self.s.mode);
-        crate::format::channel_band(self.s.mode, if own { &self.snap.params } else { &[] })
+        let params = if own { self.snap.params.as_slice() } else { &[] };
+        if let Some(edit) = self.live_filter() {
+            return crate::format::preview_band(self.s.mode, params, Some(edit));
+        }
+        crate::format::channel_band(self.s.mode, params)
+    }
+
+    fn live_filter(&self) -> Option<(&str, f64)> {
+        let (mode, key, value, when) = self.filter_edit.as_ref()?;
+        // A rejected or rounded edit must give way to the actual receiver.
+        (*mode == self.s.mode && when.elapsed() < Duration::from_millis(300)).then_some((key, *value))
     }
 
     fn set_offset(&mut self, offset: Hz) {
@@ -382,6 +401,7 @@ impl RustyAirSdrApp {
     /// is the test signal that follows the mode: that source is made at the
     /// frequency of its mode.
     fn mode_changed(&mut self) {
+        self.filter_edit = None;
         self.followed_offset = None;
         self.decode_count.1 = 0;
         self.spectrum.reset_peak();
@@ -469,7 +489,12 @@ impl eframe::App for RustyAirSdrApp {
         if self.shot.is_none() {
             // the Band scan's list is kept for the next run
             self.s.band_scan = self.extras.band_scan.saved();
-            eframe::set_value(storage, &rx_key(STORAGE_KEY, self.rx_id), &self.s);
+            // Recompute the initial passband for the next radio and rate.
+            let mut settings = self.s.clone();
+            if self.auto_view.is_some_and(|v| (v.zoom, v.pan) == (settings.zoom, self.view_pan)) {
+                settings.zoom = 1.0;
+            }
+            eframe::set_value(storage, &rx_key(STORAGE_KEY, self.rx_id), &settings);
             for p in &self.panels {
                 if let Some(text) = p.save() {
                     storage.set_string(&rx_key(&storage_key(p.id()), self.rx_id), text);

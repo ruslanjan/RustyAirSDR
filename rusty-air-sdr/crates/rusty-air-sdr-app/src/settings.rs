@@ -213,6 +213,9 @@ pub struct Settings {
     pub offset: Hz,
     pub gain_auto: bool,
     pub gain_db: f32,
+    /// Live capabilities for both the Radio panel and the Settings window.
+    #[serde(skip)]
+    pub gain_control: Option<rusty_air_sdr_core::GainControl>,
     /// The gain stages set one by one, by the key of the stage ("hackrf.lna").
     pub stage_gains: std::collections::BTreeMap<String, f32>,
     pub volume: f32,
@@ -327,6 +330,7 @@ impl Default for Settings {
             offset: 0.0,
             gain_auto: true,
             gain_db: 30.0,
+            gain_control: None,
             stage_gains: Default::default(),
             volume: 0.5,
             audio_device: String::new(),
@@ -341,7 +345,7 @@ impl Default for Settings {
             wf_min_db: -100.0,
             wf_max_db: -40.0,
             waterfall: Default::default(),
-            spec_avg_s: 0.0,
+            spec_avg_s: 0.10,
             faint_marks: true,
             show_decodes: true,
             params: BTreeMap::new(),
@@ -438,7 +442,7 @@ impl Settings {
         if !self.gain_db.is_finite() {
             self.gain_db = d.gain_db;
         }
-        self.gain_db = self.gain_db.clamp(0.0, 60.0);
+        self.gain_db = self.gain_db.clamp(-60.0, 120.0);
         self.stage_gains.retain(|_, v| v.is_finite());
         if !self.ppm.is_finite() {
             self.ppm = 0.0;
@@ -485,6 +489,24 @@ impl Settings {
 
     pub fn gain(&self) -> Option<f32> {
         (!self.gain_auto).then_some(self.gain_db)
+    }
+
+    /// Before opening a radio, provide the known bounds of its controls.
+    pub fn gain_range(&self) -> rusty_air_sdr_core::GainControl {
+        use rusty_air_sdr_core::GainControl;
+        if let Some(control) = &self.gain_control {
+            return control.clone();
+        }
+        match self.source.kind {
+            SourceType::Device => match self.source.device_driver.trim() {
+                "airspyhf" => GainControl::hf_plus(None),
+                "airspy" | "hydrasdr" => GainControl { unit: "", ..GainControl::db(0.0, 21.0, 1.0, None) },
+                "hackrf" => GainControl::db(0.0, 102.0, 2.0, None),
+                _ => GainControl::db(0.0, 50.0, 0.5, None),
+            },
+            SourceType::RtlUsb | SourceType::RtlTcp => GainControl::db(0.0, 50.0, 0.1, None),
+            _ => GainControl::fixed(),
+        }
     }
 
     /// The tuning step in Hz: the user's step, or the step of the mode.

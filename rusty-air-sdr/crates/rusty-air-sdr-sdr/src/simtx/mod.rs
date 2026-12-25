@@ -464,6 +464,10 @@ impl Source for SimTxSource {
     }
 
     /// The simulated receiver has no gain to set.
+    fn gain_control(&self) -> Option<rusty_air_sdr_core::GainControl> {
+        Some(rusty_air_sdr_core::GainControl::fixed())
+    }
+
     fn set_gain(&mut self, _db: Option<f32>) -> Result<()> {
         Ok(())
     }

@@ -12,6 +12,13 @@ use rusty_air_sdr_engine::{Command, EngineConfig, Snapshot};
 use std::sync::Arc;
 use std::time::Instant;
 
+/// Opening arguments take precedence over the last session's slider.
+fn explicit_gain(kind: &SourceKind) -> bool {
+    let SourceKind::Device { args, .. } = kind else { return false };
+    let args = rusty_air_sdr_sdr::args::Args::parse(args);
+    ["gain", "agc", "lna", "mixer", "vga"].iter().any(|k| args.get(k).is_some())
+}
+
 impl RustyAirSdrApp {
     pub(super) fn spawn_engine(&mut self, mut start_now: bool) {
         self.engine.shutdown();
@@ -41,8 +48,14 @@ impl RustyAirSdrApp {
             self.forget_power_switches();
         }
         self.engine = EngineSlot::spawn(cfg, start_now);
+        self.usable_fraction = None;
         self.tune_seq = 0;
+        let range = self.s.gain_range();
         self.sent = Sent {
+            // Automatic is the default of the form. Sending it here would
+            // overwrite e.g. agc=high or a driver's manual opening gain.
+            gain: (!self.s.gain_auto && (explicit_gain(&source) || range.max <= range.min))
+                .then(|| self.s.gain()),
             source: Some(source),
             mode: Some(self.s.mode),
             offset: Some(self.s.offset),
@@ -87,8 +100,34 @@ impl RustyAirSdrApp {
 
     /// A setting changed in the Settings tab: remember it and send it.
     pub(super) fn set_param(&mut self, key: String, value: String) {
+        // NFM presets and the continuous slider set the same receiver field.
+        // Keep one value so a stale preset cannot win on mode reload.
+        let (key, value) = if self.s.mode.0 == "nfm" && key == "width" {
+            let Some(khz) = value.strip_suffix(" kHz") else { return }; // "custom" leaves the width alone
+            ("bandwidth_khz".to_owned(), khz.to_owned())
+        } else {
+            (key, value)
+        };
+        if self.s.mode.0 == "nfm" && key == "bandwidth_khz" {
+            if let Some(saved) = self.s.params.get_mut("nfm") {
+                saved.remove("width");
+            }
+            if let Some(sent) = &mut self.sent.params {
+                sent.remove("width");
+            }
+        }
+        if crate::format::filter_control(&key) {
+            self.filter_edit = value.parse::<f64>().ok().filter(|v| v.is_finite())
+                .map(|v| (self.s.mode, key.clone(), v, Instant::now()));
+            self.egui_ctx.request_repaint();
+            self.egui_ctx.request_repaint_after(std::time::Duration::from_millis(310));
+        }
         self.s.params.entry(self.s.mode.0.to_owned()).or_default().insert(key.clone(), value.clone());
-        self.send(Command::SetParam { key, value });
+        if self.send(Command::SetParam { key: key.clone(), value: value.clone() })
+            && let Some(sent) = &mut self.sent.params
+        {
+            sent.insert(key, value);
+        }
     }
 
     /// Poll the engine for a short while (after a command).
@@ -132,9 +171,7 @@ impl RustyAirSdrApp {
     fn follow_gain(&mut self, g: Option<f32>, sent: bool) {
         if g != self.s.gain() {
             // not from the Gain controls: the stages of this radio follow the new gain
-            for st in &self.snap.gain_stages {
-                self.s.stage_gains.remove(&st.key);
-            }
+            self.release_gain_stages();
         }
         self.s.gain_auto = g.is_none();
         if let Some(v) = g.filter(|v| v.is_finite()) {
@@ -142,7 +179,46 @@ impl RustyAirSdrApp {
         }
         if sent {
             self.sent.gain = Some(self.s.gain());
+            self.sent.gain_pending = Some(g);
         }
+    }
+
+    pub(super) fn release_gain_stages(&mut self) {
+        for st in &self.snap.gain_stages {
+            self.s.stage_gains.remove(&st.key);
+        }
+    }
+
+    /// Only follow a fresh result for the last command. Older snapshots
+    /// must not undo a click or an unsent, rate-limited drag.
+    pub(super) fn follow_radio_gain(&mut self, snap: &Snapshot) {
+        self.s.gain_control.clone_from(&snap.gain_control);
+        if snap.controls.is_none() && snap.gain_control.is_none() {
+            return;
+        }
+        if self.sent.gain.unwrap_or(None) != self.s.gain() {
+            return;
+        }
+        if let Some(wanted) = self.sent.gain_pending {
+            if snap.gain_request != Some(wanted) {
+                return;
+            }
+            self.sent.gain_pending = None;
+        } else if self.snap.gain_control == snap.gain_control && self.snap.gain_request == snap.gain_request {
+            return;
+        }
+        if snap.gain_request.is_none() && self.sent.stages.is_empty() && self.sent.source.as_ref().is_some_and(explicit_gain) {
+            // The opening arguments also win over saved per-stage overrides.
+            for st in &snap.gain_stages {
+                self.s.stage_gains.remove(&st.key);
+            }
+        }
+        let manual = snap.gain_control.as_ref().is_some_and(|c| c.manual_stages || (!c.auto && c.max > c.min));
+        self.s.gain_auto = !manual && snap.gain.is_none();
+        if let Some(v) = snap.gain {
+            self.s.gain_db = v;
+        }
+        self.sent.gain = Some(self.s.gain());
     }
 
     /// Another radio: the switches of the amp and of the antenna power were for
@@ -175,12 +251,18 @@ impl RustyAirSdrApp {
                     self.sent.center = None;
                 }
                 if self.sent.source.as_ref().is_some_and(|old| *old != k) {
+                    self.s.gain_control = None;
+                    self.s.gain_auto = true;
+                    self.sent.gain = None;
+                    self.sent.gain_pending = None;
+                    self.sent.stages.clear();
                     self.forget_power_switches();
                 }
                 if self.engine.is_ok() && self.send(Command::SetSource(k.clone())) {
                     // a KiwiSDR, OpenWebRX ... server goes to the top of the saved
                     // servers once it sends samples (poll)
                     self.sent.server = super::sent::PendingServer::of(&self.s.source);
+                    self.usable_fraction = None;
                     self.sent.source = Some(k);
                     self.waterfall.clear();
                     self.spectrum.reset_peak();
@@ -350,6 +432,7 @@ impl RustyAirSdrApp {
             }
             // the text and the decodes of this frame can still be of the mode before
             let was = self.snap.mode;
+            self.follow_radio_gain(&snap);
             self.snap = snap;
             if self.sent.begun.as_mut().is_some_and(|b| b.answered(&self.snap)) {
                 self.sent.begun = None;

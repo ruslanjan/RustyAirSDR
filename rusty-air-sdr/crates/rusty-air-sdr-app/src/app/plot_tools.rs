@@ -21,6 +21,41 @@ pub(super) const SWEEP_COLOUR: egui::Color32 = egui::Color32::from_rgb(230, 170,
 const ID_MARK: egui::Color32 = egui::Color32::from_rgb(90, 200, 255);
 
 impl RustyAirSdrApp {
+    /// Set the visible bandwidth independently of the hardware and audio filter.
+    /// Keep the station in place as the edges move.
+    fn display_bandwidth(&mut self, ui: &mut Ui) {
+        let band = self.band();
+        let max = self.max_zoom();
+        let view = crate::widgets::view::FreqView { zoom: self.s.zoom, pan: self.view_pan };
+        let current = view.visible(band);
+        let mut khz = current.rate / 1000.0;
+        let full = band.rate / 1000.0;
+        ui.horizontal(|ui| {
+            let label = ui.label("Display bandwidth");
+            let fit = egui::Button::new("Fit").min_size(if self.mobile.on { egui::vec2(44.0, 44.0) } else { egui::Vec2::ZERO });
+            if ui.add(fit).on_hover_text("Track the radio's usable passband").clicked() {
+                self.auto_view = Some(Default::default());
+                self.set_view(Default::default());
+                self.followed_offset = None;
+            }
+            label.on_hover_text("Zoom the spectrum and waterfall. The radio sample rate and receiver filter stay unchanged.");
+        });
+        let slider = egui::Slider::new(&mut khz, (full / f64::from(max))..=full)
+            .logarithmic(true).suffix(" kHz").max_decimals(3);
+        let response = ui.scope(|ui| {
+            if self.mobile.on {
+                ui.spacing_mut().interact_size.y = 44.0;
+            }
+            ui.add_enabled(max > 1.0, slider)
+        }).inner;
+        if response.changed() && khz > 0.0 {
+            let station = band.center + self.s.offset;
+            let anchor = if (current.lo()..=current.hi()).contains(&station) { station } else { current.center };
+            self.auto_view = None;
+            self.set_view(view.zoom_at(band, (current.rate / (khz * 1000.0)) as f32, anchor, max));
+        }
+    }
+
     /// The second row of the spectrum's header (desktop): Labels, Identify all,
     /// Identify, Pick, the Spectrum button, Whole span, Follow calls and
     /// Full view, wrapped when the spectrum is narrow.
@@ -132,6 +167,7 @@ impl RustyAirSdrApp {
         egui::Popup::from_toggle_button_response(&button).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
             ui.set_min_width(190.0);
             ui.set_max_width(260.0);
+            self.display_bandwidth(ui);
             ui.horizontal_wrapped(|ui| {
                 ds::peak_hold(ui, Popup, &mut self.s);
                 if ui.add_enabled(self.s.peak_hold, egui::Button::new("Reset peak hold")).clicked() {

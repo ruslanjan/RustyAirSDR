@@ -36,9 +36,9 @@ mod v4;
 pub use model::{RTL_RATES, RtlModel, model_from_strings};
 
 pub use source::list_rtl_devices;
-use transfer::{apply_gain, freq_u32, reader, reported_rate, retry_once, tuner_name};
+use transfer::{apply_gain, freq_u32, nearest_gain, reader, reported_rate, retry_once, tuner_name};
 #[cfg(test)]
-use transfer::{control_parts, nearest_gain};
+use transfer::control_parts;
 pub use transfer::{device_name, known_device};
 use v4::v4_model;
 
@@ -161,9 +161,34 @@ pub struct RtlUsbConfig {
     pub radio: rusty_air_sdr_core::RadioSettings,
 }
 
+/// Both USB backends set the mode before the gain. A failed second write
+/// can leave a previously automatic tuner in manual mode.
+pub fn change_tuner_gain<T: Copy, E: std::fmt::Display>(
+    current: &mut T,
+    next: T,
+    mut write: impl FnMut(T) -> std::result::Result<(), E>,
+) -> std::result::Result<(), String> {
+    if let Err(e) = write(next) {
+        return match write(*current) {
+            Ok(()) => Err(e.to_string()),
+            Err(restore) => Err(format!("{e}. Failed to restore previous gain ({restore})")),
+        };
+    }
+    *current = next;
+    Ok(())
+}
+
+#[derive(Debug, Clone, Copy)]
+enum TunerGain {
+    Auto,
+    Tenths(i32),
+    Stages(u8, u8, u8),
+}
+
 /// The radio settings in use and what they gave.
 #[derive(Debug, Clone)]
 struct RtlRadio {
+    gain: TunerGain,
     /// The model the USB strings say.
     base: RtlModel,
     settings: rusty_air_sdr_core::RadioSettings,
@@ -198,6 +223,7 @@ struct Shared {
 
 /// An RTL-SDR dongle on USB as a sample source.
 pub struct RtlUsbSource {
+    gain: rusty_air_sdr_core::GainControl,
     shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
 }

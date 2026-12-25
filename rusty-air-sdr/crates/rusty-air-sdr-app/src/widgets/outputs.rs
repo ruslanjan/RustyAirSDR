@@ -67,13 +67,13 @@ impl ParamsPanel {
                     let salt = ("param", mode.0, p.key.as_str());
                     if narrow {
                         let lbl = ui.add(egui::Label::new(&p.label).wrap()).on_hover_text(&p.key).id;
-                        if ui.horizontal_wrapped(|ui| param_widget(ui, salt, (&p.label, lbl), &p.kind, value)).inner {
+                        if ui.horizontal_wrapped(|ui| param_widget(ui, salt, (p, lbl), value)).inner {
                             changed.push((p.key.clone(), value.clone()));
                         }
                         ui.add_space(4.0);
                     } else {
                         let lbl = ui.label(&p.label).on_hover_text(&p.key).id;
-                        if param_widget(ui, salt, (&p.label, lbl), &p.kind, value) {
+                        if param_widget(ui, salt, (p, lbl), value) {
                             changed.push((p.key.clone(), value.clone()));
                         }
                         ui.end_row();
@@ -128,7 +128,9 @@ pub fn tables_csv(tables: &[Arc<TableOut>]) -> String {
 }
 
 /// One typed widget. Returns true when the value is to be sent.
-fn param_widget(ui: &mut Ui, id: impl Hash + Copy + std::fmt::Debug, (name, lbl): (&str, egui::Id), kind: &ParamKind, value: &mut String) -> bool {
+fn param_widget(ui: &mut Ui, id: impl Hash + Copy + std::fmt::Debug, (p, lbl): (&Param, egui::Id), value: &mut String) -> bool {
+    let (name, kind) = (p.label.as_str(), &p.kind);
+    let live = crate::format::filter_control(&p.key);
     match kind {
         ParamKind::Bool => {
             let mut b = value == "true";
@@ -153,7 +155,7 @@ fn param_widget(ui: &mut Ui, id: impl Hash + Copy + std::fmt::Debug, (name, lbl)
             if r.changed() {
                 *value = v.to_string();
             }
-            (r.changed() && !r.dragged()) || r.drag_stopped()
+            if live { r.changed() } else { (r.changed() && !r.dragged()) || r.drag_stopped() }
         }
         ParamKind::Float { min, max } => {
             let mut v: f64 = value.trim().parse().unwrap_or(*min);
@@ -172,7 +174,7 @@ fn param_widget(ui: &mut Ui, id: impl Hash + Copy + std::fmt::Debug, (name, lbl)
             if r.changed() {
                 *value = v.to_string();
             }
-            (r.changed() && !r.dragged()) || r.drag_stopped()
+            if live { r.changed() } else { (r.changed() && !r.dragged()) || r.drag_stopped() }
         }
         // a few short choices are buttons (as the C++ "6.25 k / 12.5 k / 25 k")
         ParamKind::Choice(options) if options.len() <= 4 && options.iter().map(String::len).sum::<usize>() <= 36 => {
@@ -365,6 +367,32 @@ impl TablesPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bandwidth_changes_before_releasing_the_slider() {
+        use egui::{Event, PointerButton, pos2};
+        let ctx = egui::Context::default();
+        let mut value = "10".to_owned();
+        let p = Param::float("bandwidth_khz", "Bandwidth", 10.0, 1.0, 20.0);
+        let mut frame = |events| {
+            let mut sent = false;
+            let mut rect = egui::Rect::NOTHING;
+            ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
+                let label = ui.label("Bandwidth").id;
+                rect = ui.horizontal(|ui| {
+                    sent = param_widget(ui, "bandwidth", (&p, label), &mut value);
+                }).response.rect;
+            }).textures_delta.clear();
+            (sent, rect, value.clone())
+        };
+        let (_, rect, _) = frame(vec![]);
+        let start = pos2(rect.left() + 20.0, rect.center().y);
+        let (_, _, initial) = frame(vec![Event::PointerMoved(start), Event::PointerButton {
+            pos: start, button: PointerButton::Primary, pressed: true, modifiers: Default::default(),
+        }]);
+        let (sent, _, moved) = frame(vec![Event::PointerMoved(start + egui::vec2(50.0, 0.0))]);
+        assert!(sent && moved != initial, "while held: {initial} -> {moved}");
+    }
 
     #[test]
     fn csv_of_tables() {

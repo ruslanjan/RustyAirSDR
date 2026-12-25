@@ -183,6 +183,11 @@ impl FastScanner {
         self.qual.forget(id);
     }
 
+    pub(super) fn clear_hits(&mut self) {
+        self.tracker.clear();
+        self.qual.clear();
+    }
+
     /// Put the steps of a pass in a random order (from `seed`); the
     /// priority steps stay in it as often as before.
     pub fn shuffle_order(&mut self, seed: u64) {

@@ -12,6 +12,32 @@ fn app_with_stages() -> RustyAirSdrApp {
     app_and_ctx().0
 }
 
+#[test]
+fn gain_follows_opening_arguments_then_waits_for_the_latest_result() {
+    let mut app = app_with_stages();
+    app.sent.source = Some(SourceKind::Device { driver: "airspyhf".into(), args: "gain=45".into() });
+    app.sent.gain = Some(None);
+    let result = |request, gain| Snapshot {
+        gain_request: request,
+        gain,
+        gain_control: Some(rusty_air_sdr_core::GainControl::hf_plus(gain)),
+        ..Snapshot::default()
+    };
+    let opening = result(None, Some(42.0));
+    app.follow_radio_gain(&opening);
+    assert_eq!(app.s.gain(), Some(42.0));
+    assert_eq!(app.sent.gain, Some(Some(42.0)));
+    app.s.gain_db = 24.0;
+    app.sent.gain = Some(Some(24.0));
+    app.sent.gain_pending = app.sent.gain;
+    app.follow_radio_gain(&result(Some(Some(12.0)), Some(12.0)));
+    assert_eq!(app.s.gain(), Some(24.0));
+    // Failed command. Revert to the applied gain without re-sending it.
+    app.follow_radio_gain(&result(Some(Some(24.0)), Some(12.0)));
+    assert_eq!(app.s.gain(), Some(12.0));
+    assert_eq!(app.sent.gain, Some(Some(12.0)));
+}
+
 fn app_and_ctx() -> (RustyAirSdrApp, egui::Context) {
     let ctx = egui::Context::default();
     let cc = eframe::CreationContext::_new_kittest(ctx.clone());

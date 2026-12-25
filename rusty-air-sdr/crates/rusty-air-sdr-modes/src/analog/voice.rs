@@ -186,6 +186,10 @@ const AM_HISTORY: usize = 1_024;
 struct FadeTracker {
     stages: [f64; 11],
     settled: usize,
+    modulation: f32,
+    slow_mod: f32,
+    slow_level: f32,
+    fade_score: f32,
 }
 
 impl FadeTracker {
@@ -204,16 +208,36 @@ impl FadeTracker {
         let fast = s[1] as f32;
         if carrier < 1e-12 || fast > 2.0 * carrier || fast < 0.2 * carrier {
             self.settled = 0;
+            self.fade_score = 0.0;
             return audio;
         }
         self.settled = self.settled.saturating_add(1);
+        // Compare audio and carrier amplitudes over the same 50 ms as
+        // AmDemod. Prime their 200 ms averages before measuring changes.
+        const SHORT: f32 = 1.0 / (FS * 0.05);
+        const LONG: f32 = 1.0 / (FS * 0.2);
+        self.modulation += SHORT * ((envelope - fast).abs() - self.modulation);
+        if self.settled < (FS * 0.2) as usize {
+            self.slow_level = carrier;
+            self.slow_mod = self.modulation;
+            return audio;
+        }
+        self.slow_mod += LONG * (self.modulation - self.slow_mod);
+        self.slow_level += LONG * (carrier - self.slow_level);
+        // In flat fading both fractional changes agree. Require audio
+        // to follow at least 70% of the carrier movement on average.
+        // A small dead band keeps steady bass out of the gain loop.
+        let dc = (carrier - self.slow_level) / (carrier + self.slow_level);
+        let ac = (self.modulation - self.slow_mod) / (self.modulation + self.slow_mod + 1e-12);
+        self.fade_score += LONG * (dc * (ac - 0.7 * dc) - self.fade_score);
+        let weight = ((self.fade_score - 0.0005) * 300.0).clamp(0.0, 1.0);
         let blend = ((self.settled as f32 / FS - 0.2) * 10.0).clamp(0.0, 1.0);
         // Limit extrapolation against the first two stages and cap the
         // extra gain at 2.5x. Keep the original slow carrier for DC removal.
         let predicted = (55.0 * s[8] - 99.0 * s[9] + 45.0 * s[10]) as f32;
         let level = predicted.clamp(0.6 * fast, 1.5 * fast).max(0.4 * carrier);
         let tracked = ((envelope - carrier) / level).clamp(-2.0, 2.0);
-        audio + blend * (tracked - audio)
+        audio + weight * blend * (tracked - audio)
     }
 }
 

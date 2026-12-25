@@ -446,25 +446,57 @@ fn ssb_cut_drag_keeps_playing() {
 }
 
 #[test]
+fn am_selective_fades_do_not_amplify_steady_sidebands() {
+    // A second path rotates the carrier while the 800 Hz sidebands
+    // stay constant. The ordinary detector gives 4.41 dB variation.
+    let iq: Vec<_> = (0..86_400)
+        .map(|i| {
+            let phase = std::f64::consts::TAU * i as f64 / 48_000.0;
+            let (s, c) = (2.0 * phase).sin_cos();
+            let voice = 0.6 * (800.0 * phase).cos();
+            Complex32::new((1.0 + voice + 0.45 * c) as f32, (0.45 * s) as f32) * 0.01
+        })
+        .collect();
+    let audio = run(&mut AmReceiver::new(), &iq, 997).audio;
+    let mut min = f32::MAX;
+    let mut max = 0.0_f32;
+    for block in audio[52_800..].chunks_exact(480) {
+        let power = block.iter().map(|v| v * v).sum::<f32>() / 480.0;
+        min = min.min(power);
+        max = max.max(power);
+    }
+    let variation = 10.0 * (max / min).log10();
+    assert!(
+        min > 0.04 && variation < 4.6,
+        "selective fade {variation} dB"
+    );
+}
+
+#[test]
 fn am_carrier_tracking_keeps_bass_distortion_low() {
     // A 90% modulated tone on carriers 60 dB apart. Let the gain settle
     // before measuring a whole number of periods.
-    for carrier in [0.5, 0.0005] {
+    for (carrier, hz, limit) in [
+        (0.5, 100.0, -60.0),
+        (0.0005, 100.0, -60.0),
+        (0.5, 50.0, -50.0),
+        (0.5, 60.0, -53.0),
+    ] {
         let iq: Vec<_> = (0..48_000)
             .map(|i| {
-                let phase = std::f64::consts::TAU * 100.0 * i as f64 / 48_000.0;
+                let phase = std::f64::consts::TAU * hz * i as f64 / 48_000.0;
                 Complex32::new(carrier * (1.0 + 0.9 * phase.sin() as f32), 0.0)
             })
             .collect();
         let r = run(&mut AmReceiver::new(), &iq, 997);
         let a = &r.audio[24_000..];
-        let fundamental = tone_amplitude(a, 48_000.0, 100.0);
-        let harmonic = tone_amplitude(a, 48_000.0, 200.0);
+        let fundamental = tone_amplitude(a, 48_000.0, hz as f32);
+        let harmonic = tone_amplitude(a, 48_000.0, 2.0 * hz as f32);
         let h2_db = 20.0 * (harmonic / fundamental).log10();
         assert!(fundamental > 0.3);
         assert!(
-            h2_db < -60.0,
-            "carrier {carrier}, second harmonic {h2_db} dBc"
+            h2_db < limit,
+            "carrier {carrier}, {hz} Hz second harmonic {h2_db} dBc"
         );
     }
 }

@@ -25,6 +25,7 @@ use rusty_air_sdr_core::Hz;
 use rusty_air_sdr_engine::{Snapshot, Tap, TapCtx, TapEvent, TapMask};
 use std::sync::Arc;
 
+mod hf;
 mod levels;
 
 /// Share of the height that the spectrum takes when the user did not move the divider.
@@ -328,6 +329,7 @@ impl RustyAirSdrApp {
         let slider_w = 48.0;
         let plot_w = (ui.available_width() - slider_w - 8.0).max(100.0);
         self.spectrum_header(ui, band, vis, bin_range(band, n, vis).len(), plot_w);
+        self.hf_controls(ui, band);
         let full_h = ui.available_height();
         let frac = self.s.spec_frac.clamp(0.15, 0.85);
         let spec_h = ((full_h - DIVIDER_H) * frac).max(80.0);

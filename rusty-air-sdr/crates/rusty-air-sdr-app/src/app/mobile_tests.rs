@@ -51,6 +51,92 @@ mod favourites;
 const PHONE: egui::Vec2 = vec2(390.0, 800.0);
 
 #[test]
+fn hf_quick_tuning_keeps_the_station_and_coarse_step() {
+    let mut app = new_app();
+    app.s.mode = ModeId("usb");
+    app.s.source.kind = crate::settings::SourceType::Device;
+    app.s.mode_tunes = true;
+    app.s.tune_step = 5_000.0;
+    app.s.center = 7_100_000.0;
+    app.s.offset = 137.0;
+    app.snap = Arc::new(Snapshot {
+        mode: Some(app.s.mode),
+        params: vec![
+            rusty_air_sdr_core::Param::float("low_cut_hz", "Low cut", 150.0, 0.0, 1000.0),
+            rusty_air_sdr_core::Param::float("high_cut_hz", "High cut", 2700.0, 1500.0, 6000.0),
+        ],
+        ..Snapshot::default()
+    });
+    let mut h = harness(app, PHONE);
+    h.run();
+    for label in ["−10 Hz", "+10 Hz", "LSB", "AM", "USB"] {
+        let rect = h.query_all_by_label(label).find(|n| n.rect().height() >= 44.0).expect(label).rect();
+        assert!(rect.width() >= 44.0 && rect.right() <= PHONE.x, "{label} {rect:?}");
+    }
+    h.get_by_label("+10 Hz").click();
+    h.run();
+    assert_eq!(h.state().0.s.offset, 147.0);
+    for (value, text) in [(7_100_147.0, "7100148"), (2700.0, "2450")] {
+        let field = h.get_by(|n| n.role() == egui::accesskit::Role::SpinButton && n.numeric_value() == Some(value));
+        assert!(field.rect().height() >= 44.0 && field.rect().right() <= PHONE.x);
+        field.click();
+        h.run();
+        h.get_by(|n| n.is_focused()).type_text(text);
+        h.key_press(egui::Key::Enter);
+        h.run();
+    }
+    assert_eq!(h.state().0.channel_band(), (150.0, 2450.0));
+    h.get_by_label("LSB").click();
+    h.run();
+    let app = &h.state().0;
+    assert_eq!(app.s.mode, ModeId("lsb"));
+    assert_eq!((app.s.center, app.s.offset, app.s.step()), (7_100_000.0, 148.0, 5_000.0));
+    assert_eq!(app.s.params["usb"]["high_cut_hz"], "2450");
+    assert!(app.live_filter().is_none());
+    assert!(h.query_by_label("High cut").is_none());
+}
+
+#[test]
+fn hf_quick_tuning_respects_fixed_bands_and_detector() {
+    use rusty_air_sdr_core::Param;
+    let mut app = new_app();
+    app.s.mode = ModeId("am");
+    app.s.source.kind = crate::settings::SourceType::File;
+    app.s.center = 7_100_000.0;
+    app.s.offset = -23_995.0;
+    app.snap = Arc::new(Snapshot {
+        mode: Some(app.s.mode),
+        center: app.s.center,
+        sample_rate: 48_000.0,
+        params: vec![Param::float("bandwidth_khz", "Bandwidth", 6.0, 0.04, 20.0)],
+        ..Snapshot::default()
+    });
+    let mut h = harness(app, vec2(1024.0, 700.0));
+    h.run();
+    h.get_by_label("−10 Hz").click();
+    h.run();
+    assert_eq!((h.state().0.s.center, h.state().0.s.offset), (7_100_000.0, -24_000.0));
+    h.get_by(|n| n.role() == egui::accesskit::Role::SpinButton && n.value().is_some_and(|v| v == "6.00 kHz")).click();
+    h.run();
+    h.get_by(|n| n.is_focused()).type_text("8.5");
+    h.key_press(egui::Key::Enter);
+    h.run();
+    assert_eq!(h.state().0.s.params["am"]["bandwidth_khz"], "8.5");
+    h.get_by_label("USB").click();
+    h.run();
+    assert_eq!(h.state().0.s.mode, ModeId("usb"));
+    let snap = Arc::make_mut(&mut h.state_mut().0.snap);
+    snap.mode = Some(ModeId("usb"));
+    snap.params = vec![
+        Param::choice("detector", "Detector", "CW", &["Voice", "CW"]),
+        Param::float("high_cut_hz", "High cut (Hz)", 2700.0, 1500.0, 6000.0),
+    ];
+    h.run();
+    assert!(h.query_by_label("High cut").is_none());
+    assert!(h.query_by_label("Bandwidth").is_none());
+}
+
+#[test]
 fn phone_filter_readout_shows_both_edges_with_the_controls() {
     let mut app = new_app();
     app.s.mode = ModeId("am");

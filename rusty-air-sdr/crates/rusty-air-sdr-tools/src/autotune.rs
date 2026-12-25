@@ -53,33 +53,52 @@ fn frequency(p: &[f64], i: usize) -> f64 {
     (i as f64 - (p.len() / 2) as f64 + delta.clamp(-0.5, 0.5)) * RATE as f64 / p.len() as f64
 }
 
+// Fraction of the power in five 100 ms carrier estimates that remains
+// after coherent averaging. A hopping tone or a transient loses phase.
+fn coherence(centred: &[Complex32]) -> f32 {
+    let groups = centred
+        .chunks_exact(RATE / 10)
+        .map(|b| b.iter().sum::<Complex32>());
+    let steady = groups.clone().sum::<Complex32>().norm_sqr();
+    let total = groups.len() as f32 * groups.map(|v| v.norm_sqr()).sum::<f32>();
+    if total > 0.0 { steady / total } else { 0.0 }
+}
+
 fn am(x: &[Complex32]) -> Option<Fit> {
     let p = psd(x, 8192);
     let mid = p.len() / 2;
     let near = mid - 410..=mid + 410; // search past the limit to reject a carrier just outside it
     let i = near.clone().max_by(|&i, &j| p[i].total_cmp(&p[j]))?;
     let hz = frequency(&p, i);
-    if hz.abs() > 2000.0 || p[i] <= 25.0 * median(&p[mid - 512..mid + 512]) {
+    let threshold = 25.0 * median(&p[mid - 512..mid + 512]);
+    if hz.abs() > 2000.0 || p[i] <= threshold {
         return None;
     }
     // Strong symmetric sidebands are normal even at full modulation.
-    // An unpaired line could be the carrier of a second station.
-    for k in near.filter(|k| k.abs_diff(i) > 3 && p[*k] > 0.1 * p[i]) {
+    // An unpaired line can be the station already on the dial, even
+    // when the strongest line is a much louder nearby spur.
+    for k in near.filter(|k| k.abs_diff(i) > 3) {
+        if p[k] <= p[k - 1] || p[k] < p[k + 1] {
+            continue;
+        }
+        if p[k] > 0.38 * p[i] {
+            return None;
+        }
         let mirror = 2 * i - k;
-        if p[k] > 0.38 * p[i] || p[mirror - 1..=mirror + 1].iter().all(|&v| v < 0.4 * p[k]) {
+        if p[mirror - 1..=mirror + 1].iter().any(|&v| v >= 0.4 * p[k]) {
+            continue;
+        }
+        // Leave headroom for numerical noise in otherwise clean test signals.
+        if p[k] > 0.1 * p[i]
+            || (p[k] > threshold.max(1e-8 * p[i])
+                && coherence(&mix(x, RATE as f64, -frequency(&p, k))) >= 0.75)
+        {
             return None;
         }
     }
-    // A carrier maintains its phase over the capture. Reject brief peaks
-    // and hopping tones, even if one dominates the time-averaged spectrum.
     let centred = mix(x, RATE as f64, -hz);
-    let groups: Vec<Complex32> = centred
-        .chunks_exact(RATE / 10)
-        .map(|b| b.iter().sum())
-        .collect();
-    let steady = groups.iter().sum::<Complex32>().norm_sqr();
-    let total = groups.len() as f32 * groups.iter().map(|v| v.norm_sqr()).sum::<f32>();
-    if steady < 0.75 * total || total == 0.0 {
+    let stability = coherence(&centred);
+    if stability < 0.75 {
         return None;
     }
 
@@ -99,7 +118,7 @@ fn am(x: &[Complex32]) -> Option<Fit> {
         }
     }
     if energy < (20.0 * noise).max(0.0001 * p[mid]) {
-        return (hz.abs() <= 1500.0 && steady > 0.88 * total).then_some(Fit {
+        return (hz.abs() <= 1500.0 && stability > 0.88).then_some(Fit {
             correction_hz: hz.round(),
             filter_hz: 0.0,
             carrier_only: true,
@@ -147,7 +166,9 @@ fn nfm(x: &[Complex32]) -> Option<Fit> {
     }
     f.iter_mut().for_each(|x| *x = x.abs());
     let deviation = pct(&f, 0.99);
-    if !(300.0..=6000.0).contains(&deviation) {
+    // A narrow shift between two tones plus occasional noise spikes
+    // can inflate the 99th percentile even with very little modulation.
+    if pct(&f, 0.95) < 300.0 || deviation > 6000.0 {
         return None;
     }
     Some(Fit {
@@ -304,6 +325,36 @@ mod tests {
             })
             .collect();
         assert!(measure(ModeId("usb"), &iq).is_none());
+    }
+
+    #[test]
+    fn a_louder_spur_or_station_cannot_take_the_dial() {
+        for modulation in [0.0, 0.6] {
+            let iq: Vec<_> = (0..RATE / 2)
+                .map(|i| {
+                    let t = TAU * i as f64 / RATE as f64;
+                    let speech = 0.2 * (1.0 + 0.5 * (600.0 * t).cos());
+                    let other = 1.0 + modulation * (850.0 * t).cos();
+                    Complex32::new(speech as f32, 0.0)
+                        + Complex32::from_polar(other as f32, (1125.0 * t) as f32)
+                })
+                .collect();
+            assert!(measure(ModeId("am"), &iq).is_none());
+        }
+    }
+
+    #[test]
+    fn narrow_shift_rtty_is_not_fm_voice() {
+        for k in 0..8 {
+            let station = Station {
+                kind: StationKind::Rtty,
+                offset_hz: (k as f64 - 4.0) * 60.0,
+                seed: 78 + k,
+                ..Station::default()
+            };
+            let iq = make(RATE as f64, 0.5, &[station], 0.01, 38 + k);
+            assert!(measure(ModeId("nfm"), &iq).is_none(), "seed {}", 78 + k);
+        }
     }
 
     #[test]

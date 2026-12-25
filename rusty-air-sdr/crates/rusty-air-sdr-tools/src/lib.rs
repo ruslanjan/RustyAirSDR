@@ -16,6 +16,7 @@
 // arrays at once.
 #![allow(clippy::neg_cmp_op_on_partial_ord, clippy::needless_range_loop)]
 
+pub mod autotune;
 pub mod capture;
 pub mod df;
 pub mod doctor;

@@ -10,15 +10,20 @@ use rusty_air_sdr_core::{ModeId, ParamKind};
 
 impl RustyAirSdrApp {
     pub(super) fn hf_controls(&mut self, ui: &mut Ui, band: Band) {
-        if !matches!(self.s.mode.0, "am" | "lsb" | "usb") {
+        if rusty_air_sdr_tools::autotune::samples(self.s.mode).is_none() {
             return;
         }
+        let mut reason = None;
         ui.horizontal_wrapped(|ui| {
             if self.mobile.on {
                 ui.spacing_mut().interact_size = egui::vec2(TOUCH_H, TOUCH_H);
                 ui.spacing_mut().item_spacing.x = 4.0;
             }
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+            if self.s.mode.0 == "nfm" {
+                reason = self.auto_tune_button(ui);
+                return;
+            }
             let dial = band.center + self.s.offset;
             let mut hz = dial.round();
             let down = ui.button("−10 Hz").clicked();
@@ -33,7 +38,9 @@ impl RustyAirSdrApp {
                 self.tune_to_in_band(target.max(0.0), false, band);
             }
 
-            if self.mobile.on {
+            reason = self.auto_tune_button(ui);
+            // Keep the three mode choices together on a narrow spectrum.
+            if self.mobile.on || ui.available_size_before_wrap().x < 300.0 {
                 ui.end_row();
             }
             for (mode, name) in [(ModeId("lsb"), "LSB"), (ModeId("am"), "AM"), (ModeId("usb"), "USB")] {
@@ -46,6 +53,9 @@ impl RustyAirSdrApp {
             }
             self.hf_filter(ui);
         });
+        if self.mobile.on && let Some(why) = reason {
+            ui.weak(why);
+        }
     }
 
     fn hf_filter(&mut self, ui: &mut Ui) {

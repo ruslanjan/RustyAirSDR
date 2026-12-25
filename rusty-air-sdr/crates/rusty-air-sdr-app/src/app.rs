@@ -11,6 +11,7 @@
 //! the left panel (`side`), the right panel of the mode (`right`), the
 //! spectrum and waterfall in the middle, and the status bar (`status`).
 
+mod autotune;
 mod central;
 mod no_signal;
 mod docking;
@@ -132,6 +133,7 @@ pub struct RustyAirSdrApp {
     params: ParamsPanel,
     /// Local filter edit while the receiver snapshot catches up.
     filter_edit: Option<(ModeId, String, f64, Instant)>,
+    auto_tune: Option<autotune::Measurement>,
     calls: crate::widgets::calls::CallsPanel,
     /// The Aircraft tab (every aviation decode feeds it, whatever the tab).
     aircraft: crate::widgets::aircraft::AircraftPanel,
@@ -275,6 +277,7 @@ impl RustyAirSdrApp {
             tab: Tab::default(),
             params: ParamsPanel::default(),
             filter_edit: None,
+            auto_tune: None,
             calls: crate::widgets::calls::CallsPanel::with_desk(crate::widgets::calls::desk::CallDesk::default()),
             aircraft: Default::default(),
             receiver: Default::default(),
@@ -470,6 +473,7 @@ impl eframe::App for RustyAirSdrApp {
             self.lessons_ui(&ctx);
         }
         self.tour_ui(&ctx);
+        self.finish_auto_tune(&ctx);
         self.notices(&ctx);
 
         self.sync();

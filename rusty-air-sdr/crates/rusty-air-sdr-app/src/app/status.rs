@@ -110,6 +110,7 @@ impl RustyAirSdrApp {
         self.background = true;
         self.poll();
         self.run_panels(ctx);
+        self.finish_auto_tune(ctx);
         self.sync();
         self.background = false;
     }

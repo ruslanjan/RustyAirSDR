@@ -51,6 +51,61 @@ mod favourites;
 const PHONE: egui::Vec2 = vec2(390.0, 800.0);
 
 #[test]
+fn hf_auto_tune_on_the_phone_fits_once_and_yields_to_manual_tuning() {
+    use egui_kittest::kittest::NodeT;
+    use rusty_air_sdr_engine::EngineConfig;
+    let mut app = new_app();
+    app.s.mode = ModeId("am");
+    app.s.source.kind = SourceType::TestSignal;
+    app.s.source.test_mode = app.s.mode;
+    app.s.center = default_frequency(app.s.mode);
+    app.s.offset = 389.0;
+    app.s.tune_step = 5_000.0;
+    let mut h = harness(app, PHONE);
+    h.run();
+    let button = h.get_by_label("Auto tune");
+    assert!(button.accesskit_node().is_disabled());
+    assert!(button.rect().height() >= 44.0 && button.rect().right() <= PHONE.x);
+    assert!(h.query_by_label("Start reception to use Auto tune.").is_some());
+
+    let app = &mut h.state_mut().0;
+    app.engine = EngineSlot::spawn(EngineConfig {
+        source: SourceKind::TestSignal(app.s.mode),
+        mode: app.s.mode,
+        offset: app.s.offset,
+        audio: false,
+        ..EngineConfig::default()
+    }, true);
+    let start = Instant::now();
+    while h.get_by_label("Auto tune").accesskit_node().is_disabled() {
+        assert!(start.elapsed() < Duration::from_secs(5), "{:?}", h.state().0.snap.error);
+        std::thread::sleep(Duration::from_millis(20));
+        h.step();
+    }
+    let centre = h.state().0.s.center;
+    h.get_by_label("Auto tune").click();
+    h.run_steps(3);
+    assert!(h.state().0.auto_tune.is_some());
+    let start = Instant::now();
+    while h.state().0.auto_tune.is_some() || h.state().0.snap.offset != 0.0 {
+        assert!(start.elapsed() < Duration::from_secs(5), "offset {}, notice {:?}",
+            h.state().0.s.offset, crate::notice::current(&h.ctx));
+        std::thread::sleep(Duration::from_millis(20));
+        h.step();
+    }
+    let app = &h.state().0;
+    assert_eq!((app.s.mode, app.s.center, app.s.offset, app.s.step()), (ModeId("am"), centre, 0.0, 5000.0));
+    assert_eq!(app.s.params["am"]["bandwidth_khz"], "6");
+    h.get_by_label("Auto tune").click();
+    h.run_steps(3);
+    assert!(h.state().0.auto_tune.is_some());
+    h.get_by_label("+10 Hz").click();
+    h.run_steps(3);
+    assert!(h.state().0.auto_tune.is_none());
+    assert_eq!(h.state().0.s.offset, 10.0);
+}
+
+#[test]
 fn hf_quick_tuning_keeps_the_station_and_coarse_step() {
     let mut app = new_app();
     app.s.mode = ModeId("usb");
@@ -117,6 +172,7 @@ fn hf_quick_tuning_respects_fixed_bands_and_detector() {
     });
     let mut h = harness(app, vec2(1024.0, 700.0));
     h.run();
+    assert_eq!(h.get_by_label("LSB").rect().top(), h.get_by_label("USB").rect().top());
     h.get_by_label("−10 Hz").click();
     h.run();
     assert_eq!((h.state().0.s.center, h.state().0.s.offset), (7_100_000.0, -24_000.0));
@@ -138,6 +194,7 @@ fn hf_quick_tuning_respects_fixed_bands_and_detector() {
     h.run();
     assert!(h.query_by_label("High cut").is_none());
     assert!(h.query_by_label("Bandwidth").is_none());
+    assert!(h.query_by_label("Auto tune").is_none());
 }
 
 #[test]

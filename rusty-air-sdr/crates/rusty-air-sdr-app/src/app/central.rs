@@ -203,7 +203,7 @@ impl RustyAirSdrApp {
 
     /// Use the same centre for the dial and the offset. A radio may settle
     /// a few Hz away from the requested centre.
-    fn tune_to_in_band(&mut self, target: Hz, snap: bool, band: Band) {
+    pub(super) fn tune_to_in_band(&mut self, target: Hz, snap: bool, band: Band) {
         if !target.is_finite() {
             return;
         }

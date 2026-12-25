@@ -21,6 +21,7 @@ fn explicit_gain(kind: &SourceKind) -> bool {
 
 impl RustyAirSdrApp {
     pub(super) fn spawn_engine(&mut self, mut start_now: bool) {
+        self.auto_tune = None;
         self.engine.shutdown();
         self.stop_asked = false;
         let source = match self.s.source.to_kind() {
@@ -136,6 +137,13 @@ impl RustyAirSdrApp {
     }
 
     pub(super) fn send(&mut self, cmd: Command) -> bool {
+        if let Some(request) = &self.auto_tune
+            && matches!(cmd, Command::SetSource(_) | Command::Stop | Command::Start
+                | Command::SetMode(_) | Command::SetCenter(_) | Command::SetOffset(_)
+                | Command::SetParam { .. } | Command::ResetParam { .. } | Command::SetSampleRate(_))
+        {
+            request.cancel();
+        }
         // here, because a panel and the remote control start and stop too
         match cmd {
             Command::Start => self.stop_asked = false,

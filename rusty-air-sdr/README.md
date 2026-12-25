@@ -51,6 +51,18 @@ Sources: built-in test signal of each mode, IQ files (`.cu8 .cs8 .cs16/.ci16 .cu
 
 The HF+ starts with low-threshold AGC unless the source arguments specify gain or AGC. With Auto gain off, the slider controls the attenuator in 6 dB steps. A setting of 48 dB means zero attenuation. The preamp is independent. RTL-SDR gain choices depend on the tuner.
 
+### Fine-tuning speech
+
+On the spectrum, choose the mode and tune close to one station. In LSB, AM and USB, use **−10 Hz**, **+10 Hz** or enter an exact frequency in **Tune**. The mode buttons keep the current dial frequency when listening to a radio or recording. The normal mode picker and tuning step still work.
+
+Press **Auto tune** during speech to measure this channel once. It keeps the mode, tuning step and radio centre. The same button is on the phone’s Spectrum tab.
+
+* **AM** centres a clear carrier within 2 kHz and sets a 6–10 kHz bandwidth from the shared content of both sidebands. If only a steady carrier is clear within 1.5 kHz, it centres that carrier and leaves the bandwidth alone.
+* **LSB and USB** need about two seconds of voiced speech with changing pitch on the selected side. Auto tune estimates the suppressed carrier within 500 Hz and fits the high cut between 2.2 and 3.4 kHz. It keeps your low cut. Separate tones, a steady pitch or the CW detector cannot provide this measurement.
+* **NFM** centres a modulated signal within 2 kHz and estimates its bandwidth from the frequency swing. AM and NFM use half a second of samples.
+
+Changing the tuning, mode, source or filter during the measurement cancels it. If the signal is weak or several stations overlap, try again on a clearer passage or adjust the dial and filter by hand.
+
 ## Android and small screens
 
 The same program runs on Android, with a phone layout (tabs at the bottom, touch gestures on the spectrum) and USB radios

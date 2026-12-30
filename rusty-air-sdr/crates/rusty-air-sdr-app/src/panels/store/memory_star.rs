@@ -32,6 +32,7 @@ impl MemoriesPanel {
                 mode: n.mode.clone(),
                 group: n.group.clone(),
                 bandwidth_hz: n.bandwidth_hz,
+                favourite: n.toggle,
                 family: -1,
                 std_mode: -1,
                 ..Memory::default()

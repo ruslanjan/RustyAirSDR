@@ -138,6 +138,10 @@ impl MemoriesPanel {
 }
 
 impl Panel for MemoriesPanel {
+    fn spectrum_memories(&self) -> &[Memory] {
+        self.bank.as_ref().map_or(&[], MemoryBank::all)
+    }
+
     fn id(&self) -> &'static str {
         "store_memories"
     }

@@ -47,7 +47,8 @@ fn rule(mode: ModeId, params: &[Param], side: Side) -> Option<Rule> {
     // the edge of a sideband that is away from the line
     let outer = |lower: bool| (side == Side::Low) == lower;
     match mode.0 {
-        "am" | "nfm" => rule("bandwidth_khz", 1e3, How::Both, any),
+        "am" | "nfm" | "fm" => rule("bandwidth_khz", 1e3, How::Both, any),
+        "simplex_fm" => rule("width", 1e3, How::Both, any),
         "usb" | "lsb" if text(params, "detector") == Some("CW") => rule("cw_width_hz", 1.0, How::Both, any),
         "usb" | "lsb" => rule(if outer(mode.0 == "lsb") { "high_cut_hz" } else { "low_cut_hz" }, 1.0, How::Alone(0.0), any),
         // 0 is "the default" there, and the filters are 100 Hz wide or more (`channel_width::of_mode`)
@@ -90,7 +91,7 @@ pub fn value_at(mode: ModeId, params: &[Param], side: Side, at: Hz) -> Option<(S
         ParamKind::Float { min, max } => tidy((hz / r.unit).clamp(*min, *max)).to_string(),
         // a list of widths: the nearest one
         ParamKind::Choice(all) => {
-            let far = |c: &&String| c.trim().parse::<f64>().map_or(f64::INFINITY, |c| (c * r.unit - away).abs());
+            let far = |c: &&String| width_value(c).map_or(f64::INFINITY, |c| (c * r.unit - away).abs());
             all.iter().min_by(|a, b| far(a).total_cmp(&far(b)))?.clone()
         }
         _ => return None,
@@ -104,13 +105,18 @@ pub fn reach(mode: ModeId, params: &[Param]) -> Option<Hz> {
     let far = |side: Side| {
         let r = rule(mode, params, side)?;
         let (_, most) = value_at(mode, params, side, side.sign() * 1e9)?;
-        let hz = most.parse::<f64>().ok()? * r.unit;
+        let hz = width_value(&most)? * r.unit;
         Some(match r.how {
             How::Both => hz / 2.0,
             How::Alone(base) => hz + base,
         })
     };
     [Side::Low, Side::High].into_iter().filter_map(far).reduce(f64::max)
+}
+
+/// The choices of Simplex FM carry their unit.
+fn width_value(s: &str) -> Option<f64> {
+    s.split_whitespace().next()?.parse().ok()
 }
 
 /// The limits of some settings come from 32 bits: 0.04 is 0.03999999910593033 there.
@@ -147,6 +153,10 @@ mod tests {
             ("nfm", &[], Low, -8_000.0, "bandwidth_khz", "16"),
             ("nfm", &[], Low, 100.0, "bandwidth_khz", "1"),
             ("nfm", &[], High, 21e3, "bandwidth_khz", "40"),
+            ("fm", &[], High, 60e3, "bandwidth_khz", "120"),
+            ("fm", &[], Low, -5e3, "bandwidth_khz", "60"),
+            ("simplex_fm", &[], High, 11e3, "width", "25 kHz"),
+            ("simplex_fm", &[], Low, -7e3, "width", "12.5 kHz"),
             // a sideband: each edge is a cut of its own, and LSB is the mirror
             ("usb", &[], High, 2_404.0, "high_cut_hz", "2400"),
             ("usb", &[], Low, 316.0, "low_cut_hz", "320"),
@@ -180,6 +190,8 @@ mod tests {
     fn the_marker_goes_where_the_edge_was_put() {
         for (mode, sets, side, at) in [
             ("am", &[][..], Low, -2_000.0),
+            ("fm", &[], High, 60e3),
+            ("simplex_fm", &[], Low, -12_500.0),
             ("nfm", &[("width", "25 kHz")], High, 5_000.0),
             ("usb", &[], High, 2_000.0),
             ("usb", &[], Low, 500.0),
@@ -219,7 +231,8 @@ mod tests {
         ] {
             assert_eq!(reach(ModeId(mode), &params(mode, narrow)), Some(want), "{mode}");
         }
-        assert_eq!(reach(ModeId("fm"), &params("fm", &[])), None);
+        assert_eq!(reach(ModeId("fm"), &params("fm", &[])), Some(100e3));
+        assert_eq!(reach(ModeId("simplex_fm"), &params("simplex_fm", &[])), Some(12_500.0));
     }
 
     #[test]
@@ -229,7 +242,7 @@ mod tests {
         assert_eq!(both("shortwave", &[("demod", "lsb")]), [true, false]);
         for d in rusty_air_sdr_modes::registry::all() {
             let m = d.info.id.0;
-            let can = matches!(m, "am" | "nfm" | "usb" | "lsb" | "shortwave");
+            let can = matches!(m, "am" | "nfm" | "fm" | "simplex_fm" | "usb" | "lsb" | "shortwave");
             assert_eq!(both(m, &[]), [can; 2], "{m}");
         }
         assert_eq!(both("stl", &[("auto_width", "false")]), [false; 2]);

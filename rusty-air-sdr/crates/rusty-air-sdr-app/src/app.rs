@@ -12,6 +12,9 @@
 //! spectrum and waterfall in the middle, and the status bar (`status`).
 
 mod central;
+mod band_strip;
+mod favourites;
+mod sideband;
 mod no_signal;
 mod docking;
 mod docking_menu;

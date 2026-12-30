@@ -189,6 +189,15 @@ pub fn rows() -> Vec<Row> {
         },
         Row {
             cat: Category::Spectrum,
+            label: "Band plan on the spectrum",
+            keys: "bands allocations frequencies uses region",
+            differs: |s, d| s.show_bands != d.show_bands,
+            ui: |ui, s| {
+                ds::bands(ui, Place::Row, s);
+            },
+        },
+        Row {
+            cat: Category::Spectrum,
             label: "Mark faint signals",
             keys: "weak faint cfar blue average",
             differs: |s, d| s.faint_marks != d.faint_marks,

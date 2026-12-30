@@ -98,7 +98,11 @@ pub fn peak_hold(ui: &mut Ui, place: Place, s: &mut Settings) -> Response {
 }
 
 pub fn labels(ui: &mut Ui, place: Place, s: &mut Settings) -> Response {
-    switch(ui, place, &mut s.show_labels, "Labels").on_hover_text("The names of the channels and bookmarks over the spectrum")
+    switch(ui, place, &mut s.show_labels, "Labels").on_hover_text("Show the channel and saved memories on the spectrum")
+}
+
+pub fn bands(ui: &mut Ui, place: Place, s: &mut Settings) -> Response {
+    switch(ui, place, &mut s.show_bands, "Band plan").on_hover_text("Show the uses of frequency ranges above the spectrum")
 }
 
 pub fn faint_marks(ui: &mut Ui, place: Place, s: &mut Settings) -> Response {

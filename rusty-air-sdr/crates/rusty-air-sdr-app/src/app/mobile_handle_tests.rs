@@ -203,7 +203,8 @@ fn a_narrow_filter_has_handles_away_from_the_line_and_a_line_has_none() {
     let r = rig("am", &[], 2.0);
     assert!(handles(&r).is_empty());
     // no width to change, the identify tool, and an edge that is not on the screen
-    assert!(handles(&rig("fm", &[], 4.0)).is_empty());
+    assert!(handles(&rig("dmr", &[], 4.0)).is_empty());
+    assert_eq!(handles(&rig("fm", &[], 4.0)).len(), 2);
     let mut r = rig("usb", &[], 64.0);
     r.app.identify_tool = true;
     assert!(handles(&r).is_empty());
@@ -284,17 +285,17 @@ fn a_touch_that_is_taken_away_lets_the_edge_go() {
     assert_eq!((r.app.mobile.grab, r.app.extras.edges.held(), value(&r, "bandwidth_khz")), (Grab::None, None, had));
 }
 
-/// Fingers in the desktop layout have no handles, as they have none for the marker: a drag there moves the view.
+/// A finger can move the view outside the handles, also in desktop layout.
 #[test]
-fn the_desktop_layout_has_no_handles() {
+fn desktop_touch_away_from_the_handle_leaves_the_filter_unchanged() {
     let mut r = rig("am", &[], 64.0);
     r.app.s.prefs.phone = crate::prefs::PhoneLayout::Off;
     r.run(vec![]);
     r.run(vec![]);
-    assert!(!r.app.mobile.on && handles(&r).is_empty());
+    assert!(!r.app.mobile.on);
     let (lo, hi) = channel_band(ModeId("am"), &r.app.snap.params);
     assert_eq!((lo, hi), (-5_000.0, 5_000.0));
-    let a = pos2(r.x(100.02e6 + hi), r.app.geom.spectrum.unwrap().center().y);
+    let a = pos2(r.x(100.02e6 + hi), r.app.geom.spectrum.unwrap().top() + 6.0);
     r.drag(a, a + vec2(-15.0, 0.0));
     assert!(r.app.s.params.is_empty() && r.app.s.offset == 20_000.0);
 }

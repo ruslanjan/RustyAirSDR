@@ -12,7 +12,8 @@ use std::borrow::Cow;
 /// Any other setting can start a receiver again, and is sent when the control is let go.
 pub fn is_live(mode: ModeId, key: &str) -> bool {
     match mode.0 {
-        "am" | "nfm" => key == "bandwidth_khz",
+        "am" | "nfm" | "fm" => key == "bandwidth_khz",
+        "simplex_fm" => key == "width",
         "usb" | "lsb" => matches!(key, "low_cut_hz" | "high_cut_hz" | "cw_width_hz"),
         "shortwave" => key == "bandwidth",
         _ => false,
@@ -186,6 +187,8 @@ mod tests {
             assert_eq!((row.label.as_str(), row.value.as_str()), ("Filter (Hz)", want));
             assert_eq!((&in_use(ModeId("shortwave"), &p)[0].label, &in_use(ModeId("shortwave"), &p)[0].value), (&row.label, &row.value));
         }
-        assert!(keys("fm", &[]).is_empty() && keys("dvb", &[]).is_empty());
+        assert_eq!(keys("fm", &[]), ["bandwidth_khz"]);
+        assert_eq!(keys("simplex_fm", &[]), ["width"]);
+        assert!(keys("dvb", &[]).is_empty());
     }
 }

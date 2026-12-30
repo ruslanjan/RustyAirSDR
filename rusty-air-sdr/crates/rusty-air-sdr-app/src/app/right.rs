@@ -292,8 +292,12 @@ impl RustyAirSdrApp {
                 } else if empty.rx == RxState::Error {
                     empty.show_why(ui);
                 }
-                for (k, v) in self.params.ui(ui, mode, &channel_width::shown(mode, params), known, limit) {
-                    self.set_param(k, v);
+                if matches!(mode.0, "usb" | "lsb") && !params.is_empty() {
+                    self.sideband_settings(ui);
+                } else {
+                    for (k, v) in self.params.ui(ui, mode, &channel_width::shown(mode, params), known, limit) {
+                        self.set_param(k, v);
+                    }
                 }
             }
             Tab::Text => self.text.ui(ui, &empty),

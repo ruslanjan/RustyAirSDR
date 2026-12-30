@@ -273,6 +273,8 @@ pub struct Settings {
     pub spec_frac: f32,
     /// Labels on the spectrum (channel, band edges).
     pub show_labels: bool,
+    /// Frequency allocations from the selected regional band plan.
+    pub show_bands: bool,
     /// "Whole span": every signal of the span gets a receiver of the mode.
     pub whole_span: bool,
     /// "Follow calls": the main receiver goes to the carrier with a voice call.
@@ -360,6 +362,7 @@ impl Default for Settings {
             zoom: 1.0,
             spec_frac: 0.42,
             show_labels: true,
+            show_bands: true,
             whole_span: false,
             follow_calls: false,
             simple: true,

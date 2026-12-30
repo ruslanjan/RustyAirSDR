@@ -43,6 +43,17 @@ cargo build --profile small --no-default-features --features lite -p rusty-air-s
 
 Sources: built-in test signal of each mode, IQ files (`.cu8 .cs8 .cs16/.ci16 .cu16 .cf32/.fc32`, two-channel WAV, SigMF), rtl_tcp and an RTL-SDR on USB (own driver, no librtlsdr; Windows: install WinUSB with Zadig).
 
+## Tuning by ear and by sight
+
+For amateur voice, start with **LSB** on 40 or 80 m, or **USB** on 20 m. In the mode settings choose **Voice** and **Normal**. Put the red line just to the right of an LSB signal or just to the left of a USB signal. Use **−10 Hz** and **+10 Hz** until the voice sounds natural. **Narrow** helps with nearby interference. **Wide** lets through more of the voice.
+
+* **Zoom to filter** brings the channel into view. Drag the handles on the spectrum to match the signal. Voice sidebands have independent low and high cuts. AM and FM move both edges together. CW and Simplex FM use preset widths.
+* **Band plan** shows the typical uses of each range above the spectrum. Click or tap it for details. Choose your region or import a plan under **Data → Band plans**. The wavelength below the tuned frequency is calculated in free space. The band name is approximate, so 7.100 MHz shows 42.22 m in the 40 m band.
+* **Memory** keeps frequencies and modes. Click the star to save a new memory, or mark an existing one as a favourite. With **Labels** on, click a gold name on the spectrum to recall it and stop following calls. Closely spaced memories share a list.
+* **Follow calls** starts **Whole span**. In USB, LSB, AM, narrow FM and Simplex FM, the receiver listens for activity across the capture and waits through short pauses before moving. Noise and data can trigger it. Sideband frequencies are estimates and may need fine tuning. Switch it off to stay on one channel.
+
+When you stop reception, change radios or close the app, RustyAirSDR asks the driver to turn off antenna power (bias tee) and the RF amplifier before releasing the radio. Restarting reception on the same radio restores your choices. If a device disconnects or the driver fails, the app cannot confirm that power is off.
+
 ## Android and small screens
 
 The same program runs on Android, with a phone layout (tabs at the bottom, touch gestures on the spectrum) and USB radios

@@ -54,7 +54,7 @@ pub(in crate::app) struct Edges {
     held: Option<Held>,
     /// The edge that the mouse is on, and the plot.
     hover: Option<(Id, Side)>,
-    sent: Option<OnTheWay>,
+    sent: Vec<OnTheWay>,
     /// The spectrum: the handles are there.
     spectrum: Option<Id>,
     /// Where the note with the width was drawn last.
@@ -65,22 +65,23 @@ pub(in crate::app) struct Edges {
 impl Edges {
     /// A setting went to the engine.
     pub(in crate::app) fn sent(&mut self, mode: ModeId, key: &str, value: &str) {
-        if is_live(mode, key) {
-            self.sent = Some(OnTheWay { mode, key: key.into(), value: value.into(), until: Instant::now() + Duration::from_secs_f64(ANSWER_TIME) });
+        if is_live(mode, key) || (matches!(mode.0, "usb" | "lsb") && key == "detector") {
+            // A voice preset changes both cuts in the same frame. Keep both
+            // until the receiver acknowledges them, superseding old edits.
+            self.sent.retain(|w| w.mode == mode && w.key != key);
+            self.sent.push(OnTheWay { mode, key: key.into(), value: value.into(), until: Instant::now() + Duration::from_secs_f64(ANSWER_TIME) });
         }
     }
 
     pub(in crate::app) fn forget_width(&mut self) {
-        self.sent = None;
+        self.sent.clear();
     }
 
     /// The engine can answer while the phone shows Results and no plot is drawn.
     pub(in crate::app) fn follow(&mut self, mode: ModeId, params: &[Param]) {
-        if self.sent.as_ref().is_some_and(|w| {
-            w.mode != mode || Instant::now() >= w.until || params.iter().any(|p| p.key == w.key && same(&p.value, &w.value))
-        }) {
-            self.sent = None;
-        }
+        self.sent.retain(|w| {
+            w.mode == mode && Instant::now() < w.until && !params.iter().any(|p| p.key == w.key && same(&p.value, &w.value))
+        });
     }
 
     /// The setting of the edge that is dragged now.
@@ -113,10 +114,10 @@ impl RustyAirSdrApp {
         {
             all.to_mut()[i].value = hz.to_string();
         }
-        if let Some(w) = self.extras.edges.sent.as_ref().filter(|w| w.mode == self.s.mode && Instant::now() < w.until)
-            && let Some(i) = all.iter().position(|p| p.key == w.key)
-        {
-            all.to_mut()[i].value.clone_from(&w.value);
+        for w in self.extras.edges.sent.iter().filter(|w| w.mode == self.s.mode && Instant::now() < w.until) {
+            if let Some(i) = all.iter().position(|p| p.key == w.key) {
+                all.to_mut()[i].value.clone_from(&w.value);
+            }
         }
         all
     }
@@ -137,7 +138,7 @@ impl RustyAirSdrApp {
     pub(in crate::app) fn edge_handles(&self, rect: Rect, band: Band, axis: Axis) -> Vec<(Side, Rect, Pos2)> {
         let (line, edges) = self.edges_x(band, axis);
         let far = reach(self.s.mode, &self.channel_params()).unwrap_or(0.0);
-        if !self.mobile.on || rect.height() < MIN_H || far < f64::from(REACH) * axis.hz_per_px() {
+        if rect.height() < MIN_H || far < f64::from(REACH) * axis.hz_per_px() {
             return Vec::new();
         }
         let can = self.edges_can();

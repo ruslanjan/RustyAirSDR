@@ -22,6 +22,7 @@
 
 use super::rds::{RdsDecoder, RdsEvent};
 use super::rds_demod::RdsDemod;
+use super::voice::{float_param, number};
 use super::wfm_afc::Afc;
 use super::wfm_blend::StereoBlend;
 use rusty_air_sdr_core::{
@@ -31,10 +32,11 @@ use rusty_air_sdr_core::{
 use rusty_air_sdr_dsp::demod::TAU_50US;
 use rusty_air_sdr_dsp::fir::lowpass_taps;
 use rusty_air_sdr_dsp::util::{mean_power, power_to_db};
-use rusty_air_sdr_dsp::{Biquad, ComplexFir, Deemphasis, FirDecimator, FmDemod, Pll, Resampler};
+use rusty_air_sdr_dsp::{Biquad, ComplexFir, Deemphasis, FirDecimator, FmDemod, LiveFilter, Pll, Resampler};
 use std::f64::consts::TAU;
 
 const FS: f32 = 240_000.0;
+const FULL_KHZ: f32 = 200.0;
 const AUDIO_RATE: u32 = 48_000;
 const DECIM: usize = 5;
 const RDS_RATE: f64 = 19_000.0;
@@ -46,6 +48,9 @@ const CARRIER_CV: f32 = 0.4;
 
 /// FM broadcast receiver (input 240 kHz complex, output 48 kHz stereo).
 pub struct WfmReceiver {
+    bandwidth_khz: f32,
+    channel: LiveFilter<ComplexFir>,
+    mix: Vec<f32>,
     tau_s: f32,
     fm: FmDemod,
     dc: f32,
@@ -95,6 +100,9 @@ impl WfmReceiver {
         // Mono and difference: pass 15 kHz, stop at 19 kHz (the pilot).
         let taps = lowpass_taps(17_000.0 / fs, 4_000.0 / fs);
         WfmReceiver {
+            bandwidth_khz: FULL_KHZ,
+            channel: LiveFilter::new(ComplexFir::new(vec![1.0])),
+            mix: Vec::new(),
             tau_s: TAU_50US,
             fm: FmDemod::new(fs, 75_000.0),
             dc: 0.0,
@@ -144,6 +152,20 @@ impl WfmReceiver {
     /// The tuning error, Hz (positive: the carrier is above the channel).
     pub fn carrier_offset_hz(&self) -> f32 {
         self.dc * 75_000.0
+    }
+
+    // Reject a strong neighbour before the FM discriminator. At full width
+    // leave the original samples alone. Crossfade changes while listening.
+    fn set_bandwidth(&mut self, khz: f32) {
+        if khz != self.bandwidth_khz {
+            self.bandwidth_khz = khz;
+            let taps = if khz < FULL_KHZ {
+                lowpass_taps(khz * 500.0 / FS, 20_000.0 / FS)
+            } else {
+                vec![1.0]
+            };
+            self.channel.set(ComplexFir::new(taps));
+        }
     }
 
     /// True when the channel holds an FM carrier (a nearly constant
@@ -289,8 +311,9 @@ impl Receiver for WfmReceiver {
         };
         self.stereo_buf.clear();
         self.rds_buf.clear();
-        for &x in iq {
-            self.mpx_sample(x);
+        self.channel.process(iq, &mut self.tmp2, &mut self.mix);
+        for i in 0..self.tmp2.len() {
+            self.mpx_sample(self.tmp2[i]);
         }
         if let Some(o) = self.afc.take_request() {
             out.retune = Some(RetuneRequest::Offset(o));
@@ -398,9 +421,11 @@ impl Receiver for WfmReceiver {
     }
 
     fn reset(&mut self) {
+        let width = self.bandwidth_khz;
         let (us, mut afc, mono) = (self.deemphasis_us(), self.afc.clone(), self.mono);
         afc.restart();
         *self = WfmReceiver::new();
+        self.set_bandwidth(width);
         self.set_deemphasis_us(us);
         self.afc = afc;
         self.mono = mono;
@@ -438,10 +463,15 @@ impl Receiver for WfmReceiver {
             },
             Param::bool("afc", "Fine tuning (AFC)", self.afc.on),
             Param::bool("mono", "Mono", self.mono),
+            float_param("bandwidth_khz", "Bandwidth (kHz)", self.bandwidth_khz, 60.0, FULL_KHZ),
         ]
     }
 
     fn set_param(&mut self, key: &str, value: &str) -> Result<()> {
+        if key == "bandwidth_khz" {
+            self.set_bandwidth(number(key, value, 60.0, FULL_KHZ)?);
+            return Ok(());
+        }
         if key == "afc" || key == "mono" {
             let on = match value {
                 "true" => true,

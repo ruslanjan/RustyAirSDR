@@ -118,7 +118,7 @@ pub(super) fn note_left(rect: Rect, size: egui::Vec2, (side, x, gap): (Side, f32
 pub(super) fn draw_handle(painter: &Painter, c: Pos2, x: f32, held: bool) {
     painter.hline(egui::Rangef::new(x.min(c.x), x.max(c.x)), c.y, Stroke::new(1.0, COLOR));
     let r = Rect::from_center_size(c, if held { HANDLE * HELD } else { HANDLE });
-    let (fill, ink) = if held { (COLOR, Color32::BLACK) } else { (Color32::from_black_alpha(170), Color32::from_gray(235)) };
+    let (fill, ink) = if held { (Color32::WHITE, Color32::BLACK) } else { (COLOR, Color32::BLACK) };
     painter.rect(r, HANDLE.x / 2.0, fill, Stroke::new(1.0, if held { Color32::WHITE } else { COLOR }), StrokeKind::Inside);
     for dx in [-2.0, 2.0] {
         painter.vline(c.x + dx, egui::Rangef::new(c.y - 5.0, c.y + 5.0), Stroke::new(1.0, ink));

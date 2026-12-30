@@ -241,12 +241,23 @@ impl RustyAirSdrApp {
         let slider_w = 48.0;
         let plot_w = (ui.available_width() - slider_w - 8.0).max(100.0);
         self.spectrum_header(ui, band, vis, bin_range(band, n, vis).len(), plot_w);
+        self.filter_bar(ui, band);
         let full_h = ui.available_height();
-        let frac = self.s.spec_frac.clamp(0.15, 0.85);
-        let spec_h = ((full_h - DIVIDER_H) * frac).max(80.0);
         ui.horizontal_top(|ui| {
             ui.allocate_ui_with_layout(vec2(plot_w, full_h), egui::Layout::top_down(egui::Align::Min), |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
+                // Keep the channel handles reachable on a landscape phone.
+                let strip = (self.s.show_bands && (!self.mobile.on || full_h >= 165.0)).then(|| {
+                    let height = if self.mobile.on { 44.0 } else { 21.0 };
+                    ui.allocate_exact_size(vec2(plot_w, height), Sense::click())
+                });
+                // A phone's full-sized memory buttons can otherwise cover
+                // the filter handles. Give them their own row above the trace.
+                let labels = (self.mobile.on && ui.available_height() >= 175.0 && self.has_favourites(vis))
+                    .then(|| ui.allocate_space(vec2(plot_w, 51.0)).1);
+                let plots_h = ui.available_height();
+                let frac = self.s.spec_frac.clamp(0.15, 0.85);
+                let spec_h = ((plots_h - DIVIDER_H) * frac).max(80.0);
                 let out = self.spectrum.ui(
                     ui,
                     &SpectrumParams {
@@ -275,6 +286,9 @@ impl RustyAirSdrApp {
                     },
                 );
                 let axis = Axis { view: vis, x0: out.x_range.0, x1: out.x_range.1 };
+                if let Some((rect, response)) = strip {
+                    self.band_strip(ui, rect, response, axis);
+                }
                 #[cfg(test)]
                 {
                     self.geom.view = Some(vis);
@@ -295,7 +309,8 @@ impl RustyAirSdrApp {
                 }
                 let scale = self.freq_scale(ui, &out, axis);
                 self.edge_marks(ui, (out.response.id, out.response.rect), band, axis, true);
-                self.divider(ui, plot_w, full_h);
+                self.spectrum_favourites(ui, labels.unwrap_or(out.response.rect), axis);
+                self.divider(ui, plot_w, plots_h);
                 let waterfall = self.waterfall_area(ui, &snap, band, axis, &out);
                 self.drawn = Some(Drawn { axis, max_zoom, scale, plots: [out.response.id, waterfall] });
             });

@@ -145,6 +145,14 @@ pub trait Panel {
     }
     /// Draw the window contents.
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>);
+    /// The spectrum follows the Band plans panel, including imported plans.
+    fn spectrum_plan(&mut self) -> Option<&rusty_air_sdr_store::bandplan::Plan> {
+        None
+    }
+    /// Borrow the current bank without reopening the memories file.
+    fn spectrum_memories(&self) -> &[rusty_air_sdr_store::memory::Memory] {
+        &[]
+    }
     /// Draw compact controls in a place of the main window. Return false
     /// (the default) when the panel has nothing for this slot.
     fn slot_ui(&mut self, _slot: Slot, _ui: &mut Ui, _cx: &mut PanelCtx<'_>) -> bool {

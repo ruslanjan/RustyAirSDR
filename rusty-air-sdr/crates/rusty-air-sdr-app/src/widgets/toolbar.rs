@@ -297,7 +297,7 @@ pub fn star_button(ui: &mut Ui, on: bool) -> egui::Response {
         }
         paint_star(ui, rect.center() + vec2(0.0, 1.0), 9.0, on, v.fg_stroke.color);
     }
-    resp.on_hover_text(if on { "Bookmarked. Click to remove" } else { "Click to bookmark this frequency and mode" })
+    resp.on_hover_text(if on { "Saved in Memory. Click to remove" } else { "Save this frequency and mode in Memory and show it on the spectrum" })
 }
 
 /// A star with tips `r` from its centre `c`: filled when `on`, else an outline in `line`.
@@ -361,6 +361,19 @@ fn adc_meter(ui: &mut Ui, db: Option<f32>, hold: &mut Option<(f32, f64)>) {
     });
 }
 
+fn wavelength(hz: Hz) -> String {
+    if !hz.is_finite() || hz <= 0.0 {
+        return "Wavelength unavailable".into();
+    }
+    let metres = 299_792_458.0 / hz;
+    let cm = metres * 100.0;
+    if metres >= 1.0 {
+        format!("Wavelength  {cm:.2} cm  ·  {metres:.2} m")
+    } else {
+        format!("Wavelength  {cm:.2} cm")
+    }
+}
+
 /// The big frequency readout. Scroll on a digit, click its upper or lower
 /// half, or push the Up or Down arrow key while the pointer is on it, to step
 /// it. Leading zeros are dim, like the C++ app. A double click, or a digit
@@ -371,17 +384,22 @@ pub fn freq_display(ui: &mut Ui, hz: &mut Hz, id: Id) -> bool {
     let font = FontId::monospace(30.0);
     let dw = ui.ctx().fonts_mut(|f| f.glyph_width(&font, '0'));
     let sep_w = dw * 0.45;
-    let h = 40.0;
+    // Keep the dial and its caption within the existing Start/Stop row.
+    let h = 31.0;
     let groups = FREQ_DIGITS / 3;
     let total = dw * FREQ_DIGITS as f32 + sep_w * (groups - 1) as f32;
-    let (rect, whole) = ui.allocate_exact_size(vec2(total, h), Sense::hover());
+    let (area, whole) = ui.allocate_exact_size(vec2(total, h + 13.0), Sense::hover());
+    let rect = Rect::from_min_size(area.min, vec2(total, h));
+    let caption = Rect::from_min_max(rect.left_bottom(), area.max);
+    ui.place(caption, egui::Label::new(RichText::new(wavelength(*hz)).size(12.0)).truncate())
+        .on_hover_text("Free-space wavelength at the tuned frequency");
     if freq_entry::typing(ui, id) {
         return freq_entry::show(ui, id, rect).is_some_and(|f| {
             *hz = f;
             true
         });
     }
-    if whole.contains_pointer()
+    if whole.contains_pointer() && ui.rect_contains_pointer(rect)
         && ui.memory(|m| m.focused().is_none())
         && let Some(d) = freq_entry::typed_digit(ui)
     {
@@ -451,6 +469,13 @@ pub fn freq_display(ui: &mut Ui, hz: &mut Hz, id: Id) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wavelength_in_centimetres() {
+        assert_eq!(wavelength(14.2e6), "Wavelength  2111.21 cm  ·  21.11 m");
+        assert_eq!(wavelength(433.5e6), "Wavelength  69.16 cm");
+        assert_eq!(wavelength(0.0), "Wavelength unavailable");
+    }
 
     #[test]
     fn steps_and_meter() {

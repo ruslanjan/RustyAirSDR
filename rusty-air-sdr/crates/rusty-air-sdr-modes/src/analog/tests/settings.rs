@@ -12,6 +12,25 @@ fn value(rx: &dyn Receiver, key: &str) -> String {
 }
 
 #[test]
+fn broadcast_filter_rejects_a_neighbour_and_survives_reset() {
+    let mut rx = WfmReceiver::new();
+    assert_eq!(value(&rx, "bandwidth_khz"), "200");
+    assert!(rx.set_param("bandwidth_khz", "201").is_err());
+    rx.set_param("bandwidth_khz", "100").unwrap();
+    rx.reset();
+    assert_eq!(value(&rx, "bandwidth_khz"), "100");
+    // A stronger unmodulated neighbour at +80 kHz competes with the centre.
+    let iq: Vec<_> = (0..48_000)
+        .map(|n| Complex32::from_polar(4.0, std::f32::consts::TAU * (n % 3) as f32 / 3.0) + 1.0)
+        .collect();
+    rx.process(&iq, &mut RxOutput::default());
+    assert!(rx.carrier_offset_hz().abs() < 100.0);
+    rx.set_param("bandwidth_khz", "200").unwrap();
+    rx.process(&iq, &mut RxOutput::default());
+    assert!(rx.carrier_offset_hz() > 10_000.0);
+}
+
+#[test]
 fn nfm_width_presets_and_typed_bandwidth() {
     let mut rx = NfmReceiver::new();
     assert_eq!(value(&rx, "width"), "12.5 kHz");

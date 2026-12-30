@@ -52,6 +52,39 @@ fn beside_the_plot(h: &Harness<'static, State>, r: egui::Rect, size: egui::Vec2)
 }
 
 #[test]
+fn voice_filter_presets_and_morse_show_only_their_own_controls() {
+    let mut h = phone("lsb", &[], PHONE);
+    h.get_by_label("Filter 2.80 kHz").click();
+    h.run();
+    assert_eq!(h.state().0.mobile.tab, PhoneTab::Results);
+    assert!(h.query_by_label("CW pitch (Hz)").is_none());
+    let narrow = h.get_by_label("Narrow");
+    assert!(narrow.rect().height() >= 44.0 && narrow.rect().right() <= PHONE.x);
+    narrow.click();
+    h.run();
+    assert_eq!(h.state().0.channel_band(), (-2450.0, -350.0));
+    h.get_by_label("CW").click();
+    h.run();
+    assert_eq!(h.state().0.channel_band(), (-250.0, 250.0));
+    assert!(slider(&h, "CW pitch (Hz)").is_some());
+    assert!(h.query_by_label("Narrow").is_none());
+}
+
+#[test]
+fn zoom_to_filter_and_fine_tune_keep_the_manual_step() {
+    let mut h = phone("usb", &[], PHONE);
+    h.state_mut().0.s.tune_step = 5_000.0;
+    h.get_by_label("Zoom to filter").click();
+    h.run();
+    let view = h.state().0.geom.view.unwrap();
+    assert!((view.center - 100_001_600.0).abs() < 1.0 && (view.rate - 11_200.0).abs() < 1.0);
+    h.get_by_label("+10 Hz").click();
+    h.run();
+    assert_eq!(h.state().0.s.offset, 10.0);
+    assert_eq!(h.state().0.s.tune_step, 5_000.0);
+}
+
+#[test]
 fn the_width_is_beside_the_spectrum_on_the_phone() {
     for size in SIZES {
         for mode in ["am", "nfm"] {
@@ -106,7 +139,8 @@ fn only_the_width_that_the_receiver_uses_is_there() {
     assert!(h.query_by_label("High cut (Hz)").is_none());
     // no other mode has a control there: the plot goes down to the tabs
     let bottom = |mode| phone(mode, &[], PHONE).state().0.geom.waterfall.unwrap().bottom();
-    assert!(bottom("fm") == bottom("dmr") && bottom("fm") == bottom("dvb") && bottom("fm") > bottom("am") + 44.0);
+    assert_eq!(bottom("fm"), bottom("am"));
+    assert!(bottom("dmr") == bottom("dvb") && bottom("dmr") > bottom("am") + 44.0);
 }
 
 /// A finger on the slider: the setting goes out in each frame, and the marker is on the screen.

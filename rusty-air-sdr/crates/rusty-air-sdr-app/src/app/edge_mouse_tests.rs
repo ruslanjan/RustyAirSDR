@@ -101,6 +101,25 @@ impl Bench {
 }
 
 #[test]
+fn desktop_handles_tune_broadcast_and_simplex_filters_without_moving_the_dial() {
+    for (mode, zoom, dx) in [("fm", 6.0, -48.0), ("simplex_fm", 32.0, 50.0)] {
+        let mut b = Bench::new(mode, &[], zoom);
+        let before = b.place();
+        let a = b.handle(Side::High);
+        b.press(a);
+        let to = a + vec2(dx, 0.0);
+        b.to(to);
+        b.release(to);
+        assert_eq!(b.place(), before);
+        if mode == "fm" {
+            assert!(b.band().1 < 100e3);
+        } else {
+            assert_eq!(b.band(), (-12_500.0, 12_500.0));
+        }
+    }
+}
+
+#[test]
 fn a_drag_of_an_edge_changes_the_width_while_it_is_held() {
     for (mode, sets, key, unit) in [
         ("am", &[][..], "bandwidth_khz", 1e3),
@@ -202,7 +221,7 @@ fn elsewhere_the_mouse_tunes_as_before() {
     assert!((b.place().3.center - before - b.hz(40.0)).abs() < 200.0);
     assert!(b.r.app.s.params.is_empty());
     // a mode without a width that can move
-    let mut b = Bench::new("fm", &[], 8.0);
+    let mut b = Bench::new("dmr", &[], 8.0);
     let a = b.edge(Side::High);
     b.press(a);
     assert_eq!(b.r.app.extras.edges.held(), None);

@@ -54,10 +54,109 @@ mod favourites;
 
 const PHONE: egui::Vec2 = vec2(390.0, 800.0);
 
+#[test]
+fn stopped_radio_explains_saved_power_switches() {
+    for size in [PHONE, vec2(1024.0, 700.0), vec2(1400.0, 860.0)] {
+        let mut app = new_app();
+        if size.x == 1024.0 {
+            app.s.theme = Theme::Light;
+        }
+        app.s.rf_amp = true;
+        app.s.bias_tee = true;
+        let mut h = harness(app, size);
+        h.run();
+        if size == PHONE {
+            h.get_by_label("Radio").click();
+            h.run();
+        }
+        h.get_by_label("Radio closed. Checked settings apply when reception resumes.");
+        h.get_by_label("RF amplifier (amp / preamp)").scroll_to_me();
+        h.run();
+        h.get_by_label("RF amplifier (amp / preamp)").click();
+        h.run();
+        assert!(!h.state().0.s.rf_amp);
+    }
+}
+
+#[test]
+fn favourites_recall_the_exact_dial_and_mode_on_phone_and_desktop() {
+    use crate::panels::{Panel, PanelCtx, PanelGroup};
+    use rusty_air_sdr_store::memory::Memory;
+    struct Bank(Vec<Memory>);
+    impl Panel for Bank {
+        fn id(&self) -> &'static str { "store_memories" }
+        fn title(&self) -> &str { "Memory" }
+        fn group(&self) -> PanelGroup { PanelGroup::Data }
+        fn ui(&mut self, _: &mut egui::Ui, _: &mut PanelCtx<'_>) {}
+        fn spectrum_memories(&self) -> &[Memory] { &self.0 }
+    }
+    for size in [PHONE, vec2(1400.0, 860.0)] {
+        let mut app = new_app();
+        if size != PHONE {
+            app.s.theme = Theme::Light;
+        }
+        app.s.source.kind = SourceType::File;
+        app.s.center = 7_100_000.0;
+        app.s.tune_step = 10_000.0;
+        app.s.follow_calls = true;
+        app.snap = Arc::new(Snapshot { center: app.s.center, sample_rate: 96_000.0, ..Snapshot::default() });
+        app.panels.retain(|p| p.id() != "store_memories");
+        let mark = |id, freq_hz, name: &str, favourite| Memory {
+            id, freq_hz, mode: "lsb".into(), name: name.into(), favourite, ..Memory::default()
+        };
+        app.panels.push(Box::new(Bank(vec![
+            mark(1, 7_123_450, "Local net", true),
+            mark(2, 7_064_000, "Club A", true),
+            mark(3, 7_064_050, "Club B", true),
+            mark(4, 7_101_000, "Hidden", false),
+        ])));
+        let mut h = harness(app, size);
+        h.run();
+        h.get_by_label("Wavelength  4222.43 cm  ·  42.22 m");
+        assert!(h.query_by_label("Hidden").is_none());
+        let net = h.get_by_label("Local net");
+        assert!(net.rect().right() <= size.x && net.rect().bottom() <= size.y);
+        net.click();
+        h.run();
+        assert_eq!(h.state().0.s.mode, ModeId("lsb"));
+        assert_eq!(h.state().0.s.offset, 23_450.0);
+        h.get_by_label("Wavelength  4208.53 cm  ·  42.09 m");
+        assert!(!h.state().0.s.follow_calls);
+        h.get_by_label("2 memories").click();
+        h.run();
+        h.get_by_label_contains("Club B").click();
+        h.run();
+        assert_eq!(h.state().0.s.offset, -35_950.0);
+    }
+}
+
+#[test]
+fn band_strip_opens_the_regional_plan_without_tuning() {
+    let mut r = Rig::new();
+    let y = r.app.geom.spectrum.unwrap().top() - 15.0;
+    let p = pos2(r.x(100.3e6), y);
+    r.tap(p);
+    assert_eq!(r.app.s.offset, 0.0);
+    assert!(egui::Popup::is_any_open(&r.ctx));
+}
+
 fn new_app() -> RustyAirSdrApp {
     let ctx = egui::Context::default();
     let cc = eframe::CreationContext::_new_kittest(ctx);
     RustyAirSdrApp::new(&cc, Options { no_engine: true, ..Options::default() })
+}
+
+#[test]
+fn follow_calls_for_analogue_voice_on_the_phone() {
+    for mode in ["lsb", "usb", "am", "nfm", "simplex_fm"] {
+        let mut app = new_app();
+        app.s.mode = ModeId(mode);
+        let mut h = harness(app, PHONE);
+        h.run();
+        h.get_by_label("Follow calls").click();
+        h.run();
+        assert!(h.state().0.s.whole_span && h.state().0.follow_calls_here(), "{mode}");
+    }
 }
 
 type State = (RustyAirSdrApp, eframe::Frame);

@@ -53,6 +53,7 @@ fn the_star_stores_and_removes_a_bookmark() {
     assert!(!p.starred(446.00625e6, "nfm"));
     p.take_new(std::slice::from_ref(&star));
     assert_eq!(p.status, "Bookmark stored.");
+    assert!(p.spectrum_memories()[0].favourite);
     assert!(p.starred(446.00625e6, "nfm"));
     // another mode on the same frequency is another bookmark
     assert!(!p.starred(446.00625e6, "dmr") && !p.starred(446.0e6, "nfm"));

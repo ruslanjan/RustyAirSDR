@@ -34,11 +34,11 @@ impl Panel for BandPlansPanel {
         PanelGroup::Data
     }
 
-    fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
+    fn spectrum_plan(&mut self) -> Option<&bandplan::Plan> {
         if self.reg.is_none() {
             let dir = self.sh.borrow_mut().root().join("bandplans");
             let r = Registry::with_user_dir(&dir);
-            if self.plan.is_empty() {
+            if r.find(&self.plan).is_none() {
                 let loc = std::env::var("LC_ALL")
                     .or_else(|_| std::env::var("LANG"))
                     .unwrap_or_default();
@@ -49,6 +49,11 @@ impl Panel for BandPlansPanel {
             }
             self.reg = Some(r);
         }
+        self.reg.as_ref()?.find(&self.plan)
+    }
+
+    fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
+        self.spectrum_plan();
         let reg = self.reg.as_ref().expect("loaded above");
         let here = cx.center + cx.offset;
         let mut tune: Option<f64> = None;

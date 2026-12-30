@@ -174,6 +174,18 @@ fn mirrored_spectrum() {
 }
 
 #[test]
+fn mirrored_control_channel_in_one_block() {
+    let opt = GenOptions {
+        data_only: true,
+        ..GenOptions::default()
+    };
+    let (d, rx) = run_with(opt, 5.0, 25.0, 5 * 48_000, true);
+    assert!(has(&d, "CSBK unit to unit voice request"), "{d:?}");
+    assert!(rx.inverted());
+    assert!(rx.status().locked);
+}
+
+#[test]
 fn base_station_noise_9db() {
     let (d, _) = run(GenOptions::default(), 7.0, 9.0, 4096);
     check_bs(&d);

@@ -402,9 +402,9 @@ impl DmrReceiver {
     pub fn process(&mut self, iq: &[Complex32], out: &mut RxOutput) {
         let mut fbuf = std::mem::take(&mut self.fbuf);
         self.front.process(iq, &mut fbuf);
-        let sign = if self.inverted { -1.0 } else { 1.0 };
         for &y in &fbuf {
-            self.ring.push(sign * y);
+            // A sync hit can flip the ring's polarity partway through this block.
+            self.ring.push(if self.inverted { -y } else { y });
             self.hits.clear();
             let mut hits = std::mem::take(&mut self.hits);
             self.search.step(&self.ring, true, &mut hits);

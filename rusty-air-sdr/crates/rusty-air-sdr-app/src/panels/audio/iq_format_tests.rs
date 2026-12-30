@@ -71,6 +71,26 @@ pub(in crate::panels::audio) fn recorded_with_loss() -> RecorderPanel {
 }
 
 #[test]
+fn eight_bit_file_guidance_respects_the_radio_and_the_recording_point() {
+    let mut p = RecorderPanel::default();
+    let mode = ModeId("am");
+    let hf = radio(0, 912e3);
+    let rtl = radio(8, 2.4e6);
+    assert_eq!(p.iq_precision_warning(&hf, mode), None);
+    for format in ["cu8", "cs8"] {
+        p.s.iq_format = format.into();
+        assert!(p.iq_precision_warning(&hf, mode).unwrap().contains("Auto (cf32)"));
+        assert_eq!(p.iq_precision_warning(&rtl, mode), None);
+        p.s.iq_channel = true;
+        assert!(p.iq_precision_warning(&rtl, mode).unwrap().contains("Auto (cs16)"));
+        p.s.iq_channel = false;
+        assert_eq!(p.s.iq_format, format);
+    }
+    p.s.iq_format = "cs16".into();
+    assert_eq!(p.iq_precision_warning(&hf, mode), None);
+}
+
+#[test]
 fn a_loss_and_the_size_limit_are_told_in_plain_words() {
     let q = recorded_with_loss().iq.stats();
     assert_eq!(lost_text(&q).as_deref(), Some("Lost 21.8 s of IQ: the storage is too slow. Use a smaller format or a lower sample rate."));

@@ -216,6 +216,36 @@ fn hf_crop_follows_both_filter_edges_with_tune_beside() {
 }
 
 #[test]
+fn reversing_tune_beside_keeps_old_columns_and_their_original_rf() {
+    let mut r = Rig::new();
+    r.app.s.source.kind = SourceType::Device;
+    r.app.s.prefs.middle_80 = true;
+    r.app.s.tune_step = 100.0;
+    for shift in [30e3, -30e3] {
+        let snap = Arc::make_mut(&mut r.app.snap);
+        snap.sample_rate = 912e3;
+        snap.dc_shift = shift;
+        snap.usable = Some((-355_680.0 - shift, 369_360.0 - shift));
+        for _ in 0..20 {
+            r.run(vec![]);
+        }
+        if shift > 0.0 {
+            continue;
+        }
+        let plot = r.app.geom.waterfall.unwrap();
+        let p = pos2(plot.center().x, plot.top() + 31.0);
+        let current = r.app.geom.view.unwrap().center;
+        assert_eq!(current, 100e6 + 36_840.0);
+        assert_eq!(r.app.waterfall.row_offset(0.0), 0.0);
+        assert_eq!(r.app.waterfall.row_offset(31.0 / plot.height()), -60_000.0);
+        let (cols, _) = r.app.waterfall.shown();
+        assert!(r.app.waterfall.history(32).all(|row| row[cols.clone()].iter().all(|v| v.is_finite())));
+        r.click(p);
+        assert!((r.app.shown_channel() - (current - 60e3)).abs() < 100.0);
+    }
+}
+
+#[test]
 fn old_waterfall_rows_survive_a_large_retune_and_clicks_recall_the_original_rf() {
     let mut r = Rig::new();
     r.app.s.source.kind = SourceType::RtlUsb;

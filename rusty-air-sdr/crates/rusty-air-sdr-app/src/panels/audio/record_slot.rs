@@ -216,6 +216,7 @@ impl RecorderPanel {
             });
             ui.checkbox(&mut self.s.sigmf, "SigMF").on_hover_text(TIP_SIGMF);
         });
+        self.iq_format_advice(ui, cx);
         ui.horizontal(|ui| {
             let on = self.audio.active();
             let label = if on { egui::RichText::new("Stop audio").color(red) } else { egui::RichText::new("Record audio") };

@@ -63,6 +63,33 @@ impl Shown {
 }
 
 #[test]
+fn short_drag_previews_keep_the_scale_and_leave_no_peak_or_average() {
+    let mut p = Shown::new();
+    p.peak_hold = true;
+    let full = p.frame(100e6, -100.0, 1.0, None);
+    p.view.set_measured_bins(256);
+    for i in 1..=5 {
+        // An eightfold increase in bin width raises the noise by 9 dB.
+        let lo = p.frame(100e6 + i as f64 * 4e3, -91.0, 1.0, None);
+        assert!((lo - full).abs() < 0.1);
+    }
+    p.view.set_measured_bins(2048);
+    assert_eq!(p.frame(100.02e6, -100.0, 1.0, None), full);
+    assert!(p.view.peak.db.iter().all(|v| *v == -100.0));
+    let db = p.view.avg.trace(&[-100.0; 2048], (0.0, 1.0), 100.02e6, 0, 0.0, 30.0);
+    assert_eq!(db[100], -100.0);
+}
+
+#[test]
+fn preview_compensation_keeps_carriers_and_missing_bins() {
+    let noise = PreviewNoise { floor: -90.0, gain: -9.0 };
+    assert_eq!(noise.level(-90.0), -99.0);
+    assert_eq!(noise.level(-50.0), -50.0);
+    assert_eq!(noise.level(f32::NEG_INFINITY), f32::NEG_INFINITY);
+    assert!(noise.level(f32::NAN).is_nan());
+}
+
+#[test]
 fn a_drag_of_the_radio_keeps_the_brightness() {
     let mut p = Shown::new();
     let was = (0..300).map(|_| p.frame(100e6, -90.0, 1.0, None)).last().unwrap();

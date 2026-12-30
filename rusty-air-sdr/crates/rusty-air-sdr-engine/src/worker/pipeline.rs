@@ -86,26 +86,26 @@ pub(super) fn dispatch_iq(
     commands: &mut Vec<Command>,
     bits: u8,
 ) -> Option<String> {
-    let bit = ev.mask();
-    let mut err = None;
     // the shared copy of the samples, made by the first tap that keeps them
     let mut shared = None;
+    notify(taps, ev.mask(), |tap| {
+        let mut ctx = TapCtx { shared: shared.take(), bits, ..TapCtx::default() };
+        tap.event(ev, &mut ctx);
+        shared = ctx.shared.take();
+        commands.append(&mut ctx.commands);
+    })
+}
+
+/// Apply the same subscription and failure isolation to samples and
+/// display-only notifications.
+pub(super) fn notify(taps: &mut Vec<TapEntry>, bit: TapMask, mut send: impl FnMut(&mut dyn Tap)) -> Option<String> {
+    let mut err = None;
     taps.retain_mut(|t| {
         if !t.mask.contains(bit) {
             return true;
         }
-        let mut ctx = TapCtx {
-            shared: shared.take(),
-            bits,
-            ..TapCtx::default()
-        };
-        let tap = &mut t.tap;
-        match catch_unwind(AssertUnwindSafe(|| tap.event(ev, &mut ctx))) {
-            Ok(()) => {
-                shared = ctx.shared.take();
-                commands.append(&mut ctx.commands);
-                true
-            }
+        match catch_unwind(AssertUnwindSafe(|| send(t.tap.as_mut()))) {
+            Ok(()) => true,
             Err(e) => {
                 err = Some(format!(
                     "tap {} failed ({}); removed it",

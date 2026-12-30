@@ -167,6 +167,31 @@ fn favourites_recall_the_exact_dial_and_mode_on_phone_and_desktop() {
 }
 
 #[test]
+fn show_channel_returns_to_the_tuned_frequency_without_changing_zoom() {
+    for size in [PHONE, vec2(1400.0, 860.0)] {
+        let mut app = new_app();
+        app.s.source.kind = SourceType::Device;
+        app.s.center = 100e6;
+        app.s.offset = 0.0;
+        app.snap = Arc::new(Snapshot { running: true, center: 100e6, sample_rate: 912e3, spectrum: vec![-90.0; 4096], ..Default::default() });
+        app.s.zoom = 6.0;
+        app.view_pan = -250e3;
+        app.followed_offset = Some(0.0);
+        let mut h = harness(app, size);
+        h.run_steps(3);
+        let button = h.get_by_label_contains("Show channel");
+        if size == PHONE {
+            assert!(button.rect().height() >= 44.0);
+        }
+        button.click();
+        h.run_steps(4);
+        let app = &h.state().0;
+        assert_eq!((app.s.zoom, app.shown_channel()), (6.0, 100e6));
+        assert_eq!(app.geom.view.unwrap().center, 100e6);
+    }
+}
+
+#[test]
 fn band_strip_opens_the_regional_plan_without_tuning() {
     let mut r = Rig::new();
     let y = r.app.geom.spectrum.unwrap().top() - 15.0;

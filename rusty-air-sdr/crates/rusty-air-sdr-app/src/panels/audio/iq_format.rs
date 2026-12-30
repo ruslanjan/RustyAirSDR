@@ -6,7 +6,7 @@
 
 use super::*;
 use rusty_air_sdr_audio::iqrec::{FLOAT_RATE, IqRecStats, MAX_BYTES, auto_format, extension};
-use rusty_air_sdr_core::ModeId;
+use rusty_air_sdr_core::{ModeId, SourceKind};
 use rusty_air_sdr_engine::Snapshot;
 
 /// The saved name of "Auto".
@@ -80,6 +80,28 @@ impl RecorderPanel {
         let point = if self.s.iq_channel { IqTapPoint::Channel } else { IqTapPoint::Radio };
         let rate = self.iq_rate(snap, mode);
         snap.controls.filter(|_| rate > 0.0).map(|c| auto_format(c.bits, rate, point))
+    }
+
+    /// A weak signal can round to just 127 and 128 in cu8. Let the same
+    /// source and channel rules as the recorder decide when to suggest Auto.
+    fn iq_precision_warning(&self, snap: &Snapshot, mode: ModeId) -> Option<String> {
+        let format = named(&self.s.iq_format)?;
+        let auto = self.auto_now(snap, mode)?;
+        (matches!(format, IqFormat::Cu8 | IqFormat::Cs8) && auto.bytes_per_sample() > format.bytes_per_sample())
+            .then(|| format!("{} can lose weak signals. Choose Auto ({}) to keep them.", extension(format), extension(auto)))
+    }
+
+    /// Both layouts show this beside the recording settings before starting.
+    pub(super) fn iq_format_advice(&self, ui: &mut Ui, cx: &PanelCtx<'_>) {
+        if self.iq.active() || !cx.snapshot.running {
+            return;
+        }
+        if let Some(text) = self.iq_precision_warning(cx.snapshot, cx.mode) {
+            warn(ui, &text);
+        }
+        if !self.s.sigmf && matches!(cx.source, Some(SourceKind::Device { .. } | SourceKind::RtlUsb { .. } | SourceKind::RtlTcp { .. })) {
+            ui.add(egui::Label::new("Turn on SigMF to save frequency changes while you pan.").wrap());
+        }
     }
 
     /// The list of the formats, each with the size of its files.

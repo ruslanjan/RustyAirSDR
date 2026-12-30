@@ -332,6 +332,7 @@ impl Panel for RecorderPanel {
             ui.checkbox(&mut self.s.iq_channel, "Channel only (small files)");
             ui.checkbox(&mut self.s.sigmf, "SigMF").on_hover_text(TIP_SIGMF);
         });
+        self.iq_format_advice(ui, cx);
         ui.horizontal_wrapped(|ui| {
             ui.label("Name pattern:");
             ui.add(egui::TextEdit::singleline(&mut self.s.pattern).desired_width(280.0_f32.min(ui.max_rect().width()))).on_hover_text(

@@ -178,7 +178,21 @@ fn peak_hz(s: &Snapshot) -> Hz {
 
 #[test]
 fn a_queued_drag_previews_the_current_band_then_restores_the_full_fft() {
+    struct Display(std::sync::mpsc::Sender<()>, Arc<Mutex<Vec<Hz>>>);
+    impl Tap for Display {
+        fn name(&self) -> &str { "preview test" }
+        fn wants(&self) -> TapMask { TapMask::SPECTRUM }
+        fn preview_ready(&mut self) { let _ = self.0.send(()); }
+        fn event(&mut self, ev: &TapEvent<'_>, _: &mut TapCtx) {
+            if let TapEvent::Spectrum { tuning, .. } = ev {
+                self.1.lock().unwrap().push(tuning.center);
+            }
+        }
+    }
     let (e, tunes) = live(Way::ReadsOn, 20, false, 60e3);
+    let (wake, ready) = std::sync::mpsc::channel();
+    let measured = Arc::new(Mutex::new(Vec::new()));
+    e.add_tap(Box::new(Display(wake, measured.clone()))).unwrap();
     assert!(e.send(Command::SetFftSize(65_536)));
     let base = wait_for(&e, WAIT, |s| s.spectrum.len() == 65_536);
     let (first, last) = (HOME + 10e3, HOME + 20e3);
@@ -186,10 +200,13 @@ fn a_queued_drag_previews_the_current_band_then_restores_the_full_fft() {
     tunes.wait_begun(first);
     assert!(e.send(Command::SetCenter(last)));
 
-    let preview = wait_for(&e, WAIT, |s| s.picture().center == first);
+    ready.recv_timeout(Duration::from_secs_f64(WAIT)).unwrap();
+    let preview = e.snapshot();
+    assert_eq!(preview.picture().center, first);
+    assert!(!measured.lock().unwrap().contains(&first));
     assert_eq!(preview.spectrum.len(), base.spectrum.len());
     assert!(preview.spectrum_rbw_hz > base.spectrum_rbw_hz);
-    assert_eq!(preview.measured_bins(), 4096);
+    assert_eq!(preview.measured_bins(), 2048);
     assert!((peak_hz(&preview) - ON_AIR).abs() < preview.spectrum_rbw_hz);
     let settled = wait_for(&e, WAIT, |s| s.picture().center == last);
     assert_eq!(settled.spectrum.len(), base.spectrum.len());

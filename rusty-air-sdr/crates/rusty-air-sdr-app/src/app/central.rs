@@ -59,6 +59,9 @@ impl Tap for RepaintTap {
     fn wants(&self) -> TapMask {
         TapMask::SPECTRUM
     }
+    fn preview_ready(&mut self) {
+        self.0.request_repaint_after(REPAINT_WAIT);
+    }
     fn event(&mut self, ev: &TapEvent<'_>, _ctx: &mut TapCtx) {
         if matches!(ev, TapEvent::Spectrum { .. }) {
             self.0.request_repaint_after(REPAINT_WAIT);
@@ -268,6 +271,7 @@ impl RustyAirSdrApp {
                 let plots_h = ui.available_height();
                 let frac = self.s.spec_frac.clamp(0.15, 0.85);
                 let spec_h = ((plots_h - DIVIDER_H) * frac).max(80.0);
+                self.spectrum.set_measured_bins(snap.measured_bins());
                 let out = self.spectrum.ui(
                     ui,
                     &SpectrumParams {
@@ -320,8 +324,8 @@ impl RustyAirSdrApp {
                 let scale = self.freq_scale(ui, &out, axis);
                 self.edge_marks(ui, (out.response.id, out.response.rect), band, axis, true);
                 self.spectrum_favourites(ui, labels.unwrap_or(out.response.rect), axis);
+                self.show_channel_button(ui, out.response.rect, axis, band);
                 self.divider(ui, plot_w, plots_h);
-                self.waterfall.set_live_view(requested.center - band.center);
                 let waterfall = self.waterfall_area(ui, &snap, band, axis, &out);
                 self.drawn = Some(Drawn { axis, max_zoom, scale, plots: [out.response.id, waterfall] });
             });
@@ -329,6 +333,28 @@ impl RustyAirSdrApp {
                 self.level_sliders(ui, full_h)
             });
         });
+    }
+
+    /// A zoomed pan can leave the station outside the plot. Keep listening
+    /// there and offer a way back without resetting the user's zoom.
+    fn show_channel_button(&mut self, ui: &mut Ui, rect: Rect, axis: Axis, band: Band) {
+        let channel = band.center + self.s.offset;
+        if self.s.zoom <= 1.0 || (axis.view.lo()..=axis.view.hi()).contains(&channel) || self.snap.spectrum.is_empty() {
+            return;
+        }
+        let left = channel < axis.view.lo();
+        let size = if self.mobile.on { vec2(124.0, 44.0) } else { vec2(114.0, 24.0) };
+        if rect.height() < size.y + 8.0 || axis.x1 - axis.x0 < size.x + 10.0 {
+            return;
+        }
+        let x = if left { axis.x0 + 5.0 } else { axis.x1 - size.x - 5.0 };
+        let area = Rect::from_min_size(pos2(x, rect.bottom() - size.y - 5.0), size);
+        let label = if left { "< Show channel" } else { "Show channel >" };
+        if ui.put(area, egui::Button::new(label).min_size(size))
+            .on_hover_text("Return to the tuned frequency at this zoom.").clicked()
+        {
+            self.followed_offset = None;
+        }
     }
 
     /// The divider between the spectrum and the waterfall.
@@ -363,28 +389,39 @@ impl RustyAirSdrApp {
         // Retuning changes incoming rows. An in-band pan moves the crop.
         let (data, dc_shift) = self.picture();
         let radio = self.can_retune();
+        // The filter can be asymmetric and Tune beside can reverse by
+        // 60 kHz. Store each row relative to its own usable centre. Only
+        // a deliberate pan inside the capture moves the history texture.
+        let bias = self.view_band(band).center - band.center;
+        let shift = bias / data.rate;
         if radio {
-            self.waterfall.follow_live(data.center, data.rate);
+            self.waterfall.follow_live(data.center + bias, data.rate);
+            self.waterfall.set_live_view(self.view_pan);
         } else {
             self.waterfall.follow(data.center, data.rate);
         }
         let (look, fps) = (self.s.waterfall, super::SPECTRUM_FPS);
         self.waterfall.set_clock(ui.input(|i| i.time), rows_per_sec(look.row_rate, fps));
         self.waterfall.set_row_rate(frames_per_row(look.row_rate, fps), look.combine);
-        self.waterfall.set_inner(out.inner);
+        self.waterfall.set_inner(((out.inner.0 - shift).max(0.0), (out.inner.1 - shift).min(1.0)));
         // Pointer frames can outnumber FFTs. Avoid copying and masking
         // the whole capture and detail again for each mouse event.
         if self.waterfall.needs_row(snap.spectrum_seq) {
-            let spectrum = no_signal_blank(&snap.spectrum, (0.0, 1.0), data.rate, dc_shift);
+            let mut spectrum = no_signal_blank(&snap.spectrum, (0.0, 1.0), data.rate, dc_shift);
+            if shift != 0.0 {
+                center_row(spectrum.to_mut(), shift);
+            }
+            self.spectrum.match_preview_floor(&mut spectrum);
             let detail_db = snap.detail.as_deref().map(|d| no_signal_blank(&d.spectrum, d.span, data.rate, d.at.dc_shift));
             let detail = snap.detail.as_deref().zip(detail_db.as_deref()).map(|(d, db)| {
                 let moved = detail_moved(d, data);
                 let fresh = d.seq == snap.spectrum_seq && moved == 0.0;
-                DetailRow { db, span: d.span, fft: d.fft_size, fresh, moved: if radio { 0.0 } else { moved } }
+                let span = (d.span.0 - shift, d.span.1 - shift);
+                DetailRow { db, span, fft: d.fft_size, fresh, moved: if radio { 0.0 } else { moved } }
             });
             self.waterfall.feed_smoothed(&spectrum, snap.spectrum_seq, detail, look.smooth_s, fps);
         }
-        let part = |f: Hz| if data.rate > 0.0 { (f - data.lo()) / data.rate } else { 0.0 };
+        let part = |f: Hz| if data.rate > 0.0 { (f - data.lo() - bias) / data.rate } else { 0.0 };
         let view = (part(axis.view.lo()), part(axis.view.hi()));
         self.waterfall.paint(ui, rect, view, self.s.colormap, out.wf_levels);
 
@@ -448,6 +485,20 @@ fn covered_view(requested: Band, pic: Band, shift: Hz, usable: Option<(Hz, Hz)>)
         pic.center + (requested.center - pic.center).clamp(-room, room)
     };
     Band { center, ..requested }
+}
+
+/// Translate the incoming row once, before reduction. Missing edge bins
+/// stay missing, and can never wrap around as a signal at the other end.
+fn center_row(db: &mut [f32], shift: f64) {
+    let n = db.len();
+    let by = ((shift.abs() * n as f64).round() as usize).min(n);
+    if shift > 0.0 {
+        db.copy_within(by.., 0);
+        db[n - by..].fill(f32::NEG_INFINITY);
+    } else {
+        db.copy_within(..n - by, by);
+        db[..by].fill(f32::NEG_INFINITY);
+    }
 }
 
 /// The part of the band `data` (fractions) that the engine makes a finer spectrum of, for a screen that shows `vis`.

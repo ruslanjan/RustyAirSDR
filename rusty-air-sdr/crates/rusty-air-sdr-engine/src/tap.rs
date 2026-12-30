@@ -223,6 +223,9 @@ pub trait Tap: Send {
     /// (read an atomic flag; do not lock for long).
     fn wants(&self) -> TapMask;
     fn event(&mut self, ev: &TapEvent<'_>, ctx: &mut TapCtx);
+    /// Wake a display after publishing a short tuning preview. Only called
+    /// for SPECTRUM subscribers. No interpolated bins go to measurements.
+    fn preview_ready(&mut self) {}
 }
 
 /// The number of a tap, from [`crate::Engine::add_tap`].

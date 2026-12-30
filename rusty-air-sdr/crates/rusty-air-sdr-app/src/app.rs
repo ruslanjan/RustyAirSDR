@@ -463,11 +463,9 @@ impl eframe::App for RustyAirSdrApp {
         if self.running() || polling {
             let tap = self.repaint_tap && self.snap.running && !polling;
             let hidden = ctx.input(|i| i.viewport().minimized == Some(true) || i.viewport().focused == Some(false));
-            // Short drag previews don't go through the measurement taps.
-            // Poll at display cadence until the last tuning has settled.
-            let moving = self.last_center_send.is_some_and(|t| t.elapsed() < Duration::from_millis(150));
-            let period = if moving { Duration::from_millis(12) } else if tap { FRAME_WITH_TAP } else { FRAME };
-            ctx.request_repaint_after(self.s.prefs.frame_period(period, hidden));
+            // A preview now wakes the window after publication, just like a
+            // full FFT. Mouse and touch events also wake it independently.
+            ctx.request_repaint_after(self.s.prefs.frame_period(if tap { FRAME_WITH_TAP } else { FRAME }, hidden));
         }
         if let Some(shot) = &mut self.shot {
             shot.tick(&ctx);

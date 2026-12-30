@@ -11,6 +11,31 @@ use rusty_air_sdr_core::SourceControls;
 use rusty_air_sdr_engine::Snapshot;
 
 #[test]
+fn the_phone_warns_before_recording_weak_hf_signals_during_a_pan() {
+    let mut app = new_app();
+    app.mobile.tab = PhoneTab::Radio;
+    app.sent.source = Some(rusty_air_sdr_core::SourceKind::Device { driver: "airspyhf".into(), args: String::new() });
+    app.snap = std::sync::Arc::new(Snapshot {
+        running: true,
+        sample_rate: 912e3,
+        controls: Some(SourceControls::default()),
+        ..Snapshot::default()
+    });
+    let recorder = app.panels.iter_mut().find(|p| p.id() == "audio_recorder").expect("the recorder");
+    let mut saved: serde_json::Value = serde_json::from_str(&recorder.save().unwrap()).unwrap();
+    saved[0]["iq_file_format"] = "cu8".into();
+    saved[0]["sigmf"] = false.into();
+    recorder.load(&saved.to_string());
+    let mut h = harness(app, PHONE);
+    h.run();
+    h.get_by_value("cu8");
+    for line in ["cu8 can lose weak signals. Choose Auto (cf32) to keep them.", "Turn on SigMF to save frequency changes while you pan."] {
+        let r = h.get_by_label(line).rect();
+        assert!(r.left() >= 0.0 && r.right() <= PHONE.x, "{r:?}");
+    }
+}
+
+#[test]
 fn the_phone_shows_what_auto_takes_and_why_a_recording_is_empty() {
     for size in [vec2(320.0, 568.0), PHONE] {
         let mut app = new_app();

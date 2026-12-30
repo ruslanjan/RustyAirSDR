@@ -86,8 +86,28 @@ pub struct SpectrumView {
     inner: (f64, f64),
     shown: Option<(f32, f32)>,
     avg: TraceAverager,
+    measured_bins: usize,
+    preview_noise: Option<PreviewNoise>,
     /// Frames for which the automatic levels wait for the finer spectrum.
     waited: u32,
+}
+
+/// A short FFT collects more noise in each bin. Refer the displayed
+/// background to the normal bin width, tapering off the correction for
+/// signals above the noise. The snapshot keeps the measured powers.
+#[derive(Clone, Copy)]
+struct PreviewNoise {
+    floor: f32,
+    gain: f32,
+}
+
+impl PreviewNoise {
+    fn level(self, db: f32) -> f32 {
+        // floor_and_peak uses the 20th percentile. Single-frame noise
+        // maxima can be about 10 dB above it after column reduction.
+        let noise = ((self.floor + 18.0 - db) / 8.0).clamp(0.0, 1.0);
+        db + noise * self.gain
+    }
 }
 
 /// The automatic levels wait at most this long for the finer spectrum, seconds: a deep zoom takes 2 s of samples.
@@ -188,6 +208,26 @@ fn label_x(x: f32, width: f32, left: f32, right: f32) -> f32 {
 }
 
 impl SpectrumView {
+    /// Actual FFT size before a short drag frame was interpolated to the
+    /// normal display grid. Zero means one measured bin per grid point.
+    pub fn set_measured_bins(&mut self, bins: usize) {
+        if self.measured_bins != bins {
+            self.measured_bins = bins;
+            self.avg = TraceAverager::default();
+            self.preview_noise = None;
+        }
+    }
+
+    /// Give incoming waterfall rows the same background level as the
+    /// trace. Leave the actual received bins untouched.
+    pub fn match_preview_floor(&self, db: &mut std::borrow::Cow<'_, [f32]>) {
+        if let Some(noise) = self.preview_noise {
+            for v in db.to_mut() {
+                *v = noise.level(*v);
+            }
+        }
+    }
+
     pub fn reset_peak(&mut self) {
         self.peak = PeakHold::default();
     }
@@ -224,11 +264,18 @@ impl SpectrumView {
         }
         // A deep zoom can reuse a detail across several whole-band frames.
         let stale = trace.fft > p.spectrum.len() && p.detail.is_some_and(|d| d.seq != p.seq);
-        let src = self.avg.trace(trace.db, trace.own.1, trace.own.0, if stale { 0 } else { steps }, p.avg_s, p.fps);
-        if p.peak_hold {
-            self.peak.follow(&trace, p.band, new);
+        let preview = trace.fft == p.spectrum.len() && (1..trace.fft).contains(&self.measured_bins);
+        // Never average or latch the interpolated bins into the next
+        // full-resolution frame, even if it has the same centre.
+        let src = if preview {
+            trace.db
         } else {
+            self.avg.trace(trace.db, trace.own.1, trace.own.0, if stale { 0 } else { steps }, p.avg_s, p.fps)
+        };
+        if !p.peak_hold {
             self.peak.db.clear();
+        } else if !preview {
+            self.peak.follow(&trace, p.band, new);
         }
         if new_source {
             self.edges.reset();
@@ -242,6 +289,14 @@ impl SpectrumView {
         self.waited = if waits { self.waited.saturating_add(steps) } else { 0 };
         let same_source = !new_source && self.levels_of.1 == p.band.rate;
         let holds = waits && same_source && self.waited as f32 <= WAIT_S * p.fps && self.levels.shown().is_some();
+        let levels = if new && (preview || !holds) { floor_and_peak(src, trace.span, self.inner) } else { None };
+        if new {
+            self.preview_noise = levels.filter(|_| preview).map(|(floor, _)| PreviewNoise {
+                floor,
+                gain: super::waterfall_detail::noise_gain_db(self.measured_bins, trace.fft),
+            });
+        }
+        let level = |db| self.preview_noise.map_or(db, |noise| noise.level(db));
         if !holds {
             let (moved, fft) = ((p.band.center - self.levels_of.0).abs(), self.levels_of.2);
             // Even a fast drag can move over half a capture between frames.
@@ -252,8 +307,8 @@ impl SpectrumView {
                 self.levels.dragged();
             }
             self.levels_of = (p.band.center, p.band.rate, trace.fft);
-            if new && let Some((f, pk)) = floor_and_peak(src, trace.span, self.inner) {
-                self.levels.update(f, pk, steps);
+            if let Some((f, pk)) = levels {
+                self.levels.update(level(f), level(pk), steps);
             }
         }
         let (spec_range, wf_range) = match self.levels.shown() {
@@ -270,6 +325,11 @@ impl SpectrumView {
         let cols = ((ui.available_width() * ui.ctx().pixels_per_point()) as usize).clamp(64, 4096);
         let to_points = |s: &[f32], live: bool| -> Vec<[f64; 2]> {
             let mut r = reduce_max(s.get(bins.clone()).unwrap_or(&[]), cols);
+            if live && preview {
+                for db in &mut r {
+                    *db = level(*db);
+                }
+            }
             // Leave individual FFT bins and the peak-hold envelope exact.
             if live && bins.len() > cols {
                 smooth_columns(&mut r);
@@ -288,7 +348,7 @@ impl SpectrumView {
             points
         };
         let trace = to_points(src, true);
-        let peak = (p.peak_hold && self.peak.db.len() == n && n > 0).then(|| to_points(&self.peak.db, false));
+        let peak = (p.peak_hold && !preview && self.peak.db.len() == n && n > 0).then(|| to_points(&self.peak.db, false));
         let dark = ui.visuals().dark_mode;
         let line_color = if dark { Color32::from_rgb(230, 244, 255) } else { Color32::from_rgb(30, 60, 120) };
         let peak_color = Color32::from_rgb(230, 150, 60);

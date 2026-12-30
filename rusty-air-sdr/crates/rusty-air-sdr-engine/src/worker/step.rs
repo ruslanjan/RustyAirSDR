@@ -119,6 +119,7 @@ impl Worker {
             self.spec_tuning = Some(self.tuning());
             self.hand.frame();
             self.dirty = true;
+            self.spectrum_due |= self.tap_mask.contains(TapMask::SPECTRUM);
         }
         // Only real full-resolution bins go to measurements, detail and spectrum taps.
         if new_frame {
@@ -129,8 +130,6 @@ impl Worker {
             self.meter_frame();
             self.faint.frame(&self.spectrum, self.beside.shift);
         }
-        // the spectrum taps get the frame after it is published (`spectrum_taps`)
-        self.spectrum_due |= new_frame && self.tap_mask.contains(TapMask::SPECTRUM);
         if self.tap_mask.contains(TapMask::IQ) {
             let (t, bits) = (self.tuning(), self.source_bits());
             let mut taps = std::mem::take(&mut self.taps);
@@ -243,6 +242,11 @@ impl Worker {
     /// draws the frame of before.
     pub(super) fn spectrum_taps(&mut self) {
         if !std::mem::take(&mut self.spectrum_due) || !self.running || self.source.is_none() {
+            return;
+        }
+        if self.preview_rbw.is_some() {
+            let err = pipeline::notify(&mut self.taps, TapMask::SPECTRUM, |tap| tap.preview_ready());
+            self.after_dispatch(err);
             return;
         }
         // a command can have tuned since the frame

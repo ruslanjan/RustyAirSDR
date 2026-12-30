@@ -21,11 +21,12 @@ use super::*;
 
 /// A centre waits at most this long for a frame of the last one (a slow source with a long FFT gives none in time).
 const FRAME_WAIT: Duration = Duration::from_millis(300);
+/// One chance to retune per frame of the normal 30 Hz display.
+const DRAG_PERIOD: Duration = Duration::from_nanos(1_000_000_000 / 30);
 /// The time from the start of a tune by hand that took `took` to the start of the next one.
 fn period(took: Duration) -> Duration {
-    // Fast radios can follow up to 25 changes per second. The frame gate
-    // still waits for a picture of settled samples between changes.
-    took.mul_f64(1.5).clamp(Duration::from_millis(40), Duration::from_millis(250))
+    // The frame gate still waits for a picture of settled samples between changes.
+    took.mul_f64(1.5).clamp(DRAG_PERIOD, Duration::from_millis(250))
 }
 
 /// The first samples after a tune that the source waited for can be of the time before its end: they give no picture.
@@ -59,6 +60,7 @@ pub(crate) struct HandTune {
     tuned: Option<(u64, Instant)>,
     /// Short transform for a queued drag. Its plan is reusable, its samples are not.
     preview: Option<Spectrum>,
+    preview_samples: usize,
     /// When the last spectrum frame was made.
     frame_at: Option<Instant>,
     /// Not before this time does the next tune start ([`period`]).
@@ -72,24 +74,40 @@ pub(crate) struct HandTune {
 }
 
 impl HandTune {
+    fn retuned(&mut self, seq: u64) {
+        self.tuned = Some((seq, Instant::now()));
+        self.preview_samples = 0;
+        if let Some(preview) = &mut self.preview {
+            preview.reset();
+        }
+    }
+
     /// A 65,536 point FFT takes 72 ms of input at 912 kS/s. When another centre is already
     /// waiting, give the display one shorter exposure instead of holding up the radio. The
     /// normal FFT receives all the same samples and always wins once complete.
     pub(super) fn drag_frame(&mut self, full: &Spectrum, seq: u64, samples: &[Complex32]) -> Option<(Vec<f32>, f64)> {
         let rate = full.sample_rate();
-        if self.waits.is_none() || self.tuned?.0 != seq || full.size() as f64 <= rate * 0.040 {
+        if self.tuned?.0 != seq || full.size() as f64 <= rate * DRAG_PERIOD.as_secs_f64() {
             return None;
         }
-        // 10-20 ms of settled samples, with room for the tune and settling in a 40 ms period.
-        let size = ((rate * 0.010) as usize).clamp(256, 16_384).next_power_of_two();
+        // 5-10 ms of settled samples (8192 at 912 kS/s). Leave time to
+        // drain the radio's old USB transfers and discard the mixed one.
+        let size = ((rate * 0.005) as usize).clamp(256, 16_384).next_power_of_two();
         if size >= full.size() {
             return None;
         }
         if self.preview.as_ref().is_none_or(|p| p.sample_rate() != rate) {
             self.preview = Some(Spectrum::new(size, rate, (rate / size as f64) as f32));
+            self.preview_samples = 0;
         }
         let preview = self.preview.as_mut()?;
-        preview.push(samples);
+        // Keep the first settled window even if the next mouse event
+        // arrives a block later. A single tune still only publishes the
+        // full FFT. Never reprocess the rest of the samples for preview.
+        let take = (size - self.preview_samples).min(samples.len());
+        preview.push(&samples[..take]);
+        self.preview_samples += take;
+        self.waits.as_ref()?;
         let bins = preview.take()?;
         // Keep the waterfall's frequency grid fixed. Each measured bin lands at exactly
         // its original frequency. Don't interpolate the high edge back round to the low one.
@@ -254,11 +272,8 @@ impl Worker {
     fn picture_retuned(&mut self) {
         self.dc.restart();
         self.spectrum.retuned(self.hand.since_frame(self.rate));
-        if let Some(preview) = &mut self.hand.preview {
-            preview.reset();
-        }
+        self.hand.retuned(self.spec_seq);
         self.detail.retuned();
-        self.hand.tuned = Some((self.spec_seq, Instant::now()));
     }
 
     /// Wait for the tune that runs: the caller tunes the radio in another way. A radio that does not answer is opened
@@ -374,27 +389,43 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_queued_pan_at_912ksps_can_show_a_frame_after_16384_new_samples() {
+    fn a_queued_pan_at_912ksps_can_show_a_frame_after_8192_new_samples() {
         let mut full = Spectrum::new(65_536, 912e3, 25.0);
         full.retuned(f64::INFINITY);
         let mut h = HandTune { tuned: Some((7, Instant::now())), ..Default::default() };
-        let samples = vec![Complex32::new(1.0, 0.0); 16_384];
-        assert!(h.drag_frame(&full, 7, &samples).is_none()); // no other tune waiting
+        let samples = vec![Complex32::new(1.0, 0.0); 8192];
+        // The next command arrives part way through a settled window.
+        assert!(h.drag_frame(&full, 7, &samples[..4096]).is_none());
         h.waits = Some(Want { center: 8e6, offset: None });
         full.push(&samples);
         assert!(full.take().is_none());
-        assert!(h.drag_frame(&full, 7, &samples[..16_383]).is_none());
-        let (db, rbw) = h.drag_frame(&full, 7, &samples[16_383..]).unwrap();
+        assert!(h.drag_frame(&full, 7, &samples[4096..8191]).is_none());
+        let (db, rbw) = h.drag_frame(&full, 7, &samples[8191..]).unwrap();
         assert_eq!(db.len(), full.size());
         assert!(db[full.size() / 2].abs() < 0.01);
-        assert_eq!(rbw, 4.0 * full.rbw_hz());
+        assert_eq!(rbw, 8.0 * full.rbw_hz());
         assert!(h.drag_frame(&full, 8, &samples).is_none()); // only one per centre
+    }
+
+    #[test]
+    fn an_idle_preview_never_mixes_across_centres() {
+        let full = Spectrum::new(65_536, 912e3, 30.0);
+        let mut h = HandTune::default();
+        h.retuned(7);
+        let old = vec![Complex32::new(1.0, 0.0); 8192];
+        let new = vec![Complex32::new(0.5, 0.0); 8192];
+        assert!(h.drag_frame(&full, 7, &old).is_none()); // no new command
+        h.retuned(8);
+        assert!(h.drag_frame(&full, 8, &new).is_none());
+        h.waits = Some(Want { center: 8e6, offset: None });
+        let (db, _) = h.drag_frame(&full, 8, &new[..1]).unwrap();
+        assert!((db[full.size() / 2] + 6.021).abs() < 0.01);
     }
 
     #[test]
     fn a_slow_radio_is_tuned_less_often() {
         let ms = Duration::from_millis;
-        assert_eq!([0, 40, 95, 160, 900].map(|t| period(ms(t))), [ms(40), ms(60), Duration::from_micros(142_500), ms(240), ms(250)]);
+        assert_eq!([0, 40, 95, 160, 900].map(|t| period(ms(t))), [Duration::from_secs_f64(1.0 / 30.0), ms(60), Duration::from_micros(142_500), ms(240), ms(250)]);
     }
 
     #[test]

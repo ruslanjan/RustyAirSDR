@@ -65,7 +65,16 @@ impl RustyAirSdrApp {
         {
             let x = axis.x(band.center + self.s.offset);
             let seen = (axis.x0..=axis.x1).contains(&x);
-            self.mobile.grab = if seen && (p.x - x).abs() <= GRAB_X { Grab::Marker(self.s.offset) } else { Grab::View };
+            // When another flick starts before the last retune has a frame,
+            // the edge can carry the marker underneath the returning finger.
+            // Allow a deliberate grab on the handle, but keep panning elsewhere.
+            let catching_up = self.kept.edge && (axis.view.center - band.center - self.view_pan).abs() > axis.hz_per_px();
+            let by_handle = p.y >= resp.rect.bottom() - HANDLE_UP - HANDLE.y;
+            self.mobile.grab = if seen && (p.x - x).abs() <= GRAB_X && (!catching_up || by_handle) {
+                Grab::Marker(self.s.offset)
+            } else {
+                Grab::View
+            };
         }
         let Grab::Marker(raw) = self.mobile.grab else { return false };
         if !resp.dragged_by(PointerButton::Primary) {

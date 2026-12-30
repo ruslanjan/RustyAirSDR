@@ -12,7 +12,7 @@ use super::waterfall_detail::Fine;
 use super::waterfall_look::RowSmoother;
 use super::waterfall_rate::{RowCombine, RowGroup};
 use crate::colormap::ColorMap;
-use egui::{Color32, ColorImage, Rect, TextureHandle, TextureOptions, Ui, pos2};
+use egui::{Color32, ColorImage, Rect, TextureHandle, TextureOptions, Ui};
 use levels::color_row;
 use std::ops::Range;
 
@@ -76,6 +76,8 @@ pub struct Waterfall {
     pos: f64,
     /// When each row came.
     ages: ages::Ages,
+    /// Live rows retain their capture centre even on fast, large retunes.
+    tuning: tuning::Tunings,
 }
 
 impl Default for Waterfall {
@@ -95,6 +97,7 @@ impl Default for Waterfall {
             place: None,
             pos: 0.0,
             ages: ages::Ages::default(),
+            tuning: Default::default(),
             fine: None,
             fine_on: false,
             smooth: Default::default(),
@@ -161,6 +164,7 @@ impl Waterfall {
         self.speed_rows = (0, None);
         self.place = None;
         self.ages = ages::Ages::default();
+        self.tuning = Default::default();
     }
 
     /// Rows made since the speed last changed, when rows of the old speed
@@ -275,6 +279,7 @@ impl Waterfall {
         let row = reduce_max(spectrum, spectrum.len().min(FULL_COLUMNS));
         if row.len() != self.ring.width() {
             self.ring = Ring::new(row.len(), self.ring.height());
+            self.tuning.reset_rows();
             self.fine = None;
             self.full_upload = true;
             self.speed_rows = (0, None);
@@ -295,6 +300,7 @@ impl Waterfall {
         self.ring.push(&row);
         self.ring.set_inner(self.inner);
         self.ages.push(self.ring.height());
+        self.tuning.push(self.ring.height());
         self.speed_rows.0 += 1;
         self.speed_rows.1 = self.speed_rows.1.map(|n| n + 1).filter(|&n| n < self.ring.height() as u64);
         if let (Some(f), Some(d)) = (self.fine.as_mut(), &detail) {
@@ -345,6 +351,7 @@ impl Waterfall {
         let rows = ((rect.height() * ppp).round() as usize).clamp(MIN_ROWS, MAX_ROWS.min(max_side));
         if rows != self.ring.height() {
             self.ring.set_height(rows);
+            self.tuning.resize(rows);
             if let Some(f) = self.fine.as_mut() {
                 f.ring.set_height(rows);
             }
@@ -387,25 +394,13 @@ impl Waterfall {
         let span = (view.1 - view.0).max(1e-12);
         let x_of = |col: usize| rect.left() + ((col as f64 / w - view.0) / span) as f32 * rect.width();
         let (left, right) = (x_of(self.held.0.start), x_of(self.held.0.end));
-        // storage rows head..h are the newest and go on top, then 0..head
-        let h = self.active().height() as f32;
-        let head = self.active().head() as f32;
-        let split = rect.top() + rect.height() * (h - head) / h;
-        let white = Color32::WHITE;
-        painter.image(
-            tex.id(),
-            Rect::from_min_max(pos2(left, rect.top()), pos2(right, split)),
-            Rect::from_min_max(pos2(0.0, head / h), pos2(1.0, 1.0)),
-            white,
-        );
-        if head > 0.0 {
-            painter.image(
-                tex.id(),
-                Rect::from_min_max(pos2(left, split), pos2(right, rect.bottom())),
-                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, head / h)),
-                white,
-            );
-        }
+        let part = match &self.fine {
+            Some(f) if self.fine_on => f.in_band(view, self.pos),
+            _ => view,
+        };
+        let hz = self.place.map_or(0.0, |(_, _, rate)| rate * (part.1 - part.0));
+        let (head, height) = (self.active().head(), self.active().height());
+        self.tuning.paint(&painter, tex.id(), rect, left..right, hz, head, height);
     }
 }
 
@@ -413,6 +408,7 @@ mod ages;
 mod history;
 mod levels;
 mod ring;
+mod tuning;
 #[cfg(test)]
 mod retune_tests;
 #[cfg(test)]

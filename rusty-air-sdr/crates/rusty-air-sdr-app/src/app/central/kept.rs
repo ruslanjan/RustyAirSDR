@@ -134,6 +134,10 @@ impl RustyAirSdrApp {
         let (at, align) = if left { ((x + 8.0).max(room.left()), Align2::LEFT_CENTER) } else { ((x - 8.0).min(room.right()), Align2::RIGHT_CENTER) };
         let text = painter.layout_no_wrap(HINT.join("\n"), FontId::proportional(13.0), Color32::WHITE);
         let place = align.anchor_size(pos2(at, rect.center().y), text.size());
+        // The marker can cross the middle of the old image while the radio
+        // catches up. Keep the hint clear of both scales in that case too.
+        let x = place.left().clamp(room.left(), (room.right() - place.width()).max(room.left()));
+        let place = place.translate(egui::vec2(x - place.left(), 0.0));
         #[cfg(test)]
         {
             self.geom.hint = Some(place);

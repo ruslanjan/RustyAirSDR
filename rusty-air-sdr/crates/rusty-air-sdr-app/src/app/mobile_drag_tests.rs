@@ -17,20 +17,39 @@ fn radio(zoom: f32, pan: f64) -> Rig {
 
 #[test]
 fn the_picture_is_under_the_finger_in_the_same_frame() {
-    // the whole band, and a view at its edge: the radio moves; a view in the middle: only the view moves
-    for (zoom, pan) in [(1.0, 0.0), (8.0, 1.05e6), (8.0, 0.0)] {
+    // At a cropped edge the radio moves. Inside the band only the view moves.
+    for (zoom, pan) in [(1.0, 0.0), (8.0, 0.84e6), (8.0, 0.0)] {
         let mut r = radio(zoom, pan);
+        r.app.s.prefs.middle_80 = true;
+        r.run(vec![]);
+        r.run(vec![]);
         let mut a = r.in_waterfall(r.view().center) + vec2(60.0, 0.0);
         r.finger(TouchPhase::Start, a);
         a.x -= 20.0;
         r.finger(TouchPhase::Move, a);
         let (f, x) = (r.view().center, r.x(r.view().center));
         for k in 1..=6 {
-            let dx = -12.0 * k as f32;
+            let dx = -2.0 * k as f32;
             r.finger(TouchPhase::Move, a + vec2(dx, 0.0));
             assert!((r.x(f) - x - dx).abs() < 0.5, "zoom {zoom}: {dx} points, the picture {}", r.x(f) - x);
         }
     }
+}
+
+#[test]
+fn a_fast_swipe_keeps_the_last_complete_frame_until_the_radio_catches_up() {
+    let mut r = radio(1.0, 0.0);
+    r.app.s.prefs.middle_80 = true;
+    r.run(vec![]);
+    let start = r.in_waterfall(100.5e6);
+    r.drag(start, start - vec2(130.0, 0.0));
+    let requested = r.app.s.center;
+    assert!(requested > 100.24e6);
+    assert!(r.view().hi() <= 101.2e6 && r.view().lo() >= 98.8e6);
+    Arc::make_mut(&mut r.app.snap).center = requested;
+    r.run(vec![]);
+    assert_eq!(r.view().center, requested);
+    assert_eq!(r.view().rate, 1.92e6);
 }
 
 #[test]
@@ -55,11 +74,12 @@ fn the_engine_is_asked_for_a_finer_part_of_the_same_size_all_the_way() {
 }
 
 #[test]
-fn the_new_centre_stays_on_the_screen_until_the_radio_is_there() {
+fn the_dial_follows_the_requested_centre_while_the_plot_waits_for_samples() {
     let mut r = radio(1.0, 0.0);
     let center = |r: &mut Rig| {
         r.run(vec![]);
-        r.view().center
+        assert_eq!(r.view().center, r.app.picture().0.center);
+        r.app.display_band().center
     };
     r.app.s.center = 101e6;
     assert_eq!(center(&mut r), 101e6, "not sent yet");

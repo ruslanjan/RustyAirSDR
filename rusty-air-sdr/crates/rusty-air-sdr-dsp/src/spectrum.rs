@@ -322,7 +322,14 @@ impl Spectrum {
     /// A radio that is tuned again and again so still gives a picture.
     pub fn retuned(&mut self, since_frame: f64) {
         self.reset();
-        let need = (self.hop / 3).max(self.size).min(self.hop);
+        if self.size > self.hop {
+            // Align a frame boundary with the first complete block. It
+            // already takes longer than a frame, and waiting for the next
+            // multiple of the hop would delay it by up to one more frame.
+            self.since = (self.hop - self.size % self.hop) % self.hop;
+            return;
+        }
+        let need = (self.hop / 3).max(self.size);
         let passed = if since_frame.is_finite() { (since_frame.max(0.0) * self.sample_rate) as usize } else { self.hop };
         self.since = passed.min(self.hop - need);
     }
@@ -401,6 +408,26 @@ mod tests {
         // a long block needs all of its samples
         assert_eq!(first(2048, 1.0), Some(2048));
         assert_eq!(first(512, f64::NAN), Some(1000));
+    }
+
+    #[test]
+    fn a_retune_with_overlapping_frames_uses_the_first_complete_fft() {
+        let size = 65_536;
+        let hop = 30_400; // 912 kS/s, 30 fps
+        let mut s = Spectrum::new(size, 912e3, 30.0);
+        let tone = vec![Complex32::new(1.0, 0.0); size];
+        s.push(&tone); // previous centre
+        s.retuned(0.0);
+        let half = vec![Complex32::new(0.5, 0.0); size];
+        s.push(&half[..size - 1]);
+        assert!(s.take().is_none());
+        s.push(&half[size - 1..]);
+        let frame = s.take().expect("first complete block at the new centre");
+        assert!((frame[size / 2] + 6.0206).abs() < 0.01);
+        s.push(&half[..hop - 1]);
+        assert!(s.take().is_none());
+        s.push(&half[..1]);
+        assert!(s.take().is_some());
     }
 
     #[test]

@@ -46,7 +46,7 @@ impl RustyAirSdrApp {
         }
         for id in d.plots {
             if let Some(r) = ui.ctx().read_response(id) {
-                self.plot_mouse(ui, &r, self.display_band(), d.axis, d.max_zoom);
+                self.plot_mouse(ui, &r, self.display_band(), d.axis, d.max_zoom, id == d.plots[1]);
             }
         }
     }

@@ -23,7 +23,9 @@ use super::*;
 const FRAME_WAIT: Duration = Duration::from_millis(300);
 /// The time from the start of a tune by hand that took `took` to the start of the next one.
 fn period(took: Duration) -> Duration {
-    took.mul_f64(1.5).clamp(Duration::from_millis(80), Duration::from_millis(250))
+    // Fast radios can follow up to 25 changes per second. The frame gate
+    // still waits for settled samples and a full FFT between changes.
+    took.mul_f64(1.5).clamp(Duration::from_millis(40), Duration::from_millis(250))
 }
 
 /// The first samples after a tune that the source waited for can be of the time before its end: they give no picture.
@@ -338,7 +340,7 @@ mod tests {
     #[test]
     fn a_slow_radio_is_tuned_less_often() {
         let ms = Duration::from_millis;
-        assert_eq!([0, 95, 160, 900].map(|t| period(ms(t))), [ms(80), Duration::from_micros(142_500), ms(240), ms(250)]);
+        assert_eq!([0, 40, 95, 160, 900].map(|t| period(ms(t))), [ms(40), ms(60), Duration::from_micros(142_500), ms(240), ms(250)]);
     }
 
     #[test]

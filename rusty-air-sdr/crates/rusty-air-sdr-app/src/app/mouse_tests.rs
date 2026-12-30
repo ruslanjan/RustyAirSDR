@@ -185,6 +185,78 @@ fn middle_80_retunes_at_either_edge_and_preserves_the_requested_frequency() {
 }
 
 #[test]
+fn old_waterfall_rows_survive_a_large_retune_and_click_at_their_original_frequency() {
+    let mut r = Rig::new();
+    r.app.s.source.kind = SourceType::RtlUsb;
+    r.app.s.prefs.middle_80 = true;
+    for _ in 0..32 {
+        r.run(vec![]);
+    }
+    // Small retunes still line up against the live scale.
+    r.app.s.center = 100.05e6;
+    Arc::make_mut(&mut r.app.snap).center = r.app.s.center;
+    r.run(vec![]);
+    assert_eq!(r.app.waterfall.live_fraction(), 1.0);
+    // Move completely off the original capture. No historical row
+    // may be blanked, duplicated or mistaken for the current frequency.
+    r.app.s.center = 105e6;
+    Arc::make_mut(&mut r.app.snap).center = r.app.s.center;
+    r.run(vec![]);
+    let wf = &r.app.waterfall;
+    assert!(wf.history(30).all(|row| row.iter().all(|v| v.is_finite())));
+    assert!(wf.live_fraction() > 0.0 && wf.live_fraction() < 0.1);
+    let plot = r.app.geom.waterfall.unwrap();
+    let p = pos2(r.x(105.3e6), plot.top() + 18.0);
+    assert_eq!(wf.row_offset(18.0 / plot.height()), -5e6);
+    r.click(p);
+    assert_eq!(r.app.s.center + r.app.s.offset, 100.3e6);
+}
+
+#[test]
+fn fast_scrolling_waits_for_actual_fft_coverage_without_losing_any_steps() {
+    use rusty_air_sdr_engine::SpectrumAt;
+    for sign in [-1.0, 1.0] {
+        let mut r = Rig::new();
+        r.app.s.source.kind = SourceType::RtlUsb;
+        r.app.s.prefs.middle_80 = true;
+        Arc::make_mut(&mut r.app.snap).spectrum_at = Some(SpectrumAt { center: 100e6, dc_shift: 0.0 });
+        r.run(vec![]);
+        r.mods = Modifiers::SHIFT;
+        // One notch fits in the 240 kHz of spare samples. Three do not.
+        let p = r.in_spectrum(100e6);
+        r.wheel(p, -sign as f32);
+        assert_eq!(r.app.geom.view.unwrap().center, 100e6 + sign * 192e3);
+        r.wheel(p, -2.0 * sign as f32);
+        let target = 100e6 + sign * 576e3;
+        assert_eq!(r.app.s.center, target);
+        let covered = |r: &Rig| {
+            let v = r.app.geom.view.unwrap();
+            let data = r.app.picture().0;
+            assert!(v.lo() >= data.lo() && v.hi() <= data.hi(), "view {v:?} outside {data:?}");
+            assert_eq!(v.rate, 1.92e6);
+            assert!(r.app.waterfall.shown().0.len() >= 3276);
+        };
+        covered(&r);
+        // A known radio filter or a wrapped edge reduces the spare samples.
+        Arc::make_mut(&mut r.app.snap).usable = Some((-960e3, 960e3));
+        r.run(vec![]);
+        assert_eq!(r.app.geom.view.unwrap().center, 100e6);
+        Arc::make_mut(&mut r.app.snap).usable = None;
+        Arc::make_mut(&mut r.app.snap).spectrum_at = Some(SpectrumAt { center: 100e6, dc_shift: sign * 125e3 });
+        r.run(vec![]);
+        assert_eq!(r.app.geom.view.unwrap().center, 100e6 + sign * 115e3);
+        // Acknowledging the hardware centre does not mean the FFT has arrived.
+        Arc::make_mut(&mut r.app.snap).center = target;
+        r.run(vec![]);
+        covered(&r);
+        Arc::make_mut(&mut r.app.snap).spectrum_at = Some(SpectrumAt { center: target, dc_shift: 0.0 });
+        r.run(vec![]);
+        covered(&r);
+        assert_eq!(r.app.geom.view.unwrap().center, target);
+    }
+}
+
+#[test]
 fn middle_80_limits_zoom_and_pans_before_moving_the_radio() {
     let mut r = Rig::new();
     r.app.s.source.kind = SourceType::RtlUsb;
@@ -317,17 +389,15 @@ fn scale_drag_moves_the_radio() {
     r.drag(a, b, PointerButton::Primary);
     assert!((r.app.s.center - 100.4e6).abs() < 5e3, "{}", r.app.s.center);
     assert_eq!(r.app.s.center + r.app.s.offset, 100e6, "the channel stays on its frequency");
-    // the radio did not answer yet (its samples are still from 100.0 MHz):
-    // the screen shows the new centre already, so the picture moved with the
-    // pointer, and the samples stay at their true frequencies
+    // The dial moves now. At 1x there are no spare samples, so the axis
+    // stays with the old FFT instead of opening a 400 kHz hole.
     let v = r.app.geom.view.unwrap();
-    assert_eq!(v.center, r.app.s.center);
-    // 100.4 MHz was under the pointer at the start and is under it at the end
-    assert!((r.x(100.4e6) - b.x).abs() < 3.0, "{} {}", r.x(100.4e6), b.x);
-    // the radio answers: nothing jumps
+    assert_eq!(v.center, 100e6);
+    assert_eq!(r.app.display_band().center, r.app.s.center);
     Arc::make_mut(&mut r.app.snap).center = r.app.s.center;
     r.run(vec![]);
-    assert_eq!(r.app.geom.view.unwrap().center, v.center);
+    assert_eq!(r.app.geom.view.unwrap().center, r.app.s.center);
+    assert!((r.x(100.4e6) - b.x).abs() < 3.0, "{} {}", r.x(100.4e6), b.x);
 }
 
 #[test]
@@ -364,6 +434,7 @@ fn a_drag_is_in_the_picture_of_its_own_frame() {
     for (button, scale) in [(PointerButton::Primary, true), (PointerButton::Secondary, false)] {
         let mut r = Rig::new();
         r.app.s.source.kind = SourceType::RtlUsb;
+        r.app.s.prefs.middle_80 = true;
         r.run(vec![]);
         let mut a = r.in_waterfall(100.2e6);
         if scale {
@@ -374,7 +445,7 @@ fn a_drag_is_in_the_picture_of_its_own_frame() {
         r.move_to(a + vec2(20.0, 0.0));
         let x = r.x(100.2e6);
         for k in 1..=5 {
-            let dx = -30.0 * k as f32;
+            let dx = -12.0 * k as f32;
             r.move_to(a + vec2(20.0 + dx, 0.0));
             assert!((r.x(100.2e6) - x - dx).abs() < 0.5, "{dx}: {}", r.x(100.2e6) - x);
         }

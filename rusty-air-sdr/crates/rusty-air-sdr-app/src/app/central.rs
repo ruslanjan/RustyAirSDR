@@ -210,8 +210,7 @@ impl RustyAirSdrApp {
         // the mouse and the fingers first: the picture of this frame has their move
         self.plot_input(ui);
         // `data` is the band of the samples; `band` is the band that the radio
-        // is going to (the same, but for the time of a retune). The picture
-        // is drawn at its true frequencies, so it moves with a drag at once.
+        // is going to. The last complete FFT can predate both of them.
         let data = self.band();
         let band = self.display_band();
         let (pic, dc_shift) = self.picture();
@@ -235,8 +234,16 @@ impl RustyAirSdrApp {
             view = view.following(band, band.center + self.s.offset, max_zoom);
         }
         self.set_view(view);
-        let vis = view.visible(band);
-        self.spectrum_view = finer_part(vis, data);
+        let requested = view.visible(band);
+        self.spectrum_view = finer_part(requested, data);
+        // Keep accepting every drag and wheel step while the device catches
+        // up. Only the painted axis is limited by the samples on hand.
+        let vis = if live && n > 0 && self.can_retune() && band.center != pic.center {
+            let usable = if self.crop_edges() { snap.usable } else { None };
+            covered_view(requested, pic, dc_shift, usable)
+        } else {
+            requested
+        };
 
         let slider_w = 48.0;
         let plot_w = (ui.available_width() - slider_w - 8.0).max(100.0);
@@ -353,14 +360,21 @@ impl RustyAirSdrApp {
         ui.allocate_rect(avail, Sense::hover());
         // the rows are at the frequencies that they were made at
         let (data, dc_shift) = self.picture();
-        self.waterfall.follow(data.center, data.rate);
+        let radio = self.can_retune();
+        if radio {
+            self.waterfall.follow_live(data.center, data.rate);
+        } else {
+            self.waterfall.follow(data.center, data.rate);
+        }
         // the edge without signal (tune beside) goes into the history as no
         // data: a row keeps it when the radio later goes to the other side
         let spectrum = no_signal_blank(&snap.spectrum, (0.0, 1.0), data.rate, dc_shift);
         let detail_db = snap.detail.as_deref().map(|d| no_signal_blank(&d.spectrum, d.span, data.rate, d.at.dc_shift));
         let detail = snap.detail.as_deref().zip(detail_db.as_deref()).map(|(d, db)| {
             let moved = detail_moved(d, data);
-            DetailRow { db, span: d.span, fft: d.fft_size, fresh: d.seq == snap.spectrum_seq && moved == 0.0, moved }
+            // An old detail can still name a relative window but cannot supply new samples.
+            let fresh = d.seq == snap.spectrum_seq && moved == 0.0;
+            DetailRow { db, span: d.span, fft: d.fft_size, fresh, moved: if radio { 0.0 } else { moved } }
         });
         let (look, fps) = (self.s.waterfall, super::SPECTRUM_FPS);
         self.waterfall.set_clock(ui.input(|i| i.time), rows_per_sec(look.row_rate, fps));
@@ -371,7 +385,14 @@ impl RustyAirSdrApp {
         let view = (part(axis.view.lo()), part(axis.view.hi()));
         self.waterfall.paint(ui, rect, view, self.s.colormap, out.wf_levels);
 
-        let id = ui.interact(rect, ui.make_persistent_id("waterfall"), Sense::click_and_drag()).id;
+        let response = ui.interact(rect, ui.make_persistent_id("waterfall"), Sense::click_and_drag());
+        let id = response.id;
+        if let Some(p) = response.hover_pos() {
+            let delta = self.waterfall.row_offset((p.y - rect.top()) / rect.height());
+            if delta != 0.0 {
+                response.on_hover_text(format!("Earlier tuning · {}", crate::format::format_freq(axis.freq(p.x) + delta)));
+            }
+        }
         #[cfg(test)]
         {
             self.geom.waterfall = Some(rect);
@@ -383,9 +404,10 @@ impl RustyAirSdrApp {
         let (lo, hi) = self.channel_band();
         let channel = band.center + self.s.offset;
         let marker = Color32::from_rgba_unmultiplied(255, 255, 255, 90);
+        let live_bottom = rect.top() + self.waterfall.live_fraction() * rect.height();
         for f in [channel + lo, channel + hi] {
             let x = axis.x(f);
-            painter.line_segment([pos2(x, rect.top()), pos2(x, rect.bottom())], Stroke::new(1.0, marker));
+            painter.line_segment([pos2(x, rect.top()), pos2(x, live_bottom)], Stroke::new(1.0, marker));
         }
         self.edge_marks(ui, (id, rect), band, axis, false);
         paint_center_arrow(&painter, rect, axis.x(band.center));
@@ -408,6 +430,30 @@ impl RustyAirSdrApp {
         }
         id
     }
+}
+
+/// Pan immediately through spare samples, then wait at the last fully
+/// drawable position. The requested centre can be many retunes ahead.
+/// A full-width view has no spare bins, so keep the last axis with its FFT.
+fn covered_view(requested: Band, pic: Band, shift: Hz, usable: Option<(Hz, Hz)>) -> Band {
+    let (mut lo, mut hi) = rusty_air_sdr_engine::valid_span(pic.rate, shift);
+    if let Some((from, to)) = usable {
+        // The receiver can report asymmetric filter skirts. Do not pan
+        // deeper into them than the normal middle-80% view would.
+        let edge = pic.rate * crate::widgets::view::MIDDLE_80 / 2.0;
+        lo = lo.max(from.min(-edge));
+        hi = hi.min(to.max(edge));
+    }
+    let half = requested.rate / 2.0;
+    let center = if lo + half <= hi - half {
+        pic.center + (requested.center - pic.center).clamp(lo + half, hi - half)
+    } else {
+        // Tune-beside can leave fewer valid samples than the entire
+        // requested width. Never pan beyond the physical capture.
+        let room = ((pic.rate - requested.rate) / 2.0).max(0.0);
+        pic.center + (requested.center - pic.center).clamp(-room, room)
+    };
+    Band { center, ..requested }
 }
 
 /// The part of the band `data` (fractions) that the engine makes a finer spectrum of, for a screen that shows `vis`.

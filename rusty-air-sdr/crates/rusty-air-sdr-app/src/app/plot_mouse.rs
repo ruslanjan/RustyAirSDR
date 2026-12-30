@@ -64,7 +64,7 @@ pub(super) fn read_wheel(ui: &Ui) -> Wheel {
 
 impl RustyAirSdrApp {
     /// The mouse on the spectrum or the waterfall: tune, zoom and pan.
-    pub(super) fn plot_mouse(&mut self, ui: &Ui, resp: &Response, band: Band, axis: Axis, max_zoom: f32) {
+    pub(super) fn plot_mouse(&mut self, ui: &Ui, resp: &Response, band: Band, axis: Axis, max_zoom: f32, waterfall: bool) {
         let k = axis.hz_per_px();
         if k <= 0.0 {
             return;
@@ -76,9 +76,17 @@ impl RustyAirSdrApp {
         if self.edge_mouse(ui, resp, band, axis) {
             return;
         }
+        // Input belongs to the previous painted row, before this frame
+        // adds a new one. Drags still manipulate the live view.
+        let earlier = if waterfall {
+            resp.interact_pointer_pos().map_or(0.0, |p| self.waterfall.row_offset((p.y - resp.rect.top()) / resp.rect.height()))
+        } else {
+            0.0
+        };
         if self.identify_tool {
             // the Identify tool takes the click: it does not tune
             if resp.clicked_by(PointerButton::Primary)
+                && earlier == 0.0
                 && let Some(p) = resp.interact_pointer_pos()
             {
                 self.identify_click(self.picture().0, axis, p.x);
@@ -90,14 +98,16 @@ impl RustyAirSdrApp {
             || resp.dragged_by(PointerButton::Primary))
             && let Some(p) = resp.interact_pointer_pos()
         {
-            self.set_offset(axis.freq(p.x) - band.center);
-            // the channel stays under the pointer: the view must not jump
-            self.followed_offset = Some(self.s.offset);
+            if earlier != 0.0 && !resp.dragged() {
+                self.tune_to(axis.freq(p.x) + earlier, true);
+            } else {
+                self.listen_on_axis(axis.freq(p.x), band);
+            }
         }
         if resp.secondary_clicked()
             && let Some(p) = resp.interact_pointer_pos()
         {
-            self.menu_freq = Some(axis.freq(p.x));
+            self.menu_freq = Some(axis.freq(p.x) + earlier);
         }
         resp.context_menu(|ui| self.plot_menu(ui, band, axis));
         let mut view = FreqView { zoom: self.s.zoom, pan: self.view_pan };
@@ -131,6 +141,17 @@ impl RustyAirSdrApp {
         self.set_view(view);
     }
 
+    /// A large drag can leave the painted axis behind the requested
+    /// centre. Clicks must still tune the indicated frequency.
+    fn listen_on_axis(&mut self, freq: Hz, band: Band) {
+        if self.can_retune() && (freq - band.center).abs() >= band.rate / 2.0 {
+            self.tune_to(freq, true);
+        } else {
+            self.set_offset(freq - band.center);
+            self.followed_offset = Some(self.s.offset);
+        }
+    }
+
     /// The right-click menu of the spectrum and the waterfall.
     pub(super) fn plot_menu(&mut self, ui: &mut Ui, band: Band, axis: Axis) {
         let Some(freq) = self.menu_freq else {
@@ -138,7 +159,10 @@ impl RustyAirSdrApp {
             return;
         };
         ui.weak(format_freq(freq));
-        if ui.button("Identify signal").on_hover_text("Find out what the signal at this frequency is (the Signal identifier window)").clicked() {
+        let data = self.picture().0;
+        if ui.add_enabled((data.lo()..=data.hi()).contains(&freq), egui::Button::new("Identify signal"))
+            .on_disabled_hover_text("Tune here first to receive fresh samples.")
+            .on_hover_text("Find out what the signal at this frequency is (the Signal identifier window)").clicked() {
             let (lo, hi) = self.identify_rf(self.picture().0, axis, freq);
             self.ask_identify(crate::panels::IdentifyAsk::Region(lo, hi));
             ui.close();
@@ -157,7 +181,7 @@ impl RustyAirSdrApp {
             ui.close();
         }
         if ui.button("Listen here").clicked() {
-            self.set_offset(freq - band.center);
+            self.listen_on_axis(freq, band);
             ui.close();
         }
         if ui.add_enabled(self.can_retune(), egui::Button::new("Centre the radio here")).clicked() {

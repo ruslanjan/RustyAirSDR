@@ -4,8 +4,8 @@
 //! libairspyhf (Airspy HF+ and HF+ Discovery, BSD-3-Clause), loaded at run
 //! time. The declarations follow `airspyhf.h`; the library is not shipped.
 //! The library does the IQ correction, the IF shift and the fine tuning
-//! itself and hands out float IQ. The preamp ("HF LNA") is set only to the
-//! value the driver passes, which is the user's own switch.
+//! itself and hands out float IQ. Only the user enables the preamp ("HF LNA").
+//! Closing the handle turns it off.
 
 use super::{IqSink, SendPtr, buf_text, candidates, close_within, open_lib};
 use crate::load::sym;
@@ -404,6 +404,9 @@ impl Drop for Device {
                 if j.bias
                     && let Some(f) = j.api.set_bias_tee
                 {
+                    f(j.dev.0, 0);
+                }
+                if let Some(f) = j.api.set_hf_lna {
                     f(j.dev.0, 0);
                 }
                 let _r = reg();

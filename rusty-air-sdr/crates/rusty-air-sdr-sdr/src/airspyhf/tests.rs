@@ -288,7 +288,7 @@ fn a_radio_without_a_rate_list_runs_at_768k() {
 }
 
 #[test]
-fn only_the_user_switches_the_preamp() {
+fn only_the_user_enables_the_preamp_and_closing_disables_it() {
     let (mut f, _tx) = fake();
     f.flash = flash(CALIBRATION_MAGIC, 0, 0, u32::MAX);
     let log = f.log.clone();
@@ -303,6 +303,7 @@ fn only_the_user_switches_the_preamp() {
     s.set_amp(true).unwrap();
     assert_eq!(sent(&log, req::SET_LNA), [0, 1]);
     drop(s);
+    assert_eq!(sent(&log, req::SET_LNA), [0, 1, 0]);
     assert_eq!(sent(&log, req::SET_BIAS_TEE), [1, 0]);
     assert_eq!(sent(&log, req::RECEIVER_MODE), [0, 0, 1, 0]);
     // the flash is never written
@@ -393,8 +394,8 @@ fn the_attenuator_steps_of_the_radio() {
 fn a_failed_start_leaves_receiver_and_antenna_power_off() {
     // no stream; then a receiver that may be on although the request failed
     for (stream, args, power) in [
-        (false, "freq=7M,bias=on", [1, 0]),
-        (true, "freq=7M,bias=on", [1, 0]),
+        (false, "freq=7M,bias=on,preamp=on", [1, 0]),
+        (true, "freq=7M,bias=on,preamp=on", [1, 0]),
         // not asked for: off too, whatever the radio has
         (true, "freq=7M", [0, 0]),
     ] {
@@ -408,6 +409,7 @@ fn a_failed_start_leaves_receiver_and_antenna_power_off() {
         let cfg = HfConfig::from_args(&Args::parse(args), 768e3).unwrap();
         assert!(AirspyHfSource::start(Box::new(f), "x".into(), cfg).is_err());
         assert_eq!(sent(&log, req::SET_BIAS_TEE), power);
+        assert_eq!(sent(&log, req::SET_LNA), power);
         let receiver: &[u16] = if stream { &[0, 0, 1, 0] } else { &[0, 0, 0] };
         assert_eq!(sent(&log, req::RECEIVER_MODE), receiver);
         // the reader has let go of the stream

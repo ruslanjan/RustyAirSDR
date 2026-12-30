@@ -243,9 +243,10 @@ impl AirspyHfSource {
                 bias_on: r.bias_on,
             }),
             Err(e) => {
-                // a failed start leaves neither the receiver nor the antenna power on
+                // A failed start can leave both outputs on before there is a source to drop.
                 let _ = proto::set_receiver(&mut c, false);
                 let _ = proto::set_bias_tee(&mut c, false);
+                let _ = proto::set_lna(&mut c, false);
                 Err(e)
             }
         }
@@ -421,7 +422,7 @@ impl Source for AirspyHfSource {
         }
     }
 
-    /// The preamp (+6 dB). Only the user's own switch calls this.
+    /// The preamp (+6 dB). Only the user's own switch enables it.
     fn set_amp(&mut self, on: bool) -> Result<()> {
         proto::set_lna(&mut lock(&self.ctl), on)?;
         self.cfg.preamp = on;
@@ -458,6 +459,9 @@ impl Drop for AirspyHfSource {
         self.reader.stop();
         if self.bias_on {
             let _ = proto::set_bias_tee(&mut c, false);
+        }
+        if self.cfg.preamp {
+            let _ = proto::set_lna(&mut c, false);
         }
     }
 }

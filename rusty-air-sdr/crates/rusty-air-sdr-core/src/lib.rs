@@ -435,8 +435,8 @@ pub trait Source: Send {
         let _ = on;
         Err(Error::Unsupported("antenna power".into()))
     }
-    /// Switch the RF amplifier. Only the user's own toggle may call this:
-    /// no automatic gain, scan or preset ever switches the amplifier.
+    /// Switch the RF amplifier. Only enable it on the user's request.
+    /// The engine switches it off when releasing the radio.
     fn set_amp(&mut self, on: bool) -> Result<()> {
         let _ = on;
         Err(Error::Unsupported("RF amplifier".into()))

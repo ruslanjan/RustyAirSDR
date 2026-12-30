@@ -11,6 +11,7 @@ pub struct FakeHackRf {
     pub log: Log,
     pub board: u8,
     pub refuse_gain: bool,
+    pub refuse_rx: bool,
 }
 
 impl Control for FakeHackRf {
@@ -51,17 +52,21 @@ impl Control for FakeHackRf {
             index,
             data: data.to_vec(),
         });
+        if self.refuse_rx && request == req::SET_TRANSCEIVER_MODE && value != MODE_OFF {
+            return Err("receive mode rejected".into());
+        }
         Ok(())
     }
 }
 
-fn fake(board: u8) -> (Box<FakeHackRf>, Log) {
+pub(super) fn fake(board: u8) -> (Box<FakeHackRf>, Log) {
     let log = Log::default();
     (
         Box::new(FakeHackRf {
             log: log.clone(),
             board,
             refuse_gain: false,
+            refuse_rx: false,
         }),
         log,
     )
@@ -196,6 +201,10 @@ fn receive_setup_stream_and_shutdown() {
             .all(|r| r.value == 0)
     );
     assert!(s.controls().amp && s.controls().bits == 8);
+    assert!(s.controls().bias_tee);
+    Source::set_bias_tee(&mut s, false).unwrap();
+    assert_eq!(find(&log_of(&log), req::ANTENNA_ENABLE).last().unwrap().value, 0);
+    Source::set_bias_tee(&mut s, true).unwrap();
     s.set_amp(true).unwrap();
     assert_eq!(
         find(&log_of(&log), req::AMP_ENABLE).last().unwrap().value,
@@ -229,6 +238,21 @@ fn receive_setup_stream_and_shutdown() {
     let modes = find(&l, req::SET_TRANSCEIVER_MODE);
     assert_eq!(modes.last().unwrap().value, MODE_OFF);
     assert_eq!(find(&l, req::ANTENNA_ENABLE).last().unwrap().value, 0);
+    assert_eq!(find(&l, req::AMP_ENABLE).last().unwrap().value, 0);
+}
+
+#[test]
+fn failed_receive_start_releases_both_outputs() {
+    let (mut dev, log) = fake(2);
+    dev.refuse_rx = true;
+    let (_tx, rx) = mpsc::channel();
+    let cfg = RxConfig::from_args(&Args::parse("bias=on,amp=on"), 2e6).unwrap();
+    assert!(HackRfSource::start(dev, Box::new(ChanStream(rx)), "HackRF".into(), cfg).is_err());
+    let l = log_of(&log);
+    for request in [req::AMP_ENABLE, req::ANTENNA_ENABLE] {
+        let values: Vec<_> = find(&l, request).iter().map(|r| r.value).collect();
+        assert_eq!(values, [1, 0]);
+    }
 }
 
 #[test]
@@ -238,6 +262,7 @@ fn rad1o_has_no_antenna_power_and_refused_gain_is_an_error() {
     let cfg = RxConfig::from_args(&Args::parse("bias=on,gain=30"), 2e6).unwrap();
     let mut s = HackRfSource::start(dev, Box::new(ChanStream(rx)), "HackRF x".into(), cfg).unwrap();
     assert!(find(&log_of(&log), req::ANTENNA_ENABLE).is_empty());
+    assert!(!s.controls().bias_tee);
     assert!(matches!(s.set_bias_tee(true), Err(Error::Unsupported(_))));
     drop(s);
     let (mut dev, _log) = fake(2);

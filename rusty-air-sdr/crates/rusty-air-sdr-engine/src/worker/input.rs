@@ -6,6 +6,50 @@
 
 use super::*;
 
+/// Own the open handle from the moment the driver returns it. Even a
+/// rejected sample rate or a panic during setup must release antenna power.
+/// Device arguments can enable either output without a UI command.
+pub(super) struct OpenSource(pub(super) Box<dyn Source>);
+
+impl std::ops::Deref for OpenSource {
+    type Target = Box<dyn Source>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for OpenSource {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl Drop for OpenSource {
+    fn drop(&mut self) {
+        // A disconnected or faulty driver must not prevent the other
+        // switch from being turned off, even while unwinding.
+        fn off(label: &str, action: impl FnOnce() -> Result<()>) {
+            match catch_unwind(AssertUnwindSafe(action)) {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => log::warn!("could not switch off {label} on close: {e}"),
+                Err(_) => log::warn!("driver panicked switching off {label} on close"),
+            }
+        }
+        off("antenna power", || {
+            if self.0.controls().bias_tee {
+                self.0.set_bias_tee(false)?;
+            }
+            Ok(())
+        });
+        off("RF amplifier", || {
+            if self.0.controls().amp {
+                self.0.set_amp(false)?;
+            }
+            Ok(())
+        });
+    }
+}
+
 impl Worker {
     pub(super) fn close_source(&mut self) {
         self.end_calls();

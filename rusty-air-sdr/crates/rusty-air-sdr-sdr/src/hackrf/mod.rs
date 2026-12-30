@@ -157,6 +157,16 @@ pub mod proto {
         out_req(c, "set amplifier", req::AMP_ENABLE, u16::from(on), 0, &[])
     }
 
+    // Also used if setup fails before there is a source or sweep to drop.
+    // A failed USB request must not prevent the remaining shutdown requests.
+    pub(super) fn stop_rx(c: &mut dyn Control, bias_on: bool) {
+        if bias_on {
+            let _ = set_antenna_power(c, false);
+        }
+        let _ = set_amp(c, false);
+        let _ = set_mode(c, MODE_OFF);
+    }
+
     pub fn set_antenna_power(c: &mut dyn Control, on: bool) -> Result<()> {
         out_req(
             c,

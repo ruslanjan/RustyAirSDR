@@ -165,7 +165,7 @@ pub(crate) struct Worker {
     /// The user wants the engine to run.
     running: bool,
     finished: bool,
-    source: Option<Box<dyn Source>>,
+    source: Option<input::OpenSource>,
     retry_at: Option<Instant>,
     backoff: Duration,
     error: Option<String>,

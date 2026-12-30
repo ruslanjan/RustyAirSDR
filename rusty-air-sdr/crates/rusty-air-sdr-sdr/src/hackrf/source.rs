@@ -196,25 +196,22 @@ impl HackRfSource {
             cfg.filter.unwrap_or_else(|| auto_filter_hz(cfg.rate, 0.0)),
         )?;
         let center = proto::set_freq(c, ppm_corrected(cfg.center, cfg.ppm))? as f64;
-        proto::set_gains(c, gain)?;
         let bias_on = cfg.bias && board_has_bias_tee(board);
-        if bias_on {
-            proto::set_antenna_power(c, true)?;
-        }
-        if let Err(e) = proto::set_mode(c, MODE_RX) {
+        let reader = (|| {
+            proto::set_gains(c, gain)?;
             if bias_on {
-                let _ = proto::set_antenna_power(c, false);
+                proto::set_antenna_power(c, true)?;
             }
-            return Err(e);
-        }
-        let feed = Feed::new(name, feed::DEFAULT_QUEUE);
-        let reader = Reader::bytes(
-            feed,
-            "rusty-air-sdr-hackrf",
-            stream,
-            feed::cs8_converter(),
-            Duration::from_secs(3),
-        )?;
+            proto::set_mode(c, MODE_RX)?;
+            Reader::bytes(
+                Feed::new(name, feed::DEFAULT_QUEUE),
+                "rusty-air-sdr-hackrf",
+                stream,
+                feed::cs8_converter(),
+                Duration::from_secs(3),
+            )
+        })()
+        .inspect_err(|_| proto::stop_rx(c, bias_on))?;
         let center = if cfg.ppm == 0.0 { center } else { cfg.center };
         Ok(HackRfSource {
             ctl: Arc::new(Mutex::new(ctl)),

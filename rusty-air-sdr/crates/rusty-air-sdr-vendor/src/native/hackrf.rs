@@ -302,6 +302,8 @@ impl Device {
 
     /// Antenna power on the ANT port (One and Pro).
     pub fn set_bias_tee(&mut self, on: bool) -> Result<(), String> {
+        // Even a failed enable request may have reached the radio.
+        self.bias |= on;
         // SAFETY: an open handle
         let rc = unsafe { (self.api.set_antenna_enable)(self.dev.0, u8::from(on)) };
         self.check("antenna power", rc)?;
@@ -348,13 +350,14 @@ impl Drop for Device {
             let j = job;
             // SAFETY: an open handle; after stop_rx no callback runs
             unsafe {
+                // Release power even if startup failed or stop_rx stalls.
+                (j.api.set_amp_enable)(j.dev.0, 0);
+                if j.bias {
+                    (j.api.set_antenna_enable)(j.dev.0, 0);
+                }
                 if let Some(ctx) = j.ctx {
                     (j.api.stop_rx)(j.dev.0);
                     drop(Box::from_raw(ctx.0));
-                }
-                if j.bias {
-                    // antenna power never stays on after the app lets go
-                    (j.api.set_antenna_enable)(j.dev.0, 0);
                 }
                 let _g = OPEN_CLOSE.lock().unwrap_or_else(|e| e.into_inner());
                 (j.api.close)(j.dev.0);

@@ -453,6 +453,7 @@ impl Source for SoapySource {
             bias_tee: self.bias_key.is_some(),
             ppm: self.has_ppm,
             amp: self.amp.is_some(),
+            amp_on: self.amp_on,
             fm_notch: self.notch[0].is_some(),
             dab_notch: self.notch[1].is_some(),
             ..Default::default()
@@ -467,7 +468,7 @@ impl Source for SoapySource {
         self.set_notches([r.fm_notch, r.dab_notch])
     }
 
-    /// Only the user's own switch calls this.
+    /// User choice while open, switched off on release.
     fn set_amp(&mut self, on: bool) -> Result<()> {
         self.set_amp_elem(on)
     }

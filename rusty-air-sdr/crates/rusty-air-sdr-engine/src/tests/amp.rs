@@ -49,6 +49,9 @@ impl Source for AmpSource {
             .lock()
             .unwrap()
             .push(format!("{} bias {on}", self.name));
+        if !on && self.name == "broken" {
+            return Err(Error::Device("bias command failed".into()));
+        }
         Ok(())
     }
     fn read(&mut self, out: &mut [Complex32]) -> Result<usize> {
@@ -84,9 +87,14 @@ fn logged(calls: &Arc<Mutex<Vec<String>>>) -> (crate::worker::Factories, Arc<Cou
             SourceKind::Device { driver, .. } => driver.clone(),
             _ => "test".into(),
         };
+        let mut source = tone_src(0.0);
+        if name == "bad-rate" {
+            source.rate = 0.0;
+        }
+        source.fail_read = name == "read-error";
         Ok(Box::new(AmpSource {
             inner: FakeSource {
-                c: tone_src(0.0),
+                c: source,
                 n: 0,
                 center: 100e6,
             },
@@ -115,7 +123,7 @@ fn the_amp_stays_off_on_another_radio() {
     wait_for(&e, 5.0, |s| {
         counts.opens.load(Ordering::SeqCst) > opens && amp_on(s) == Some(true)
     });
-    assert_eq!(*calls.lock().unwrap(), ["hackrf true", "hackrf true"]);
+    assert_eq!(*calls.lock().unwrap(), ["hackrf true", "hackrf bias false", "hackrf false", "hackrf true"]);
     // another radio: its amp is never switched on, though no "off" came
     let opens = counts.opens.load(Ordering::SeqCst);
     assert!(e.send(Command::SetSource(device("airspyhf"))));
@@ -130,7 +138,10 @@ fn the_amp_stays_off_on_another_radio() {
         counts.opens.load(Ordering::SeqCst) > opens && s.source == "hackrf" && amp_on(s).is_some()
     });
     assert_eq!(amp_on(&e.snapshot()), Some(false));
-    assert_eq!(*calls.lock().unwrap(), ["hackrf true", "hackrf true"]);
+    assert_eq!(*calls.lock().unwrap(), [
+        "hackrf true", "hackrf bias false", "hackrf false", "hackrf true",
+        "hackrf bias false", "hackrf false", "airspyhf bias false", "airspyhf false",
+    ]);
 }
 
 #[test]
@@ -172,8 +183,57 @@ fn antenna_power_stays_off_on_another_radio() {
     std::thread::sleep(Duration::from_millis(50));
     assert_eq!(
         *calls.lock().unwrap(),
-        ["rtlsdr bias true", "rtlsdr bias true"]
+        [
+            "rtlsdr bias true", "rtlsdr bias false", "rtlsdr false", "rtlsdr bias true",
+            "rtlsdr bias false", "rtlsdr false", "hackrf bias false", "hackrf false",
+        ]
     );
+}
+
+#[test]
+fn stop_powers_down_before_idle_and_shutdown_repeats_it_after_restart() {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let (f, _) = logged(&calls);
+    let mut c = cfg(ModeId("ais"), 0.0, false);
+    c.source = device("radio");
+    let e = Engine::spawn_with(c, true, f);
+    wait_for(&e, 5.0, |s| amp_on(s) == Some(false));
+    assert!(e.send(Command::SetBiasTee(true)));
+    assert!(e.send(Command::SetAmp(true)));
+    wait_for(&e, 5.0, |s| amp_on(s) == Some(true));
+    assert!(e.send(Command::Stop));
+    wait_idle(&e);
+    let cycle = ["radio bias true", "radio true", "radio bias false", "radio false"];
+    assert_eq!(*calls.lock().unwrap(), cycle);
+    assert!(e.send(Command::Start));
+    wait_for(&e, 5.0, |s| amp_on(s) == Some(true));
+    drop(e);
+    assert_eq!(*calls.lock().unwrap(), cycle.repeat(2));
+}
+
+#[test]
+fn bias_failure_does_not_skip_amp_shutdown_without_ui_commands() {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let (f, _) = logged(&calls);
+    let mut c = cfg(ModeId("ais"), 0.0, false);
+    c.source = device("broken");
+    let e = Engine::spawn_with(c, true, f);
+    wait_for(&e, 5.0, |s| s.source == "broken" && s.controls.is_some());
+    drop(e);
+    assert_eq!(*calls.lock().unwrap(), ["broken bias false", "broken false"]);
+}
+
+#[test]
+fn release_power_on_rejected_open_and_before_reconnecting() {
+    for name in ["bad-rate", "read-error"] {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let (f, _) = logged(&calls);
+        let mut c = cfg(ModeId("ais"), 0.0, false);
+        c.source = device(name);
+        let e = Engine::spawn_with(c, true, f);
+        wait_for(&e, 5.0, |s| s.error.is_some() && s.controls.is_none());
+        assert_eq!(*calls.lock().unwrap(), [format!("{name} bias false"), format!("{name} false")]);
+    }
 }
 
 /// The IQ recorder fixes its format by the bits of the radio, also when it starts before the radio.

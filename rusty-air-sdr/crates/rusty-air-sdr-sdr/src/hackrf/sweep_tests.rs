@@ -2,8 +2,8 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 use super::*;
-use crate::hackrf::tests::FakeHackRf;
-use crate::usb::fake::{ChanStream, Log};
+use crate::hackrf::tests::fake;
+use crate::usb::fake::ChanStream;
 
 fn block(start_hz: u64, i: i8, q: i8) -> Vec<u8> {
     let mut b = vec![0u8; SWEEP_BLOCK_BYTES];
@@ -50,12 +50,7 @@ fn the_parser_finds_blocks_across_calls_and_after_garbage() {
 
 #[test]
 fn start_sends_the_sweep_requests_and_gives_blocks() {
-    let log = Log::default();
-    let ctl = Box::new(FakeHackRf {
-        log: log.clone(),
-        board: 2,
-        refuse_gain: false,
-    });
+    let (ctl, log) = fake(2);
     let (tx, rx) = std::sync::mpsc::channel();
     let c = SweepConfig::linear(
         1,
@@ -63,7 +58,7 @@ fn start_sends_the_sweep_requests_and_gives_blocks() {
         GainSetting {
             lna: 16,
             vga: 20,
-            amp: false,
+            amp: true,
         },
     );
     let sw = HackRfSweep::start(ctl, Box::new(ChanStream(rx)), &c).unwrap();
@@ -90,6 +85,8 @@ fn start_sends_the_sweep_requests_and_gives_blocks() {
     assert!(sw.next(Duration::from_secs(2)).is_err());
     drop(sw);
     let l = lock(&log);
+    let amp: Vec<_> = l.iter().filter(|r| r.request == req::AMP_ENABLE).map(|r| r.value).collect();
+    assert_eq!(amp, [1, 0]);
     assert_eq!(
         l.last().map(|r| (r.request, r.value)),
         Some((req::SET_TRANSCEIVER_MODE, MODE_OFF))
@@ -97,15 +94,23 @@ fn start_sends_the_sweep_requests_and_gives_blocks() {
 }
 
 #[test]
+fn failed_sweep_start_releases_the_amp() {
+    let (mut ctl, log) = fake(2);
+    ctl.refuse_rx = true;
+    let (_tx, rx) = std::sync::mpsc::channel();
+    let c = SweepConfig::linear(1, 31, gain_for_total(40, true));
+    assert!(HackRfSweep::start(ctl, Box::new(ChanStream(rx)), &c).is_err());
+    let l = lock(&log);
+    let amp: Vec<_> = l.iter().filter(|r| r.request == req::AMP_ENABLE).map(|r| r.value).collect();
+    assert_eq!(amp, [1, 0]);
+}
+
+#[test]
 fn bad_settings_are_refused() {
-    let mut f = FakeHackRf {
-        log: Log::default(),
-        board: 2,
-        refuse_gain: false,
-    };
+    let (mut f, _) = fake(2);
     let mut c = SweepConfig::linear(100, 50, gain_for_total(40, false));
-    assert!(init_sweep(&mut f, &c).is_err());
+    assert!(init_sweep(f.as_mut(), &c).is_err());
     c.hi_mhz = 200;
     c.bytes_per_step = 1000;
-    assert!(init_sweep(&mut f, &c).is_err());
+    assert!(init_sweep(f.as_mut(), &c).is_err());
 }

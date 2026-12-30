@@ -209,7 +209,8 @@ impl Worker {
         let opened =
             guarded(mode, || open(&self.kind, &req)).unwrap_or_else(|e| Err(Error::Unsupported(e)));
         match opened {
-            Ok(mut s) => {
+            Ok(s) => {
+                let mut s = input::OpenSource(s);
                 self.asked_rate = req.rate;
                 if let Err(e) = s.apply_radio_settings(&self.radio) {
                     self.error = Some(format!("radio settings: {e}"));

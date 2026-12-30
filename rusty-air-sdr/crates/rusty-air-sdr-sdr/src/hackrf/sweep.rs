@@ -187,9 +187,10 @@ impl HackRfSweep {
         let k = ctl.as_mut();
         proto::set_rate(k, SWEEP_RATE_HZ)?;
         proto::set_filter(k, filter_below(c.filter_hz))?;
-        proto::set_gains(k, c.gain)?;
-        init_sweep(k, c)?;
-        proto::set_mode(k, MODE_RX_SWEEP)?;
+        proto::set_gains(k, c.gain)
+            .and_then(|_| init_sweep(k, c))
+            .and_then(|_| proto::set_mode(k, MODE_RX_SWEEP))
+            .inspect_err(|_| proto::stop_rx(k, false))?;
         let (tx, rx) = mpsc::sync_channel(QUEUE);
         let stop = Arc::new(AtomicBool::new(false));
         let dropped = Arc::new(AtomicU64::new(0));
@@ -220,6 +221,7 @@ impl HackRfSweep {
                     }
                 }
             })
+            .inspect_err(|_| proto::stop_rx(k, false))
             .map_err(|e| Error::Device(format!("HackRF: sweep thread: {e}")))?;
         Ok(HackRfSweep {
             ctl,
@@ -260,7 +262,7 @@ impl HackRfSweep {
 impl Drop for HackRfSweep {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
-        let _ = proto::set_mode(self.ctl.as_mut(), MODE_OFF);
+        proto::stop_rx(self.ctl.as_mut(), false);
         // the reader waits at most about 100 ms for a block
         while let Ok(Some(_)) = self.next(Duration::ZERO) {}
         if let Some(t) = self.thread.take() {

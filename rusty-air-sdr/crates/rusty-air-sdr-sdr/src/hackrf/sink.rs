@@ -91,6 +91,7 @@ impl Source for HackRfSource {
 
     fn controls(&self) -> rusty_air_sdr_core::SourceControls {
         rusty_air_sdr_core::SourceControls {
+            bias_tee: board_has_bias_tee(self.board),
             amp: true,
             amp_on: self.cfg.amp,
             bits: 8,
@@ -100,6 +101,10 @@ impl Source for HackRfSource {
 
     fn set_amp(&mut self, on: bool) -> Result<()> {
         HackRfSource::set_amp(self, on)
+    }
+
+    fn set_bias_tee(&mut self, on: bool) -> Result<()> {
+        HackRfSource::set_bias_tee(self, on)
     }
 
     fn describe(&self) -> String {
@@ -119,11 +124,7 @@ impl Drop for HackRfSource {
     fn drop(&mut self) {
         self.reader.stop();
         let mut c = lock(&self.ctl);
-        let _ = proto::set_mode(c.as_mut(), MODE_OFF);
-        if self.bias_on {
-            // antenna power never stays on after RustyAirSDR stops using the radio
-            let _ = proto::set_antenna_power(c.as_mut(), false);
-        }
+        proto::stop_rx(c.as_mut(), self.bias_on);
     }
 }
 

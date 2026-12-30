@@ -205,7 +205,7 @@ impl Source for AirspyHfLibSource {
         }
     }
 
-    /// The preamp (+6 dB). Only the user's own switch calls this.
+    /// The preamp (+6 dB). Only the user's own switch enables it.
     fn set_amp(&mut self, on: bool) -> Result<()> {
         self.dev.set_preamp(on).map_err(dev)?;
         self.cfg.preamp = on;

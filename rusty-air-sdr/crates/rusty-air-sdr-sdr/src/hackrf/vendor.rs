@@ -257,11 +257,16 @@ impl Source for HackRfLibSource {
 
     fn controls(&self) -> rusty_air_sdr_core::SourceControls {
         rusty_air_sdr_core::SourceControls {
+            bias_tee: board_has_bias_tee(self.board),
             amp: true,
             amp_on: self.cfg.amp,
             bits: 8,
             ..Default::default()
         }
+    }
+
+    fn set_bias_tee(&mut self, on: bool) -> Result<()> {
+        HackRfLibSource::set_bias_tee(self, on)
     }
 
     fn set_amp(&mut self, on: bool) -> Result<()> {

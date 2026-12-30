@@ -45,6 +45,71 @@ fn search() -> Search {
 }
 
 #[test]
+fn nxdn_voice_follow_stays_available_after_a_traffic_beacon() {
+    use rusty_air_sdr_core::Decode;
+    let mut p = search();
+    let mode = ModeId("nxdn");
+    let snap = Snapshot { running: true, mode: Some(mode), center: 0.0, sample_rate: 192_000.0, ..Default::default() };
+    let station = Station::default();
+    let beacon = |cac| Decode::new(mode, "site").field("type", "site").field("control_carrier", cac);
+    for cac in [false, true] {
+        let mut req = Requests::default();
+        p.tick(&mut PanelCtx {
+            snapshot: &snap, new_decodes: &[beacon(cac)], new_text: &[], mode, center: 0.0, offset: 0.0,
+            station: &station, identify: None, identify_all: None, whole_span: true,
+            follow_calls: true, source: None, new_memories: &[], muted: false, requests: &mut req,
+        });
+        assert_eq!(p.on_control_channel(p.started.elapsed().as_secs_f64()), cac);
+        assert_eq!(p.follower.cfg.near_hz, 2_500.0);
+    }
+}
+
+#[test]
+fn whole_span_follows_nxdn_voice_without_a_grant() {
+    use rusty_air_sdr_core::Complex32;
+    use rusty_air_sdr_dsp::{Mixer, Resampler};
+    use rusty_air_sdr_engine::{Tap, TapCtx, TapEvent, Tuning};
+    use std::time::Duration;
+
+    let mode = ModeId("nxdn");
+    let Some(mut generator) = registry::generator(mode) else { return };
+    let channel_rate = registry::info(mode).unwrap().sample_rate;
+    let mut p = search();
+    let center = 146_000_000.0;
+    let rate = 192_000.0;
+    let snap = Snapshot { running: true, mode: Some(mode), center, sample_rate: rate, ..Default::default() };
+    let station = Station::default();
+    let mut req = Requests::default();
+    let mut cx = PanelCtx {
+        snapshot: &snap, new_decodes: &[], new_text: &[], mode, center, offset: 0.0,
+        station: &station, identify: None, identify_all: None, whole_span: true,
+        follow_calls: true, source: None, new_memories: &[], muted: false, requests: &mut req,
+    };
+    p.tick(&mut cx);
+    let mut tap = p.wide.tap();
+    let tuning = Tuning { mode, center, offset: 0.0, source_rate: rate, channel_rate, dc_shift: 0.0 };
+    let mut ctx = TapCtx::default();
+    let mut signal = vec![Complex32::default(); (channel_rate * 4.0) as usize];
+    generator.generate(&mut signal);
+    let (mut base, mut span) = (Vec::new(), Vec::new());
+    Resampler::new(channel_rate, rate).process(&signal, &mut base);
+    // A channel halfway between two 12.5 kHz grid points.
+    Mixer::new(rate, 31_250.0).process(&base, &mut span);
+    for batch in span.chunks(49_152) {
+        for samples in batch.chunks(8192) {
+            tap.event(&TapEvent::Iq { samples, tuning: &tuning }, &mut ctx);
+        }
+        assert!(p.wide.wait_idle(Duration::from_secs(30)));
+        p.tick(&mut cx);
+        if cx.requests.follow {
+            assert_eq!(cx.requests.offset, Some(31_250.0));
+            return;
+        }
+    }
+    panic!("the NXDN call did not move the dial");
+}
+
+#[test]
 fn follow_lsb_from_a_live_span_requests_the_dial_not_the_audio_peak() {
     use rusty_air_sdr_core::Complex32;
     use rusty_air_sdr_engine::{Tap, TapCtx, TapEvent, Tuning};

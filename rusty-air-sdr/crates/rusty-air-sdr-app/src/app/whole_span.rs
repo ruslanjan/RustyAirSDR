@@ -47,6 +47,8 @@ impl RustyAirSdrApp {
                 .add_enabled(ok || follows_grants_only(self.s.mode), egui::Button::selectable(self.s.follow_calls, text))
                 .on_hover_text(if follows_analogue(self.s.mode) {
                     "Listen for activity across the capture. Stay through short pauses, then move to the strongest active channel. Noise and data can trigger a move. Sideband tuning is approximate."
+                } else if self.s.mode.0 == "nxdn" {
+                    "Whole span looks for clear NXDN calls across the spectrum. When a control channel announces calls, follow its grants instead. Turn off Whole span to follow only grants from the tuned channel."
                 } else {
                     "Go to each voice call and stay until it ends. On a control channel that grants the calls \
                      (P25, NXDN, DMR Tier III, TETRA, MPT 1327, EDACS, LTR) the receiver stays on it and each \

@@ -41,8 +41,10 @@ pub(super) fn follow(g: &mut Inner, t: &Tuning) -> bool {
         Ok(mut p) => {
             // the radio is tuned dc_shift below the centre: its spike is there
             p.radio = g.radio.tuned_at(-t.dc_shift);
-            g.plan = Some(p);
             g.buf.clear();
+            // Avoid copying large buffers mid-capture or doubling past the cap.
+            g.buf.reserve_exact(p.want);
+            g.plan = Some(p);
             g.state = CaptureState::Collecting(0.0);
             true
         }
@@ -74,7 +76,7 @@ fn plan(job: Job, secs: f64, center: Hz, rate: f64, span: (Hz, Hz)) -> Result<Pl
     let slice = slice_of(&job, rate).map(|(c, out)| (Channelizer::new(rate, out, -c), c));
     let keep_rate = slice.as_ref().map_or(rate, |(ch, _)| ch.out_rate());
     let exact = want_secs * keep_rate;
-    let want = (exact as usize).clamp(MIN_SAMPLES, MAX_SAMPLES);
+    let want = (exact as usize).clamp(MIN_SAMPLES, sample_limit(&job));
     Ok(Plan {
         center,
         rate,
@@ -84,7 +86,7 @@ fn plan(job: Job, secs: f64, center: Hz, rate: f64, span: (Hz, Hz)) -> Result<Pl
         keep_rate,
         want,
         want_secs,
-        capped: exact > MAX_SAMPLES as f64,
+        capped: exact > sample_limit(&job) as f64,
         scratch: Vec::new(),
         radio: RadioInfo::default(),
     })

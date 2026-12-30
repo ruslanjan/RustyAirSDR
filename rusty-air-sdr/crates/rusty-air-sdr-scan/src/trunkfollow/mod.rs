@@ -35,7 +35,7 @@ pub use learn::{ChannelLearner, Learnt};
 pub use radio::{Away, SliceRadio, SliceView};
 
 use crate::trunkpool::{PoolConfig, Proto, TrunkPool};
-use rusty_air_sdr_core::Decode;
+use rusty_air_sdr_core::{Decode, ModeId};
 use rusty_air_sdr_engine::{Command, FIELD_SECOND, Snapshot};
 use std::sync::{Arc, Mutex};
 
@@ -56,19 +56,27 @@ pub struct Follower {
     pub last_learnt: Option<(i64, f64)>,
     /// Grants whose channel has no frequency yet, by channel: how many came.
     pub waiting: std::collections::BTreeMap<i64, u64>,
-    /// Where a DMR Tier III control channel was last heard (an aloha or a grant), and when; `None` for the main
+    /// Where a DMR Tier III or NXDN control channel was last heard, and when; `None` for the main
     /// receiver's own carrier.
     control_seen: Option<(Option<f64>, f64)>,
+    /// Spectrum Follow calls is scoped to the selected mode. The standalone
+    /// Trunking follower can also be used with no mode restriction.
+    follow_mode: Option<ModeId>,
 }
 
-/// The decode is from a DMR Tier III control channel: an aloha or a grant of the standard feature set.
-fn tier3_control(d: &Decode) -> bool {
+/// A DMR Tier III aloha or grant, or a confirmed NXDN control channel.
+/// NXDN traffic channels also send site beacons. Only trust a site message
+/// decoded on the CAC, or a grant (only emitted for CAC assignments).
+pub fn is_control_decode(d: &Decode) -> bool {
     let f = |k: &str| {
         d.fields
             .iter()
             .find(|(n, _)| n == k)
             .map(|(_, v)| v.as_str())
     };
+    if d.mode.0 == "nxdn" {
+        return f("type") == Some("grant") || (f("type") == Some("site") && f("control_carrier") == Some("true"));
+    }
     d.mode.0 == "dmr"
         && f("fid") == Some("0")
         && (f("opcode") == Some("0x19") || f("type") == Some("grant"))
@@ -96,6 +104,19 @@ impl Follower {
             last_learnt: None,
             waiting: Default::default(),
             control_seen: None,
+            follow_mode: None,
+        }
+    }
+
+    /// Changing protocols invalidates both the control frequency and the
+    /// mapping from DMR or NXDN channel numbers to frequencies.
+    pub fn set_follow_mode(&mut self, mode: Option<ModeId>) {
+        if self.follow_mode != mode {
+            self.follow_mode = mode;
+            self.control_seen = None;
+            self.learner.clear();
+            self.last_learnt = None;
+            self.waiting.clear();
         }
     }
 
@@ -116,7 +137,7 @@ impl Follower {
         }
     }
 
-    /// The carrier of the DMR Tier III control channel heard lately: the main receiver's own (its tuned frequency
+    /// The carrier of the DMR Tier III or NXDN control channel heard lately: the main receiver's own (its tuned frequency
     /// `here_hz`) when it hears one, else the one a whole-span receiver hears. None when none was heard for 30 s.
     pub fn control_carrier(&self, now: f64, here_hz: f64) -> Option<f64> {
         let (hz, t) = self.control_seen?;
@@ -147,7 +168,9 @@ impl Follower {
             self.pool.tick(now);
         }
         for d in decodes {
-            if !is_trunk_mode(d.mode.0) {
+            if !is_trunk_mode(d.mode.0) || self.follow_mode.is_some_and(|m| {
+                (matches!(m.0, "nxdn" | "dmr") || matches!(d.mode.0, "nxdn" | "dmr")) && d.mode != m
+            }) {
                 continue;
             }
             self.pool.on_control_seen(now);
@@ -161,7 +184,7 @@ impl Follower {
                 self.last_learnt = Some(l);
                 self.waiting.remove(&l.0);
             }
-            if tier3_control(d) {
+            if is_control_decode(d) {
                 let wide = d
                     .fields
                     .iter()
@@ -245,6 +268,7 @@ impl Follower {
     /// Stop following: the call ends and the second mode goes off (and the
     /// capture goes back to the control channel). The call log stays.
     pub fn stop(&mut self, now: f64) -> Vec<Command> {
+        self.control_seen = None;
         self.pool.end_all("follower off", now);
         self.pool.tick(now);
         radio::take_commands(&self.view)

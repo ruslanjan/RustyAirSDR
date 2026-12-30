@@ -32,8 +32,17 @@ mod run;
 use collect::{deadline, end_early, fail, finish, follow};
 use run::run;
 
-/// Most samples one capture keeps (32 MB): the memory budget.
+/// Usual limit of one capture (32 MiB). On 64-bit desktops give a
+/// whole-span survey room for two seconds of a 6 MS/s radio (96 MiB).
 pub const MAX_SAMPLES: usize = 4 << 20;
+
+fn sample_limit(job: &Job) -> usize {
+    if cfg!(all(target_pointer_width = "64", not(target_os = "android"))) && matches!(job, Job::All { .. }) {
+        12 << 20
+    } else {
+        MAX_SAMPLES
+    }
+}
 
 /// Fewest samples the identifier works on.
 const MIN_SAMPLES: usize = 4096;
@@ -144,7 +153,7 @@ impl Failure {
 /// Why a capture is shorter than asked.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Cut {
-    /// The memory budget ([`MAX_SAMPLES`]) of a whole-span capture.
+    /// The memory budget of a whole-span capture.
     Memory,
     /// The file ended (more than half was there).
     EndOfInput,
@@ -210,10 +219,12 @@ impl Default for CaptureResult {
 
 /// How long a job will capture at a rate: (seconds asked, seconds it
 /// gets, the rate it keeps). One signal is cut out of the span while
-/// collecting; the whole span is held to [`MAX_SAMPLES`].
+/// collecting. The whole span is capped by the platform memory budget.
 pub fn plan_seconds(job: &Job, seconds: f64, rate: f64) -> (f64, f64, f64) {
     let want = if seconds > 0.0 && seconds.is_finite() {
         seconds
+    } else if sample_limit(job) > MAX_SAMPLES {
+        2.0
     } else {
         sigid::capture_seconds(rate)
     };
@@ -221,7 +232,7 @@ pub fn plan_seconds(job: &Job, seconds: f64, rate: f64) -> (f64, f64, f64) {
     if !(keep > 0.0) {
         return (want, 0.0, keep);
     }
-    let n = ((want * keep) as usize).clamp(MIN_SAMPLES, MAX_SAMPLES);
+    let n = ((want * keep) as usize).clamp(MIN_SAMPLES, sample_limit(job));
     (want, n as f64 / keep, keep)
 }
 

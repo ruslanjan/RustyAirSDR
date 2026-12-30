@@ -147,7 +147,7 @@ impl Identifier {
             let mut ask = None;
             if ui
                 .add_enabled(run, egui::Button::new("Identify all signals"))
-                .on_hover_text("Every signal of the capture once, each with its name and how sure (the Identify all button beside the spectrum)")
+                .on_hover_text("Scan once and try matching decoders on up to 12 strong signals. A frame count shows which signals decoded.")
                 .on_disabled_hover_text(STOPPED)
                 .clicked()
             {
@@ -189,7 +189,7 @@ impl Identifier {
                     .max_decimals(2)
                     .custom_formatter(|v, _| if v <= 0.0 { "auto".into() } else { format!("{v:.2}") }),
             )
-            .on_hover_text("How long to collect samples; auto: 2 s at low rates, less at high rates");
+            .on_hover_text("How long to collect samples. Auto adjusts to the sample rate and available capture memory.");
         });
         let snap = cx.snapshot;
         if snap.sample_rate > 0.0 {
@@ -210,7 +210,7 @@ impl Identifier {
             .map_or(0.0, |a| a.at.elapsed().as_secs_f64());
         match self.cap.state() {
             CaptureState::Idle => {
-                ui.label("Identify all lists every signal of the capture; Identify names the tuned one. Pick (beside the spectrum) names the signal you click.");
+                ui.label("Identify all tries matching decoders on up to 12 strong signals. Use Identify tuned for a weak signal or Pick to click one on the spectrum. For short bursts, use Monitor continuously in Wide search.");
                 if !cx.snapshot.running {
                     ui.weak(STOPPED);
                 }

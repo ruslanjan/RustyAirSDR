@@ -3,6 +3,19 @@
 
 use super::*;
 
+impl From<&Signature> for Candidate {
+    fn from(s: &Signature) -> Self {
+        Self {
+            name: s.k.name.to_owned(),
+            mode: s.mode,
+            family: s.k.family.to_owned(),
+            why: s.k.note.to_owned(),
+            source: s.k.source,
+            ..Self::default()
+        }
+    }
+}
+
 /// The scores of the rows of the table against the features in `res.f`; the
 /// rows that score 20 or more go into `res.cands`.
 pub(super) fn score(
@@ -23,14 +36,7 @@ pub(super) fn score(
         if k.sync == Sync::Ros || (k.sync == Sync::Ssb && !ssb_ok) {
             continue;
         }
-        let mut c = Candidate {
-            name: k.name.to_owned(),
-            mode: s.mode,
-            family: k.family.to_owned(),
-            why: k.note.to_owned(),
-            source: k.source,
-            ..Candidate::default()
-        };
+        let mut c = Candidate::from(s);
         if k.source == 2 {
             if !at_usual(s) || res.cands.iter().any(|c| c.mode == s.mode) {
                 continue;

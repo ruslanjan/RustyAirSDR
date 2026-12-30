@@ -54,6 +54,13 @@ For amateur voice, start with **LSB** on 40 or 80 m, or **USB** on 20 m. In the 
 
 When you stop reception, change radios or close the app, RustyAirSDR asks the driver to turn off antenna power (bias tee) and the RF amplifier before releasing the radio. Restarting reception on the same radio restores your choices. If a device disconnects or the driver fails, the app cannot confirm that power is off.
 
+## Finding digital voice calls
+
+1. While receiving, click **Identify all** to check up to 12 strong signals in one capture. The app tries up to eight matching decoders per signal. Look for a frame count. A short burst can look like FM or fall between captures. Use **Identify tuned** for a weak signal, or **Wide search → Monitor continuously** to watch for new ones.
+2. Once you know the mode is **NXDN**, choose it and turn on **Follow calls**. This starts **Whole span** and looks for clear voice across the captured frequencies. A site announcement alone leaves the dial where it is.
+3. For a trunked system, check **Decodes** for a voice assignment (`VCALL_ASSGN`) or a site with `control_carrier=true`. The receiver can find that control channel within the span and follow its grants. **Scan → Trunking follower** shows the calls and channel numbers. If a grant gives only a number, the receiver may need to hear the matching voice channel before it can follow a later grant. To follow grants on the tuned channel only, turn off **Whole span**.
+4. In **Calls**, use **Play** to hear a finished call while its audio is still buffered. **Stop** returns to live sound. Use **Save** to keep the audio on disk. A call heard only as metadata has no audio to replay. NXDN speech needs the [AMBE+2 codec](docs/CODECS.md).
+
 ## Android and small screens
 
 The same program runs on Android, with a phone layout (tabs at the bottom, touch gestures on the spectrum) and USB radios

@@ -55,6 +55,7 @@ struct Call {
     baud: u32,
     start_s: f64,
     voice: u32,
+    last_voice: u64,
     late: bool,
     /// The "starts" decode was given (once an address of the call is known).
     told: bool,
@@ -263,6 +264,7 @@ impl NxdnRx {
                     baud,
                     start_s: self.now(),
                     voice: 0,
+                    last_voice: 0,
                     late: from_sacch,
                     told: false,
                 });
@@ -343,6 +345,7 @@ impl NxdnRx {
                 .field("location", format!("{:06X}", m.location))
                 .field("system", (m.location >> 10) & 0xFFF)
                 .field("site", m.location & 0x3FF)
+                .field("control_carrier", cac)
                 .field("ran", ran)
                 .field("service", format!("{:04X}", m.service));
                 if m.typ == msg::SITE_INFO {
@@ -421,6 +424,13 @@ fn bits_i32(b: &[u8]) -> i32 {
 impl Receiver for NxdnRx {
     fn mode(&self) -> rusty_air_sdr_core::ModeId {
         ID
+    }
+    fn voice_active(&self) -> bool {
+        // Require a decoded call and recent clear voice frames. A site beacon
+        // or a control-channel grant on its own must never move the dial.
+        self.call.as_ref().is_some_and(|c| {
+            c.told && c.cipher == 0 && c.voice >= 4 && self.n.saturating_sub(c.last_voice) < 24_000
+        })
     }
     fn process(&mut self, iq: &[Complex32], out: &mut RxOutput) {
         for &x in iq {

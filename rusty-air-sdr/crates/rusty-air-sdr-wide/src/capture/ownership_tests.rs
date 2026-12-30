@@ -264,7 +264,7 @@ fn a_retune_keeps_the_frequency_or_ends_the_request() {
 
 #[test]
 fn one_signal_gets_its_seconds_at_a_wide_rate() {
-    // 10 MS/s: the whole span holds 0.42 s; one narrow signal gets all 2 s
+    // 10 MS/s: the whole span hits its budget, one narrow signal gets all 2 s.
     let (want, got, keep) = plan_seconds(
         &Job::At {
             hz: 1e6,
@@ -276,10 +276,15 @@ fn one_signal_gets_its_seconds_at_a_wide_rate() {
     assert_eq!(want, 2.0);
     assert!((got - 2.0).abs() < 1e-3 && keep < 1e6, "{got} {keep}");
     let (_, got, keep) = plan_seconds(&Job::All { max_n: 12 }, 2.0, 10e6);
-    assert!((got - MAX_SAMPLES as f64 / 10e6).abs() < 1e-6 && keep == 10e6);
-    // automatic seconds
-    let (want, _, _) = plan_seconds(&Job::All { max_n: 12 }, 0.0, 2.4e6);
-    assert!((want - sigid::capture_seconds(2.4e6)).abs() < 1e-9);
+    let all = Job::All { max_n: 12 };
+    assert!((got - sample_limit(&all) as f64 / 10e6).abs() < 1e-6 && keep == 10e6);
+    let automatic = plan_seconds(&all, 0.0, 6e6);
+    if cfg!(all(target_pointer_width = "64", not(target_os = "android"))) {
+        assert_eq!(automatic, (2.0, 2.0, 6e6));
+    } else {
+        assert_eq!(automatic.0, sigid::capture_seconds(6e6));
+    }
+    assert_eq!(plan_seconds(&all, 0.5, 6e6), (0.5, 0.5, 6e6));
 }
 
 #[test]
@@ -310,7 +315,7 @@ fn the_slice_names_tetra_as_the_whole_span_does_whatever_the_block_size() {
             r.slice_rate.is_some_and(|s| s < rate / 2.0),
             "a slice is kept"
         );
-        // 1.9 s: more than the 4 Mi samples (1.75 s) of the whole span
+        // The slice gets the requested duration even on a phone.
         assert!((r.secs - 1.9).abs() < 0.01, "{block}: {} s", r.secs);
         let (reg, res) = &r.found[0];
         assert_eq!(

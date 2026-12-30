@@ -213,7 +213,11 @@ impl Auto {
         let speech = speech_offset(&self.cfg.force);
         CarrierCfg {
             // Put the detector cells on the speech, not the suppressed carrier.
-            step_hz: if speech != 0.0 { self.cfg.step_hz.min(3000.0) } else { self.cfg.step_hz },
+            step_hz: match self.cfg.force.as_str() {
+                "nxdn" => self.cfg.step_hz.min(6_250.0),
+                _ if speech != 0.0 => self.cfg.step_hz.min(3000.0),
+                _ => self.cfg.step_hz,
+            },
             grid_origin_hz: speech,
             reject_tones: speech != 0.0,
             on_db: self.cfg.on_db,
@@ -472,13 +476,19 @@ impl Auto {
             // varies as the operator speaks, but the receiver should stay put.
             let speech = speech_offset(mode.0);
             e.dial = (speech != 0.0).then(|| ((abs - speech) / 500.0).round() * 500.0);
-            let abs = e.dial.unwrap_or(abs);
+            if mode.0 == "nxdn" {
+                // A 6.25 kHz channel can end in 50 Hz. Keep that precision
+                // when the measured carrier is close to the channel grid.
+                let channel = (abs / 6_250.0).round() * 6_250.0;
+                e.dial = ((abs - channel).abs() <= 500.0).then_some(channel);
+            }
+            let abs = e.dial.unwrap_or_else(|| (abs / 100.0).round() * 100.0);
             let name = format!(
                 "auto {} {:.4} MHz",
                 rusty_air_sdr_modes::registry::name(mode),
                 abs / 1e6
             );
-            let mut spec = ChannelSpec::new(mode, (abs / 100.0).round() * 100.0).named(&name);
+            let mut spec = ChannelSpec::new(mode, abs).named(&name);
             if e.manual {
                 spec.name = format!("{name} (by hand)");
             }

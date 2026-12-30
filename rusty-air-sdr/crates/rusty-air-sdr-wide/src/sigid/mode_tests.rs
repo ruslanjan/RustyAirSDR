@@ -211,6 +211,35 @@ fn the_decoder_proves_it() {
     assert!(r.cands.is_empty());
 }
 
+/// A short burst can look like ordinary narrow FM without a symbol clock.
+/// Its digital receiver still gets a chance even when it did not score.
+#[test]
+fn nxdn_can_prove_a_burst_measured_as_fm() {
+    let (x, fs, _) = of_mode("nxdn", 2.0, 0.001);
+    let mut r = IdResult {
+        f: Features {
+            valid: true,
+            rf_hz: 146e6,
+            obw_hz: 3200.0,
+            module: Mod::Fm,
+            bursts: 1,
+            ..Features::default()
+        },
+        cands: vec![Candidate {
+            mode: Some(ModeId("nfm")),
+            score: 80.0,
+            ..Candidate::default()
+        }],
+        ..IdResult::default()
+    };
+    verify(&noise(x.len(), 0.1, 7), fs, &mut r, MAX_TRIES);
+    assert_eq!(r.cands.len(), 1, "unproven modes should stay hidden");
+    verify(&x, fs, &mut r, MAX_TRIES);
+    assert_eq!(r.cands[0].name, "NXDN48", "{}", to_text(&r));
+    assert!(r.cands[0].decodes.is_some_and(|n| n > 0));
+    assert_eq!(r.verdict, Verdict::Likely);
+}
+
 /// A weak GSM cell in a 2 Msps span: one signal of 200 kHz (not the comb
 /// of lines its repeating dummy bursts make) that repeats every GSM frame
 /// and is named GSM. Off the air such a cell read "AM", "QAM" or a dozen

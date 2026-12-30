@@ -55,7 +55,44 @@ pub fn identify_verified(x: &[Complex32], fs: f64, o: &Options, tries: usize) ->
     r
 }
 
-/// Run the decoder of each of the first `tries` candidates that have one
+/// Short bursts often measure as FM without a symbol clock. Reserve up
+/// to half of the normal decoder budget for the closest in-band digital
+/// voice formats, even if their modulation score kept them off the list.
+fn voice_probes(f: &Features) -> Vec<&'static Signature> {
+    if !matches!(f.module, Mod::Fm | Mod::Fsk2 | Mod::Fsk4 | Mod::Gmsk)
+        || !(2e3..=14e3).contains(&f.obw_hz)
+    {
+        return Vec::new();
+    }
+    let mhz = f.rf_hz / 1e6;
+    let mut probes = Vec::new();
+    for s in signatures() {
+        let k = &s.k;
+        if s.mode.is_none()
+            || k.family != "Digital voice"
+            || !matches!(k.module, Mod::Fsk4 | Mod::Gmsk)
+            || !k.bands.chunks_exact(2).any(|b| (b[0]..=b[1]).contains(&mhz))
+        {
+            continue;
+        }
+        let ratio = k
+            .bw
+            .iter()
+            .map(|bw| (bw / f.obw_hz).max(f.obw_hz / bw))
+            .fold(f64::MAX, f64::min);
+        if ratio <= 1.8 {
+            probes.push((ratio, s));
+        }
+    }
+    probes.sort_by(|a, b| a.0.total_cmp(&b.0));
+    probes
+        .into_iter()
+        .take(MAX_TRIES / 2)
+        .map(|(_, s)| s)
+        .collect()
+}
+
+/// Run up to `tries` decoders, starting with the highest scoring candidates,
 /// on `x` (the samples `r` was made from). A candidate whose decoder reads
 /// frames goes to the top with the count in its evidence; the confidences,
 /// the verdict and the headline follow.
@@ -66,17 +103,17 @@ pub fn verify(x: &[Complex32], fs: f64, r: &mut IdResult, tries: usize) {
     let t0 = Instant::now();
     let x = &x[..x.len().min(4 << 20)];
     let mut base: Option<Vec<Complex32>> = None;
-    let mut tried: Vec<(ModeId, usize)> = Vec::new();
+    let mut tried = Vec::new();
     // receivers that report on the mirrored capture too
     let mut unsure: Vec<ModeId> = Vec::new();
     let centre = r.f.centre_hz;
     let rf = r.f.rf_hz;
-    for i in 0..r.cands.len() {
-        let Some(mode) = r.cands[i].mode else {
-            continue;
-        };
-        if let Some(&(_, n)) = tried.iter().find(|t| t.0 == mode) {
-            r.cands[i].decodes = Some(n);
+    let probes = voice_probes(&r.f);
+    let mut modes: Vec<_> = r.cands.iter().filter_map(|c| c.mode).collect();
+    let first = modes.len().min(3);
+    modes.splice(first..first, probes.iter().filter_map(|s| s.mode));
+    for mode in modes {
+        if tried.contains(&mode) || UNCHECKED.contains(&mode.0) {
             continue;
         }
         if tried.len() >= tries.min(MAX_TRIES) || t0.elapsed() > BUDGET {
@@ -95,9 +132,6 @@ pub fn verify(x: &[Complex32], fs: f64, r: &mut IdResult, tries: usize) {
             rusty_air_sdr_dsp::Mixer::new(fs, -centre).process(x, &mut m);
             m
         });
-        if UNCHECKED.contains(&mode.0) {
-            continue;
-        }
         let n = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             decode_count(mode, b, fs, rate, rf)
         }))
@@ -115,8 +149,18 @@ pub fn verify(x: &[Complex32], fs: f64, r: &mut IdResult, tries: usize) {
                 unsure.push(mode);
             }
         }
-        tried.push((mode, n));
-        r.cands[i].decodes = Some(n);
+        tried.push(mode);
+        // One receiver may serve multiple rows (NXDN48 and NXDN96).
+        // Credit its best match once. An unranked row needs proof to appear.
+        if let Some(c) = r.cands.iter_mut().find(|c| c.mode == Some(mode)) {
+            c.decodes = Some(n);
+        } else if n > 0
+            && let Some(&s) = probes.iter().find(|s| s.mode == Some(mode))
+        {
+            let mut c = Candidate::from(s);
+            c.decodes = Some(n);
+            r.cands.push(c);
+        }
     }
     if tried.is_empty() {
         return;

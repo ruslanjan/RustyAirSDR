@@ -60,6 +60,30 @@ fn check(d: &[Decode]) {
 }
 
 #[test]
+fn whole_span_sees_clear_voice_but_not_a_site_or_a_released_call() {
+    let mut g = NxdnGen::new(ID, schedule(), 30.0, 0.0, 0.0);
+    let mut r = receiver();
+    let mut heard = Vec::new();
+    let mut current = None;
+    for _ in 0..120 {
+        for d in run(&mut g, r.as_mut(), 0.1, 4096) {
+            if f(&d, "type") == "call" {
+                current = (f(&d, "voice") == "on").then(|| f(&d, "baud").to_owned());
+            }
+        }
+        if r.voice_active() {
+            let baud = current.clone().expect("voice needs a call");
+            if !heard.contains(&baud) {
+                heard.push(baud);
+            }
+        }
+    }
+    assert_eq!(heard, ["2400", "4800"]);
+    r.flush();
+    assert!(!r.voice_active());
+}
+
+#[test]
 fn clean_and_noisy() {
     for (snr, cfo, ppm) in [(30.0, 0.0, 0.0), (14.0, 600.0, 0.0), (16.0, -400.0, 80.0)] {
         let mut g = NxdnGen::new(ID, schedule(), snr, cfo, ppm);

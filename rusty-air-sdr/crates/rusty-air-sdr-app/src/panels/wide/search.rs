@@ -29,8 +29,8 @@ pub fn mode_supports_whole_span(mode: ModeId) -> bool {
     registry::lookup(mode.0).is_some_and(|d| d.info.sample_rate <= 100_000.0)
 }
 
-/// The mode's calls are followed from the grants of its control channel alone (P25, NXDN, TETRA...), with or without
-/// Whole span. DMR also needs Whole span for Capacity Plus, which has no grants.
+/// Modes that can keep following grants with Whole span off. With it on, NXDN
+/// can also follow clear voice on carriers without a dedicated control channel.
 pub fn follows_grants_only(mode: ModeId) -> bool {
     mode.0 != "dmr" && rusty_air_sdr_scan::trunkfollow::is_trunk_mode(mode.0)
 }
@@ -61,7 +61,7 @@ pub(super) struct Search {
     /// The last tune of the follower, for the panel.
     followed: String,
     /// When a receiver last heard a control channel that grants calls, on the clock of `started`.
-    grants_at: Option<f64>,
+    grants_at: Option<(ModeId, f64)>,
     /// The settings differ from what the worker has.
     changed: bool,
     known_mode: ModeId,
@@ -140,16 +140,18 @@ impl Search {
         if !(cx.follow_calls && forced && cx.snapshot.running) {
             self.follower.reset();
             self.followed.clear();
+            self.grants_at = None;
             return;
         }
         let st = self.wide.status();
         let analogue = follows_analogue(cx.mode);
         self.follower.cfg.near_hz = match cx.mode.0 {
+            "nxdn" => 2_500.0,
             "usb" | "lsb" => 1500.0,
             _ if analogue => 3000.0,
             _ => rusty_air_sdr_wide::follow::FollowCfg::default().near_hz,
         };
-        if analogue && (cx.snapshot.mode != Some(cx.mode) || (st.bank.center - cx.center).abs() > 1.0) {
+        if (analogue || cx.mode.0 == "nxdn") && (cx.snapshot.mode != Some(cx.mode) || (st.bank.center - cx.center).abs() > 1.0) {
             self.follower.reset();
             self.followed.clear();
             return;
@@ -173,10 +175,10 @@ impl Search {
         // follower keeps the main receiver on it and goes to each call
         let grant = |d: &&rusty_air_sdr_core::Decode| {
             let f = |k: &str| d.fields.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
-            f("type") == Some("grant") || (d.mode.0 == "dmr" && f("fid") == Some("0") && f("opcode") == Some("0x19"))
+            d.mode == cx.mode && (f("type") == Some("grant") || rusty_air_sdr_scan::trunkfollow::is_control_decode(d))
         };
         if cx.new_decodes.iter().any(|d| grant(&d)) {
-            self.grants_at = Some(now);
+            self.grants_at = Some((cx.mode, now));
         }
         if (!analogue && self.on_control_channel(now)) || cx.snapshot.second.active {
             self.follower.reset();
@@ -192,7 +194,7 @@ impl Search {
 impl Search {
     /// A control channel that grants the calls was heard lately: the Trunking follower takes them.
     fn on_control_channel(&self, now: f64) -> bool {
-        self.grants_at.is_some_and(|t| now - t < CONTROL_HOLD_S)
+        self.grants_at.is_some_and(|(m, t)| m.0 == self.force && now - t < CONTROL_HOLD_S)
     }
 }
 

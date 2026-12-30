@@ -207,6 +207,22 @@ fn regions_of_a_span() {
 }
 
 #[test]
+fn a_raised_floor_does_not_merge_a_strong_channel_with_a_weaker_one() {
+    let fs = 2e6;
+    let mut x = shaped_noise(1 << 18, fs, 200e3, 5.0);
+    for (hz, amp) in [(-25e3, 0.5), (25e3, 0.05)] {
+        for (i, v) in x.iter_mut().enumerate() {
+            let phase = 2.0 * PI * hz * i as f64 / fs;
+            *v += Complex32::from_polar(amp, phase as f32);
+        }
+    }
+    let regions = find_regions(&x, fs, 8, 10.0);
+    for hz in [-25e3, 25e3] {
+        assert!(regions.iter().any(|q| (q.centre_hz - hz).abs() < 1e3), "{regions:?}");
+    }
+}
+
+#[test]
 fn bad_input() {
     let r = identify(&[], 48e3, &Options::default());
     assert!(!r.f.valid);

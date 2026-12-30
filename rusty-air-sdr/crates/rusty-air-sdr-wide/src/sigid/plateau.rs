@@ -33,9 +33,10 @@ pub(super) fn merge_wide(x: &[Complex32], fs: f64, fine: &Psd, threshold_db: f64
         // finer: by width, or by power (a strong narrow carrier, a radio's
         // own spike or spur, spreads over a few coarse bins and stands as a
         // plateau 200-350 kHz wide at 10 MS/s; its one fine region holds
-        // all of that power)
+        // all of that power). A second weak peak on a raised noise
+        // floor must not swallow the strong channel into the plateau.
         let holds_it = top_db >= w.power_db - WIDE_MAX_POWER_LOSS_DB;
-        if n == 1 && (covered >= WIDE_MAX_COVER * w.bw_hz || holds_it) {
+        if holds_it || (n == 1 && covered >= WIDE_MAX_COVER * w.bw_hz) {
             continue;
         }
         // a low rise of the floor (a filter's hump, a skirt) is no signal

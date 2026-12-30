@@ -55,7 +55,7 @@ impl RustyAirSdrApp {
         let run = self.snap.running;
         let scan = ui
             .add_enabled(run, egui::Button::new("Identify all"))
-            .on_hover_text("Identify every signal of the capture once: each one is found and named, with how sure. The Signal identifier lists them.")
+            .on_hover_text("Scan once and try matching decoders on up to 12 strong signals. For short bursts, use Monitor continuously in Wide search.")
             .on_disabled_hover_text(STOPPED);
         if scan.clicked() {
             self.ask_identify(IdentifyAsk::Scan);

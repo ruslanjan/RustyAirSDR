@@ -349,18 +349,10 @@ pub(super) fn detail_ui(ui: &mut Ui, r: &Row<'_>, open: bool, running: bool) -> 
 /// budget).
 pub(super) fn duration_text(seconds: f64, rate: f64, width_hz: f64) -> String {
     let (want, one, _) = plan_seconds(&Job::At { hz: 0.0, width_hz }, seconds, rate);
-    let (_, all, _) = plan_seconds(&Job::All { max_n: 12 }, seconds, rate);
-    let asked = if seconds > 0.0 {
-        format!("{want:.2} s")
-    } else {
-        format!("auto = {want:.2} s")
-    };
-    let mut t = format!("{asked}: one signal gets {one:.2} s");
-    if all + 1e-3 < want {
-        t += &format!(
-            ", all signals only {all:.2} s at {} (memory limit)",
-            sigid::rate_text(rate).replace("Bd", "S/s")
-        );
+    let (want_all, all, _) = plan_seconds(&Job::All { max_n: 12 }, seconds, rate);
+    let mut t = format!("One signal {one:.2} s · All signals {all:.2} s");
+    if all + 1e-3 < want_all || one + 1e-3 < want {
+        t += " (memory limit)";
     }
     t
 }

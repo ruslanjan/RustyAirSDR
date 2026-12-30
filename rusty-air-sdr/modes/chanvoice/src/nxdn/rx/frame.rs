@@ -181,6 +181,7 @@ impl NxdnRx {
             }
             if let Some(c) = &mut self.call {
                 c.voice += voice;
+                c.last_voice = self.n;
             }
             // an encrypted call (cipher type not 0) is never decoded
             if self.call.as_ref().is_some_and(|c| c.cipher == 0) {

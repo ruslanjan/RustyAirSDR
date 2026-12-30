@@ -70,6 +70,7 @@ impl TrunkingPanel {
             return;
         }
         self.active = true;
+        self.f.set_follow_mode(top.then_some(cx.mode));
         // Follow calls above the spectrum: the user wants every call they can get, so a call outside the
         // capture is followed by a retune (a radio only; a recording never moves)
         let mut cfg = self.s.cfg.clone();
@@ -91,7 +92,7 @@ impl TrunkingPanel {
     }
 
     /// The control channel for the follower: the tuned frequency, or with Follow calls above the spectrum the
-    /// DMR Tier III control channel heard lately. The main receiver belongs on it: when another follower (or a
+    /// DMR Tier III or NXDN control channel heard lately. The main receiver belongs on it: when another follower (or a
     /// click) moved it, it goes back, when the control channel is in the capture and no call is on.
     fn keep_on_control_channel(&mut self, cx: &mut PanelCtx<'_>, top: bool, now: f64) {
         // where the capture goes, when this frame asked for a move (back from a call)

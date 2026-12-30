@@ -139,7 +139,7 @@ impl ChannelLearner {
         let (tg, src, slot) = if proto == Proto::Nxdn {
             match field(d, "type") {
                 // a site with one control channel: its number is the carrier heard
-                Some("site") if field(d, "control_channel2").is_none() => {
+                Some("site") if field(d, "control_channel2").is_none() && field(d, "control_carrier") != Some("false") => {
                     let ch = num(d, "control_channel")? as i64;
                     let hz = heard_at?;
                     return self.announce(ch, hz).then_some((ch, hz));

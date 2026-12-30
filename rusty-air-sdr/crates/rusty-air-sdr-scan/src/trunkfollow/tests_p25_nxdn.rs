@@ -117,6 +117,27 @@ fn nxdn_call(tg: i64, src: i64, wide_hz: f64) -> Decode {
 }
 
 #[test]
+fn nxdn_uses_confirmed_control_carriers_not_idle_traffic_beacons() {
+    let mut f = follower();
+    let beacon = |cac| Decode::new(ModeId("nxdn"), "site")
+        .field("type", "site").field("control_channel", 17)
+        .field("control_carrier", cac).field("wide_freq_hz", 451_250_000);
+    f.step(&snap(false), &[beacon(false)], 1.0);
+    assert!(f.control_carrier(1.0, CC).is_none());
+    assert!(f.learner.known().is_empty());
+    f.step(&snap(false), &[beacon(true)], 2.0);
+    assert_eq!(f.control_carrier(2.0, CC), Some(451.25e6));
+    f.stop(3.0);
+    assert!(f.control_carrier(3.0, CC).is_none());
+    f.step(&snap(false), &[nxdn_grant(7, 200, 1001).field("wide_freq_hz", 451_500_000)], 5.0);
+    assert_eq!(f.control_carrier(5.0, CC), Some(451.5e6));
+    f.set_follow_mode(Some(ModeId("dmr")));
+    f.step(&snap(false), &[beacon(true)], 6.0);
+    assert!(f.control_carrier(6.0, CC).is_none());
+    assert!(f.learner.known().is_empty());
+}
+
+#[test]
 fn nxdn_channels_are_learnt_and_followed() {
     let mut f = follower();
     // the site names its one control channel: number 1 is the carrier the main receiver is on

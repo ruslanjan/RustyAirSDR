@@ -219,7 +219,7 @@ fn the_capture_buttons_are_off_while_stopped() {
     }
     h.get_by_label_contains("Start the radio or a recording first");
     // the automatic duration is named, with what it gives at this rate
-    h.get_by_label_contains("auto = 2.00 s: one signal gets 2.00 s");
+    h.get_by_label_contains("One signal 2.00 s · All signals 2.00 s");
     h.state_mut().running = true;
     h.run_steps(2);
     assert!(!h.get_by_label("Identify all signals").accesskit_node().is_disabled());

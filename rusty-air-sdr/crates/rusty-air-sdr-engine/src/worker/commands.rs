@@ -402,6 +402,7 @@ impl Worker {
             self.spectrum = Spectrum::new(n, self.rate.max(1.0), self.cfg.spectrum_fps);
             self.spectrum.set_averaging(SPECTRUM_AVERAGING);
             self.spec_out.clear();
+            self.preview_rbw = None;
         }
     }
     /// The centre frequency in use: the source's, or the one asked for.

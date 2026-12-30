@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-//! A retune must not cut columns off the old rows. Keep them as received
-//! and move the texture at draw time where the frequencies still overlap.
+//! Paint each live row in its own capture coordinates. A retune changes
+//! only the incoming rows, while zoom and in-band pan still work on all rows.
 
 use super::Waterfall;
 use egui::{Color32, Painter, Rect, TextureId, pos2};
@@ -11,13 +11,9 @@ use std::{collections::VecDeque, ops::Range};
 #[derive(Default)]
 pub(super) struct Tunings {
     center: Option<f64>,
-    rows: VecDeque<Row>,
-}
-
-struct Row {
-    center: f64,
-    /// The cached texture can start at a different column in each capture.
-    texture_center: f64,
+    rows: VecDeque<f64>,
+    desired_offset: Option<f64>,
+    axis_correction: f64,
 }
 
 impl Waterfall {
@@ -25,7 +21,7 @@ impl Waterfall {
     /// alone, including the fine rows, and shift only a row still forming.
     pub fn follow_live(&mut self, center: f64, rate: f64) {
         if let Some((_, last, old_rate)) = self.place
-            && old_rate == rate && rate > 0.0
+            && self.tuning.is_live() && old_rate == rate && rate > 0.0
         {
             if last != center {
                 self.smooth = Default::default();
@@ -38,15 +34,20 @@ impl Waterfall {
         self.tuning.center = Some(center);
     }
 
-    /// Frequency width of the active ring, which may be a detail FFT.
-    pub(super) fn ring_hz(&self) -> f64 {
-        let rate = self.place.map_or(0.0, |(_, _, rate)| rate);
-        match &self.fine {
-            Some(f) if self.fine_on => {
-                let (a, b) = f.in_band((0.0, 1.0), self.pos);
-                rate * (b - a)
-            }
-            _ => rate,
+    /// Offset of the next displayed centre from the requested hardware centre.
+    /// Keep this crop while the spectrum uses spare bins awaiting a retune.
+    pub fn set_live_view(&mut self, offset_hz: f64) {
+        self.tuning.desired_offset = offset_hz.is_finite().then_some(offset_hz);
+    }
+
+    /// Add this to the frequency on the spectrum axis to tune to what was
+    /// received at this point in the last painted waterfall (0 = top).
+    pub fn row_offset(&self, fraction_down: f32) -> f64 {
+        let height = self.ring.height();
+        let age = ((fraction_down * height as f32) as usize).min(height - 1);
+        match (self.tuning.rows.get(age), self.tuning.center) {
+            (Some(row), Some(center)) => row - center + self.tuning.axis_correction,
+            _ => 0.0,
         }
     }
 }
@@ -54,12 +55,6 @@ impl Waterfall {
 impl Tunings {
     pub(super) fn is_live(&self) -> bool {
         self.center.is_some()
-    }
-
-    pub(super) fn whole_band(&mut self) {
-        for row in &mut self.rows {
-            row.texture_center = row.center;
-        }
     }
 
     pub(super) fn reset_rows(&mut self) {
@@ -72,69 +67,44 @@ impl Tunings {
 
     pub(super) fn push(&mut self, height: usize) {
         if let Some(c) = self.center {
-            self.rows.push_front(Row { center: c, texture_center: c });
+            self.rows.push_front(c);
             self.resize(height);
         }
     }
 
-    /// When zoomed, load the part of each original row under the current
-    /// axis. Move by whole bins here and leave the fractional part to paint.
-    pub(super) fn columns(&mut self, age: usize, cols: Range<usize>, width: usize, hz: f64) -> Range<usize> {
-        let (Some(center), Some(row)) = (self.center, self.rows.get_mut(age)) else { return cols };
-        let step = hz / width as f64;
-        let shift = if step > 0.0 { ((center - row.center) / step).round() } else { 0.0 };
-        let start = (cols.start as f64 + shift).clamp(0.0, width.saturating_sub(cols.len()) as f64) as usize;
-        row.texture_center = row.center + (start as f64 - cols.start as f64) * step;
-        start..start + cols.len()
-    }
-
-    /// A drag normally only moves the quads. Reload when the texture runs
-    /// out of margin but the original samples still cover that part.
-    pub(super) fn needs_columns(&self, view: (f64, f64), cols: &Range<usize>, width: usize, hz: f64) -> bool {
-        let Some(center) = self.center else { return false };
-        if cols.len() == width || hz <= 0.0 {
-            return false;
+    pub(super) fn view(&mut self, covered: (f64, f64), rate: f64) -> (f64, f64) {
+        self.axis_correction = 0.0;
+        let Some(offset) = self.desired_offset.take() else { return covered };
+        if !self.is_live() || rate <= 0.0 {
+            return covered;
         }
-        let w = width as f64;
-        self.rows.iter().any(|r| {
-            let old = (r.center - center) / hz * w;
-            let tex = (r.texture_center - center) / hz * w;
-            let lo = (view.0 * w).max(old);
-            let hi = (view.1 * w).min(old + w);
-            lo < hi && (lo < cols.start as f64 + tex - 0.5 || hi > cols.end as f64 + tex + 0.5)
-        })
-    }
-
-    /// Use one frequency axis even when only part of a row overlaps.
-    /// The painter clips it. Panning back can reveal the original row.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn paint(&self, painter: &Painter, tex: TextureId, rect: Rect, x: Range<f32>, hz: f64, head: usize, height: usize) {
-        let px = if hz > 0.0 { f64::from(rect.width()) / hz } else { 0.0 };
-        let center = self.center.unwrap_or_default();
-        let at = |i: usize| self.rows.get(i).map_or(center, |r| r.texture_center);
-        let frac = |row| row as f32 / height as f32;
-        // Keep a physical pixel on the centre of its texture row. Linear
-        // filtering across a retune would mix two different RF positions.
-        let ppp = painter.pixels_per_point();
-        let top = (rect.top() * ppp).round();
-        let lines = (rect.height() * ppp).round();
-        let y = |row| (top + lines * frac(row)) / ppp;
-        let mut first = 0;
-        while first < height {
-            let old = at(first);
-            let dx = ((old - center) * px) as f32;
-            let start = (head + first) % height;
-            let limit = height.min(first + height - start);
-            let mut end = first + 1;
-            while end < limit && at(end) == old {
-                end += 1;
-            }
-            if x.end + dx > rect.left() && x.start + dx < rect.right() {
-                let dst = Rect::from_min_max(pos2(x.start + dx, y(first)), pos2(x.end + dx, y(end)));
-                let uv = Rect::from_min_max(pos2(0.0, frac(start)), pos2(1.0, frac(start + end - first)));
-                painter.image(tex, dst, uv, Color32::WHITE);
-            }
-            first = end;
+        let span = (covered.1 - covered.0).clamp(0.0, 1.0);
+        let start = ((1.0 - span) * 0.5 + offset / rate).clamp(0.0, 1.0 - span);
+        let correction = (start - covered.0) * rate;
+        if correction.abs() < 1e-6 {
+            return covered;
         }
+        self.axis_correction = correction;
+        (start, start + span)
+    }
+}
+
+/// One quad on either side of the ring wrap, independent of retune count.
+pub(super) fn paint(painter: &Painter, tex: TextureId, rect: Rect, x: Range<f32>, head: usize, height: usize) {
+    let frac = |row| row as f32 / height as f32;
+    // Align physical pixel centres to texture rows so linear filtering
+    // cannot mix neighbouring rows received at different frequencies.
+    let ppp = painter.pixels_per_point();
+    let top = (rect.top() * ppp).round();
+    let lines = (rect.height() * ppp).round();
+    let y = |row| (top + lines * frac(row)) / ppp;
+    let mut first = 0;
+    while first < height {
+        let start = (head + first) % height;
+        let end = height.min(first + height - start);
+        let dst = Rect::from_min_max(pos2(x.start, y(first)), pos2(x.end, y(end)));
+        let uv = Rect::from_min_max(pos2(0.0, frac(start)), pos2(1.0, frac(start + end - first)));
+        painter.image(tex, dst, uv, Color32::WHITE);
+        first = end;
     }
 }

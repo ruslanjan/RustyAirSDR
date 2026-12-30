@@ -34,7 +34,7 @@ impl RustyAirSdrApp {
             // Preserve the current span if already zoomed in. The old
             // 1.25x preset becomes 1x within the usable band.
             s.prefs.middle_80 = true;
-            s.zoom = (s.zoom * crate::widgets::view::MIDDLE_80 as f32).max(1.0);
+            self.s.zoom = (self.s.zoom * (self.display_band().rate / self.band().rate) as f32).max(1.0);
             self.followed_offset = None;
         }
     }
@@ -194,11 +194,11 @@ impl RustyAirSdrApp {
 
     /// A click on the plot while the Identify tool is on: identify the
     /// signal there. True when the tool took the click.
-    pub(super) fn identify_click(&mut self, band: Band, axis: Axis, x: f32) -> bool {
-        if !self.identify_tool {
+    pub(super) fn identify_click(&mut self, band: Band, axis: Axis, freq: f64) -> bool {
+        if !self.identify_tool || !(band.lo()..=band.hi()).contains(&freq) {
             return false;
         }
-        let (lo, hi) = self.identify_rf(band, axis, axis.freq(x));
+        let (lo, hi) = self.identify_rf(band, axis, freq);
         self.ask_identify(IdentifyAsk::Region(lo, hi));
         true
     }

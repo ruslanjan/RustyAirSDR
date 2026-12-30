@@ -37,7 +37,7 @@ fn the_picture_is_under_the_finger_in_the_same_frame() {
 }
 
 #[test]
-fn a_tap_on_an_old_waterfall_row_uses_the_current_scale() {
+fn a_tap_on_an_old_waterfall_row_uses_its_original_scale() {
     let mut r = radio(1.0, 0.0);
     r.app.s.prefs.middle_80 = true;
     for _ in 0..20 {
@@ -49,7 +49,7 @@ fn a_tap_on_an_old_waterfall_row_uses_the_current_scale() {
     let mut p = r.in_waterfall(100.3e6);
     p.y = r.app.geom.waterfall.unwrap().top() + 12.0;
     r.tap(p);
-    assert!((r.app.s.center + r.app.s.offset - 100.3e6).abs() < 5e3);
+    assert!((r.app.s.center + r.app.s.offset - 99.7e6).abs() < 5e3);
 }
 
 #[test]

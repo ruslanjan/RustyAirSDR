@@ -48,6 +48,19 @@ pub struct SpectrumAt {
 }
 
 impl Snapshot {
+    /// A short drag preview is interpolated onto the full waterfall grid.
+    /// Count its measured bins using the FFT window's noise bandwidth.
+    pub fn measured_bins(&self) -> usize {
+        let n = self.spectrum.len();
+        if self.spectrum_rbw_hz > 0.0 {
+            let bins = (self.sample_rate * crate::deps::WINDOW_ENBW_BINS / self.spectrum_rbw_hz).round() as usize;
+            if bins > 0 && bins < n {
+                return bins;
+            }
+        }
+        n
+    }
+
     /// The centre and the DC shift that `spectrum` and `detail` were made at. They are those of the snapshot, but
     /// for the time between a retune and the first frame after it.
     pub fn picture(&self) -> SpectrumAt {

@@ -49,6 +49,10 @@ impl RustyAirSdrApp {
             cleanup: &self.snap.cleanup.stats,
             starred: self.starred,
         };
+        #[cfg(test)]
+        {
+            self.geom.dial = st.listen;
+        }
         let s = &mut self.s;
         let text = &mut self.toolbar_text;
         let tb = Panel::top("toolbar").show(ui, |ui| toolbar(ui, s, &st, text)).inner;

@@ -473,7 +473,7 @@ impl RustyAirSdrApp {
         self.followed_offset = None;
         let retune = if crop {
             let freq = self.s.center + self.s.offset;
-            (self.s.offset.abs() >= self.display_band().rate / 2.0 && freq > 0.0).then_some((freq, 0.0))
+            (!self.in_display(self.s.offset) && freq > 0.0).then_some((freq, 0.0))
         } else {
             recenter_for_rate(self.s.center, self.s.offset, rate)
         };

@@ -179,6 +179,8 @@ pub(crate) struct Worker {
     pipeline: Option<Pipeline>,
     spectrum: Spectrum,
     spec_out: Vec<f32>,
+    /// Actual resolution of a drag preview on the regular spectrum grid.
+    preview_rbw: Option<f64>,
     /// `Snapshot::usable` of `spec_out`.
     usable: Option<(Hz, Hz)>,
     spec_seq: u64,

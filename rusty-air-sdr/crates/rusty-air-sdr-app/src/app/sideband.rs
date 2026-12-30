@@ -47,7 +47,7 @@ impl RustyAirSdrApp {
             }
             let target = FreqView {
                 zoom: (band.rate / (width * 4.0)) as f32,
-                pan: self.s.offset + (lo + hi) * 0.5,
+                pan: band.center + self.s.offset + (lo + hi) * 0.5 - self.view_band(band).center,
             }.clamped(band, max);
             let fits = self.s.zoom == target.zoom && self.view_pan == target.pan;
             if max > 1.0 && ui.add_enabled(!fits, Button::new("Zoom to filter"))

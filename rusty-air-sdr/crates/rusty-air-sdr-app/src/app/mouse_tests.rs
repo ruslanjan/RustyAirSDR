@@ -185,15 +185,45 @@ fn middle_80_retunes_at_either_edge_and_preserves_the_requested_frequency() {
 }
 
 #[test]
-fn old_waterfall_rows_survive_a_large_retune_and_clicks_use_the_visible_axis() {
+fn dial_and_marker_move_on_the_same_pointer_frame() {
+    let mut r = Rig::new();
+    let p = r.in_spectrum(100.3e6);
+    r.move_to(p);
+    r.button(p, PointerButton::Primary, true);
+    r.move_to(p + vec2(32.0, 0.0));
+    assert!(r.app.s.offset > 300e3);
+    assert_eq!(r.app.geom.dial, r.app.shown_channel());
+}
+
+#[test]
+fn hf_crop_follows_both_filter_edges_with_tune_beside() {
+    for shift in [-30e3, 0.0, 30e3] {
+        let mut r = Rig::new();
+        r.app.s.source.kind = SourceType::Device;
+        r.app.s.prefs.middle_80 = true;
+        let snap = Arc::make_mut(&mut r.app.snap);
+        snap.sample_rate = 912e3;
+        snap.dc_shift = shift;
+        let (lo, hi) = (-355_680.0 - shift, 369_360.0 - shift);
+        snap.usable = Some((lo, hi));
+        r.run(vec![]);
+        let v = r.app.geom.view.unwrap();
+        assert_eq!((v.lo(), v.hi()), (100e6 + lo, 100e6 + hi));
+        assert_eq!(r.app.shown_channel(), 100e6);
+        let (a, b) = r.app.steps_in_band(1000.0);
+        assert!(a > lo && a <= lo + 1000.0 && b < hi && b >= hi - 1000.0);
+    }
+}
+
+#[test]
+fn old_waterfall_rows_survive_a_large_retune_and_clicks_recall_the_original_rf() {
     let mut r = Rig::new();
     r.app.s.source.kind = SourceType::RtlUsb;
     r.app.s.prefs.middle_80 = true;
     for _ in 0..32 {
         r.run(vec![]);
     }
-    // Keep the raw capture for panning back. Clicking at the height of
-    // an off-screen row must never recall an unrelated old frequency.
+    // This screen column was 100.3 MHz when the row arrived.
     r.app.s.center = 105e6;
     Arc::make_mut(&mut r.app.snap).center = r.app.s.center;
     r.run(vec![]);
@@ -202,7 +232,7 @@ fn old_waterfall_rows_survive_a_large_retune_and_clicks_use_the_visible_axis() {
     let plot = r.app.geom.waterfall.unwrap();
     let p = pos2(r.x(105.3e6), plot.top() + 18.0);
     r.click(p);
-    assert_eq!(r.app.s.center + r.app.s.offset, 105.3e6);
+    assert_eq!(r.app.s.center + r.app.s.offset, 100.3e6);
 }
 
 #[test]
@@ -257,13 +287,14 @@ fn zoomed_hf_pan_leaves_room_for_the_radio_to_catch_up() {
         r.app.s.source.device_driver = "airspyhf".into();
         r.app.s.prefs.middle_80 = true;
         r.app.s.center = 7_076_000.0;
-        r.app.s.zoom = 729600.0 / 147300.0;
+        r.app.s.zoom = 725040.0 / 147300.0;
         let snap = Arc::make_mut(&mut r.app.snap);
         snap.center = r.app.s.center;
         snap.sample_rate = 912000.0;
         snap.usable = Some((-355_680.0, 369_360.0));
         r.run(vec![]);
         let start = r.app.s.center;
+        let original_view = r.app.geom.view.unwrap();
         let band = r.app.display_band();
         let view = r.app.pan_drag(band, -sign as f32 * 291.0, 1000.0, 128.0);
         r.app.set_view(view);
@@ -274,7 +305,7 @@ fn zoomed_hf_pan_leaves_room_for_the_radio_to_catch_up() {
         Arc::make_mut(&mut r.app.snap).center = r.app.s.center;
         r.run(vec![]);
         let v = r.app.geom.view.unwrap();
-        assert!((v.center - start - sign * 291000.0).abs() < 2.0, "{v:?}");
+        assert!((v.center - original_view.center - sign * 291000.0).abs() < 2.0, "{v:?}");
         assert!((r.app.s.center + r.app.s.offset - start).abs() < 1.0);
     }
 }

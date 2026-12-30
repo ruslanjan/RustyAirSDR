@@ -203,9 +203,6 @@ impl Waterfall {
     /// Colour the part of a row that the texture holds.
     fn render_row(&mut self, stored: usize, levels: WfLevels) {
         let (cols, tex_w) = self.held.clone();
-        let ring = self.active();
-        let age = (stored + ring.height() - ring.head()) % ring.height();
-        let cols = self.tuning.columns(age, cols, ring.width(), self.ring_hz());
         let row = self.active().stored_row(stored);
         let part = row.get(cols.clone()).unwrap_or(row);
         let shown = reduce_max(part, tex_w);
@@ -237,6 +234,10 @@ impl Waterfall {
     /// the levels of the rows that come now are taken there.
     pub fn set_inner(&mut self, inner: (f64, f64)) {
         self.inner = inner;
+    }
+
+    pub fn needs_row(&self, seq: u64) -> bool {
+        self.last_input != Some(seq)
     }
 
     /// As [`Waterfall::feed`], with a fast display response and optional
@@ -361,7 +362,6 @@ impl Waterfall {
         let large = self.tuning.is_live() && !self.fine_on && self.held.0.len() == self.ring.width() && w * h >= 1_000_000;
         let workers = if large { std::thread::available_parallelism().map_or(1, |n| n.get().min(6)) } else { 1 };
         let px = if workers > 1 {
-            self.tuning.whole_band();
             self.pan_pixels(w, levels, workers)
         } else {
             let mut pixels = Vec::with_capacity(w * h);
@@ -400,6 +400,7 @@ impl Waterfall {
             }
             self.full_upload = true;
         }
+        let view = self.tuning.view(view, self.place.map_or(0.0, |(_, _, rate)| rate));
         // the finer history when it covers the view, else the whole band
         let local = self.fine.as_ref().and_then(|f| f.local(view, self.pos));
         if local.is_some() != self.fine_on {
@@ -424,8 +425,6 @@ impl Waterfall {
             self.held = held;
             self.full_upload = true;
         }
-        let ring_hz = self.ring_hz();
-        self.full_upload |= self.tuning.needs_columns(view, &self.held.0, self.active().width(), ring_hz);
         #[cfg(test)]
         {
             self.seen = view_columns(self.active().width(), view.0, view.1);
@@ -449,9 +448,8 @@ impl Waterfall {
         let w = self.active().width() as f64;
         let x_of = |col: usize| rect.left() + ((col as f64 / w - view.0) / span) as f32 * rect.width();
         let (left, right) = (x_of(self.held.0.start), x_of(self.held.0.end));
-        let hz = ring_hz * span;
         let (head, height) = (self.active().head(), self.active().height());
-        self.tuning.paint(&painter, tex.id(), rect, left..right, hz, head, height);
+        tuning::paint(&painter, tex.id(), rect, left..right, head, height);
     }
 }
 

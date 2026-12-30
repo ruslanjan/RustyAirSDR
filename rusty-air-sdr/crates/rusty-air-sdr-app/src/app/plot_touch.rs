@@ -66,7 +66,7 @@ impl RustyAirSdrApp {
             if resp.rect.contains(mt.center_pos) {
                 let mut v = view;
                 if mt.zoom_delta != 1.0 && mt.zoom_delta.is_finite() {
-                    v = v.zoom_at(band, mt.zoom_delta, axis.freq(mt.center_pos.x), max_zoom);
+                    v = v.zoom_at(self.view_band(band), mt.zoom_delta, axis.freq(mt.center_pos.x), max_zoom);
                 }
                 v = v.panned(band, -f64::from(mt.translation_delta.x) * k, max_zoom);
                 self.set_view(v);

@@ -195,7 +195,8 @@ pub struct Snapshot {
     pub offset: Hz,
     /// Power spectrum in dBFS, DC in the middle (bin 0 = centre - rate/2).
     pub spectrum: Vec<f32>,
-    /// Resolution bandwidth of one spectrum bin, Hz (bin width times the window's noise bandwidth).
+    /// Resolution bandwidth of one measured bin in Hz. While dragging, a shorter FFT can be
+    /// interpolated onto the regular grid and the measured bandwidth is then larger.
     /// `spectrum[i] - 10 log10(rbw)` is dBFS/Hz, the unit of the C++ app's plot.
     pub spectrum_rbw_hz: f64,
     /// The FFT size is automatic (`Command::SetFftSize(0)`).

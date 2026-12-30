@@ -10,6 +10,9 @@ impl Waterfall {
     /// The next row is of a band of `rate` Hz around `center`: after a retune the rows that are there move, so that
     /// they stay at their frequencies.
     pub fn follow(&mut self, center: f64, rate: f64) {
+        if self.tuning.is_live() {
+            self.clear();
+        }
         let cols = self.ring.width();
         let known = self.place.filter(|p| p.2 == rate && cols > 1 && rate > 0.0);
         let Some((at, last, _)) = known else {

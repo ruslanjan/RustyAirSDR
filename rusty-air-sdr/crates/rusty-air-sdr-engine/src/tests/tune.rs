@@ -176,6 +176,28 @@ fn peak_hz(s: &Snapshot) -> Hz {
     s.picture().center + (i as f64 - (n / 2) as f64) * FS / n as f64
 }
 
+#[test]
+fn a_queued_drag_previews_the_current_band_then_restores_the_full_fft() {
+    let (e, tunes) = live(Way::ReadsOn, 20, false, 60e3);
+    assert!(e.send(Command::SetFftSize(65_536)));
+    let base = wait_for(&e, WAIT, |s| s.spectrum.len() == 65_536);
+    let (first, last) = (HOME + 10e3, HOME + 20e3);
+    assert!(e.send(Command::SetCenter(first)));
+    tunes.wait_begun(first);
+    assert!(e.send(Command::SetCenter(last)));
+
+    let preview = wait_for(&e, WAIT, |s| s.picture().center == first);
+    assert_eq!(preview.spectrum.len(), base.spectrum.len());
+    assert!(preview.spectrum_rbw_hz > base.spectrum_rbw_hz);
+    assert_eq!(preview.measured_bins(), 4096);
+    assert!((peak_hz(&preview) - ON_AIR).abs() < preview.spectrum_rbw_hz);
+    let settled = wait_for(&e, WAIT, |s| s.picture().center == last);
+    assert_eq!(settled.spectrum.len(), base.spectrum.len());
+    assert_eq!(settled.spectrum_rbw_hz, base.spectrum_rbw_hz);
+    assert_eq!(settled.measured_bins(), 65_536);
+    assert!((peak_hz(&settled) - ON_AIR).abs() < settled.spectrum_rbw_hz);
+}
+
 /// What a drag gave.
 struct Dragged {
     rows: f64,

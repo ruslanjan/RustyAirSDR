@@ -104,7 +104,7 @@ pub fn labels(ui: &mut Ui, place: Place, s: &mut Settings) -> Response {
 pub fn middle_80(ui: &mut Ui, place: Place, s: &mut Settings) -> Response {
     use crate::settings::SourceType;
     let r = switch(ui, place, &mut s.prefs.middle_80, "Use middle 80%")
-        .on_hover_text("Hide 10% at each edge of a live radio. Scrolling or dragging past the usable band retunes the radio. Full view keeps the edges hidden. IQ files use their full width.");
+        .on_hover_text("Show up to 80% of a live radio’s bandwidth, inside its usable filter edges. Scroll or drag to retune. Full view keeps the edges hidden. IQ files use their full width.");
     if r.changed() && !matches!(s.source.kind, SourceType::TestSignal | SourceType::File) {
         s.zoom = 1.0;
     }

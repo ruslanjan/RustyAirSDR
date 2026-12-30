@@ -74,9 +74,10 @@ impl RustyAirSdrApp {
     /// The part of the band where a channel can stay, Hz from the centre: where a click still moves only the channel,
     /// and between the filter edges of the radio when it tells them.
     fn room(&self) -> (Hz, Hz) {
-        let half = (INSIDE_FRAC * self.band().rate).min(self.display_band().rate / 2.0);
-        let (lo, hi) = self.snap.usable.unwrap_or((-half, half));
-        room_for((lo.clamp(-half, 0.0), hi.clamp(0.0, half)), self.channel_band())
+        let half = INSIDE_FRAC * self.band().rate;
+        let (left, right) = self.display_limits();
+        let (lo, hi) = self.snap.usable.unwrap_or((left, right));
+        room_for((lo.clamp(left.max(-half), 0.0), hi.clamp(0.0, right.min(half))), self.channel_band())
     }
 
     /// The offset for a drag that moved the radio's centre by `moved`.

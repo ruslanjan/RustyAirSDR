@@ -64,7 +64,7 @@ pub(super) fn read_wheel(ui: &Ui) -> Wheel {
 
 impl RustyAirSdrApp {
     /// The mouse on the spectrum or the waterfall: tune, zoom and pan.
-    pub(super) fn plot_mouse(&mut self, ui: &Ui, resp: &Response, band: Band, axis: Axis, max_zoom: f32) {
+    pub(super) fn plot_mouse(&mut self, ui: &Ui, resp: &Response, band: Band, axis: Axis, max_zoom: f32, waterfall: bool) {
         let k = axis.hz_per_px();
         if k <= 0.0 {
             return;
@@ -76,12 +76,24 @@ impl RustyAirSdrApp {
         if self.edge_mouse(ui, resp, band, axis) {
             return;
         }
+        // A click recalls the RF in the row under the pointer. A drag
+        // always uses the live scale, even if it crosses older rows.
+        let row = |p: egui::Pos2| {
+            if waterfall { self.waterfall.row_offset((p.y - resp.rect.top()) / resp.rect.height()) } else { 0.0 }
+        };
+        let shift = resp.interact_pointer_pos().map_or(0.0, row);
+        if waterfall && resp.hovered() && !resp.dragged()
+            && let Some(p) = resp.hover_pos() && row(p).abs() > 0.5
+        {
+            let freq = axis.freq(p.x) + row(p);
+            resp.clone().on_hover_text(format!("Earlier tuning · {}\nClick to tune to this signal.", format_freq(freq)));
+        }
         if self.identify_tool {
             // the Identify tool takes the click: it does not tune
             if resp.clicked_by(PointerButton::Primary)
                 && let Some(p) = resp.interact_pointer_pos()
             {
-                self.identify_click(self.picture().0, axis, p.x);
+                self.identify_click(self.picture().0, axis, axis.freq(p.x) + shift);
             }
             if resp.hovered() {
                 ui.ctx().set_cursor_icon(CursorIcon::Help);
@@ -90,12 +102,17 @@ impl RustyAirSdrApp {
             || resp.dragged_by(PointerButton::Primary))
             && let Some(p) = resp.interact_pointer_pos()
         {
-            self.listen_on_axis(axis.freq(p.x), band);
+            if !resp.dragged() && shift.abs() > 0.5 {
+                self.tune_to(axis.freq(p.x) + shift, true);
+                self.followed_offset = None;
+            } else {
+                self.listen_on_axis(axis.freq(p.x), band);
+            }
         }
         if resp.secondary_clicked()
             && let Some(p) = resp.interact_pointer_pos()
         {
-            self.menu_freq = Some(axis.freq(p.x));
+            self.menu_freq = Some(axis.freq(p.x) + shift);
         }
         resp.context_menu(|ui| self.plot_menu(ui, band, axis));
         let mut view = FreqView { zoom: self.s.zoom, pan: self.view_pan };
@@ -107,7 +124,7 @@ impl RustyAirSdrApp {
             let w = read_wheel(ui);
             let at = ui.input(|i| i.pointer.hover_pos()).map_or(axis.view.center, |p| axis.freq(p.x));
             if w.zoom != 1.0 {
-                view = view.zoom_at(band, w.zoom, at, max_zoom);
+                view = view.zoom_at(self.view_band(band), w.zoom, at, max_zoom);
             } else if w.shift {
                 let steps = wheel_steps(&mut self.wheel_acc, w.lines, w.points, POINTS_PER_STEP);
                 let by = -f64::from(steps) * PAN_PER_NOTCH * axis.view.rate;
@@ -120,7 +137,7 @@ impl RustyAirSdrApp {
                 let steps = wheel_steps(&mut self.wheel_acc, w.lines, w.points, POINTS_PER_STEP);
                 if self.s.prefs.wheel_zooms {
                     // Settings > Spectrum and waterfall: the wheel zooms
-                    view = view.zoom_at(band, 1.25f32.powi(steps), at, max_zoom);
+                    view = view.zoom_at(self.view_band(band), 1.25f32.powi(steps), at, max_zoom);
                 } else {
                     self.tune_steps(steps);
                 }
@@ -132,7 +149,7 @@ impl RustyAirSdrApp {
     /// A large drag can leave the painted axis behind the requested
     /// centre. Clicks must still tune the indicated frequency.
     fn listen_on_axis(&mut self, freq: Hz, band: Band) {
-        if self.can_retune() && (freq - band.center).abs() >= band.rate / 2.0 {
+        if self.can_retune() && !self.in_display(freq - band.center) {
             self.tune_to(freq, true);
         } else {
             self.set_offset(freq - band.center);
@@ -176,7 +193,7 @@ impl RustyAirSdrApp {
             // the channel stays on the same frequency when it is still in the band
             let keep = band.center + self.s.offset - freq;
             self.s.center = freq.max(0.0).round();
-            self.s.offset = if keep.abs() <= band.rate / 2.0 { keep } else { 0.0 };
+            self.s.offset = if self.in_display(keep) { keep } else { 0.0 };
             ui.close();
         }
         let full = if self.crop_edges() { "Show the middle 80%" } else { "Show the whole band" };

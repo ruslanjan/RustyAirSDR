@@ -38,13 +38,12 @@ impl RustyAirSdrApp {
     /// The outermost tuning steps in the displayed band. For the engine the edge itself is not in it: a
     /// channel there gives no signal, and a red line that moves all the parts of the window.
     pub(in crate::app) fn steps_in_band(&self, step: Hz) -> (Hz, Hz) {
-        let half = self.display_band().rate / 2.0;
-        let most = (half - 1.0).max(0.0);
+        let (left, right) = self.display_limits();
         let inside = |edge: Hz, back: Hz| {
             let on = self.on_step(edge, step);
-            (if on.abs() < half { on } else { on + back }).clamp(-most, most)
+            (if left < on && on < right { on } else { on + back }).clamp((left + 1.0).min(0.0), (right - 1.0).max(0.0))
         };
-        let (lo, hi) = (inside(-half, step), inside(half, -step));
+        let (lo, hi) = (inside(left, step), inside(right, -step));
         (lo.min(hi), hi.max(lo))
     }
 
@@ -101,7 +100,7 @@ impl RustyAirSdrApp {
         let band = self.band();
         let center = if self.can_retune() && self.s.center.is_finite() && self.s.center > 0.0 { self.s.center } else { band.center };
         let step = if snap { self.s.step() } else { 0.0 };
-        let plan = if self.crop_edges() && (target - center).abs() >= self.display_band().rate / 2.0 {
+        let plan = if self.crop_edges() && !self.in_display(target - center) {
             TunePlan::Center(target)
         } else {
             tune_plan(target, center, band.rate, self.can_retune())
@@ -131,16 +130,47 @@ impl RustyAirSdrApp {
         self.s.prefs.middle_80 && self.can_retune()
     }
 
+    /// Offsets from the tuned centre. The driver limits already include the
+    /// converter and tune-beside shift. Use all the clean bins up to 80%.
+    pub(in crate::app) fn display_limits(&self) -> (Hz, Hz) {
+        let rate = self.band().rate;
+        if !self.crop_edges() {
+            return (-rate / 2.0, rate / 2.0);
+        }
+        let (a, b) = rusty_air_sdr_engine::valid_span(rate, self.picture().1);
+        let (lo, hi) = self.snap.usable
+            .filter(|&(l, h)| l.is_finite() && h.is_finite() && l < 0.0 && h > 0.0)
+            .map_or((a, b), |(l, h)| (a.max(l), b.min(h)));
+        let width = rate * crate::widgets::view::MIDDLE_80;
+        if hi - lo <= width {
+            return (lo, hi);
+        }
+        let left = (-width / 2.0).max(lo).min(hi - width);
+        (left, left + width)
+    }
+
+    pub(in crate::app) fn in_display(&self, offset: Hz) -> bool {
+        let (lo, hi) = self.display_limits();
+        offset > lo && offset < hi
+    }
+
     pub(super) fn display_fraction(&self) -> f64 {
-        if self.crop_edges() { crate::widgets::view::MIDDLE_80 } else { 1.0 }
+        self.display_band().rate / self.band().rate
+    }
+
+    /// The screen can be off-centre. Keep the dial and the tuning grid
+    /// referenced to the radio, even with an asymmetric filter.
+    pub(in crate::app) fn view_band(&self, band: Band) -> Band {
+        let (lo, hi) = self.display_limits();
+        Band { center: band.center + (lo + hi) * 0.5, ..band }
     }
 
     /// Pan, zoom and tuning are relative to this band. The FFT, history,
     /// signal identification and recording still use the full sample rate.
     pub(in crate::app) fn display_band(&self) -> Band {
         let data = self.band();
-        let rate = data.rate * self.display_fraction();
-        Band { center: self.display_center(data), rate }
+        let (lo, hi) = self.display_limits();
+        Band { center: self.display_center(data), rate: hi - lo }
     }
 
     /// A drag moves the radio's centre by `by`, on a screen of `hz_per_px`.

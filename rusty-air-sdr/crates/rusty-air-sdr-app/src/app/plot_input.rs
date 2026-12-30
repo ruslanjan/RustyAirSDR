@@ -38,13 +38,11 @@ impl RustyAirSdrApp {
         if self.crop_edges() && v.zoom > 1.0 && by != 0.0 {
             let half = v.visible(band).rate / 2.0;
             let edge = band.rate / 2.0;
-            let (lo, hi) = self.snap.usable.unwrap_or((-edge, edge));
             // At deep zoom, leave up to half a screen in reserve for
             // motion while the radio gathers the first complete FFT.
             let reserve = half.min((edge / 2.0 - half).max(0.0));
-            let left = (lo.max(-edge) + half + reserve).min(0.0);
-            let right = (hi.min(edge) - half - reserve).max(0.0);
-            let pan = v.pan.clamp(left, right);
+            let limit = (edge - half - reserve).max(0.0);
+            let pan = v.pan.clamp(-limit, limit);
             rest += v.pan - pan;
             v.pan = pan;
         }
@@ -65,7 +63,7 @@ impl RustyAirSdrApp {
         }
         for id in d.plots {
             if let Some(r) = ui.ctx().read_response(id) {
-                self.plot_mouse(ui, &r, self.display_band(), d.axis, d.max_zoom);
+                self.plot_mouse(ui, &r, self.display_band(), d.axis, d.max_zoom, id == d.plots[1]);
             }
         }
     }

@@ -105,20 +105,27 @@ impl Worker {
         let picture = &block[before..];
         self.spectrum.push(picture);
         self.detail.push(picture);
-        let mut new_frame = false;
-        if let Some(frame) = self.spectrum.take() {
+        let full = self.spectrum.take();
+        let new_frame = full.is_some();
+        let picture = full.map(|frame| (frame, None)).or_else(|| {
+            self.hand.drag_frame(&self.spectrum, self.spec_seq, picture).map(|(frame, rbw)| (frame, Some(rbw)))
+        });
+        if let Some((frame, rbw)) = picture {
             self.spec_out = frame;
+            self.preview_rbw = rbw;
             dc::blank_wrapped(&mut self.spec_out, self.rate, self.beside.shift);
             self.usable = self.usable_now();
             self.spec_seq += 1;
             self.spec_tuning = Some(self.tuning());
             self.hand.frame();
+            self.dirty = true;
+        }
+        // Only real full-resolution bins go to measurements, detail and spectrum taps.
+        if new_frame {
             let (base, shift) = (self.spectrum.size(), self.beside.shift);
             self.detail.at = SpectrumAt { center: self.tuned_center(), dc_shift: shift };
             self.detail
                 .frame(base, self.rate, shift, self.spec_seq, SPECTRUM_AVERAGING);
-            self.dirty = true;
-            new_frame = true;
             self.meter_frame();
             self.faint.frame(&self.spectrum, self.beside.shift);
         }
@@ -314,8 +321,8 @@ impl Worker {
             spectrum_seq: self.spec_seq,
             spectrum_at: self.spec_tuning.map(|t| SpectrumAt { center: t.center, dc_shift: t.dc_shift }),
             usable: self.usable.filter(|_| !self.spec_out.is_empty()),
-            detail: self.detail.out(),
-            faint: self.faint.out(),
+            detail: if self.preview_rbw.is_none() { self.detail.out() } else { None },
+            faint: if self.preview_rbw.is_none() { self.faint.out() } else { None },
             status: self.status.clone(),
             receiver_status: self.status.clone(),
             // a refused gain or channel can stay in `error` after Stop: that is no lost source
@@ -343,7 +350,7 @@ impl Worker {
                 .map(|p| (20.0 * p.max(1e-6).log10()).clamp(-120.0, 20.0)),
             dc_removal: self.dc_remove,
             station_search: self.search.on,
-            spectrum_rbw_hz: self.spectrum.rbw_hz(),
+            spectrum_rbw_hz: self.preview_rbw.unwrap_or_else(|| self.spectrum.rbw_hz()),
             fft_auto: self.fft_auto,
             dc_mode: self.beside.mode,
             dc_shift: self.beside.shift,

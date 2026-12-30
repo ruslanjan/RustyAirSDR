@@ -113,6 +113,7 @@ impl Axis {
 #[cfg(test)]
 #[derive(Debug, Default, Clone, Copy)]
 pub(super) struct Geom {
+    pub dial: Hz,
     pub view: Option<Band>,
     pub x: (f32, f32),
     pub spectrum: Option<Rect>,
@@ -183,6 +184,7 @@ impl RustyAirSdrApp {
             self.run_state_label(ui);
             // the trace of a zoomed view is from a larger FFT (`Snapshot::detail`)
             let fft = Trace::pick(&self.snap.spectrum, self.snap.detail.as_deref(), self.picture().0, vis).fft;
+            let fft = if fft == self.snap.spectrum.len() { self.snap.measured_bins() } else { fft };
             let fft = if fft > 0 || self.s.prefs.fft_auto { fft } else { self.s.fft_size };
             let (rbw, per_px) = resolution(band.rate, fft, vis.rate, plot_px);
             // a narrow window has room for the bandwidth only, on a line of its own
@@ -207,8 +209,6 @@ impl RustyAirSdrApp {
     }
 
     pub(super) fn central(&mut self, ui: &mut Ui) {
-        // the mouse and the fingers first: the picture of this frame has their move
-        self.plot_input(ui);
         // `data` is the band of the samples; `band` is the band that the radio
         // is going to. The last complete FFT can predate both of them.
         let data = self.band();
@@ -228,13 +228,14 @@ impl RustyAirSdrApp {
             self.s.zoom = z;
         }
         // a new channel that is not on the screen: bring the view to it
-        let mut view = self.view(band);
+        let screen = self.view_band(band);
+        let mut view = self.view(screen);
         if self.followed_offset != Some(self.s.offset) {
             self.followed_offset = Some(self.s.offset);
-            view = view.following(band, band.center + self.s.offset, max_zoom);
+            view = view.following(screen, band.center + self.s.offset, max_zoom);
         }
         self.set_view(view);
-        let requested = view.visible(band);
+        let requested = view.visible(screen);
         self.spectrum_view = finer_part(requested, data);
         // Keep accepting every drag and wheel step while the device catches
         // up. Only the painted axis is limited by the samples on hand.
@@ -320,6 +321,7 @@ impl RustyAirSdrApp {
                 self.edge_marks(ui, (out.response.id, out.response.rect), band, axis, true);
                 self.spectrum_favourites(ui, labels.unwrap_or(out.response.rect), axis);
                 self.divider(ui, plot_w, plots_h);
+                self.waterfall.set_live_view(requested.center - band.center);
                 let waterfall = self.waterfall_area(ui, &snap, band, axis, &out);
                 self.drawn = Some(Drawn { axis, max_zoom, scale, plots: [out.response.id, waterfall] });
             });
@@ -358,7 +360,7 @@ impl RustyAirSdrApp {
         let avail = ui.available_rect_before_wrap();
         let rect = Rect::from_min_max(pos2(axis.x0.max(avail.left()), avail.top()), pos2(axis.x1.min(avail.right()), avail.bottom()));
         ui.allocate_rect(avail, Sense::hover());
-        // the rows are at the frequencies that they were made at
+        // Retuning changes incoming rows. An in-band pan moves the crop.
         let (data, dc_shift) = self.picture();
         let radio = self.can_retune();
         if radio {
@@ -366,21 +368,22 @@ impl RustyAirSdrApp {
         } else {
             self.waterfall.follow(data.center, data.rate);
         }
-        // the edge without signal (tune beside) goes into the history as no
-        // data: a row keeps it when the radio later goes to the other side
-        let spectrum = no_signal_blank(&snap.spectrum, (0.0, 1.0), data.rate, dc_shift);
-        let detail_db = snap.detail.as_deref().map(|d| no_signal_blank(&d.spectrum, d.span, data.rate, d.at.dc_shift));
-        let detail = snap.detail.as_deref().zip(detail_db.as_deref()).map(|(d, db)| {
-            let moved = detail_moved(d, data);
-            // An old detail can still name a relative window but cannot supply new samples.
-            let fresh = d.seq == snap.spectrum_seq && moved == 0.0;
-            DetailRow { db, span: d.span, fft: d.fft_size, fresh, moved: if radio { 0.0 } else { moved } }
-        });
         let (look, fps) = (self.s.waterfall, super::SPECTRUM_FPS);
         self.waterfall.set_clock(ui.input(|i| i.time), rows_per_sec(look.row_rate, fps));
         self.waterfall.set_row_rate(frames_per_row(look.row_rate, fps), look.combine);
         self.waterfall.set_inner(out.inner);
-        self.waterfall.feed_smoothed(&spectrum, snap.spectrum_seq, detail, look.smooth_s, fps);
+        // Pointer frames can outnumber FFTs. Avoid copying and masking
+        // the whole capture and detail again for each mouse event.
+        if self.waterfall.needs_row(snap.spectrum_seq) {
+            let spectrum = no_signal_blank(&snap.spectrum, (0.0, 1.0), data.rate, dc_shift);
+            let detail_db = snap.detail.as_deref().map(|d| no_signal_blank(&d.spectrum, d.span, data.rate, d.at.dc_shift));
+            let detail = snap.detail.as_deref().zip(detail_db.as_deref()).map(|(d, db)| {
+                let moved = detail_moved(d, data);
+                let fresh = d.seq == snap.spectrum_seq && moved == 0.0;
+                DetailRow { db, span: d.span, fft: d.fft_size, fresh, moved: if radio { 0.0 } else { moved } }
+            });
+            self.waterfall.feed_smoothed(&spectrum, snap.spectrum_seq, detail, look.smooth_s, fps);
+        }
         let part = |f: Hz| if data.rate > 0.0 { (f - data.lo()) / data.rate } else { 0.0 };
         let view = (part(axis.view.lo()), part(axis.view.hi()));
         self.waterfall.paint(ui, rect, view, self.s.colormap, out.wf_levels);
@@ -432,9 +435,8 @@ fn covered_view(requested: Band, pic: Band, shift: Hz, usable: Option<(Hz, Hz)>)
     if let Some((from, to)) = usable {
         // Fit zoomed views inside the actual passband. A receiver can
         // have a narrower or asymmetric passband even at the 80% setting.
-        let half = requested.rate / 2.0;
-        lo = lo.max(from.min(-half));
-        hi = hi.min(to.max(half));
+        lo = lo.max(from);
+        hi = hi.min(to);
     }
     let half = requested.rate / 2.0;
     let center = if lo + half <= hi - half {

@@ -8,7 +8,7 @@
 
 use super::auto_levels::{AutoLevels, auto_ranges};
 use super::band_edges::{BandEdges, floor_and_peak};
-use super::spectrum_avg::TraceAverager;
+use super::spectrum_avg::{TraceAverager, smooth_columns};
 use super::spectrum_trace::{PeakHold, detail_wanted};
 pub use super::spectrum_trace::Trace;
 use super::view::{bin_range, bins_band};
@@ -92,8 +92,6 @@ pub struct SpectrumView {
 
 /// The automatic levels wait at most this long for the finer spectrum, seconds: a deep zoom takes 2 s of samples.
 const WAIT_S: f32 = 3.0;
-/// The radio's centre moved by more than this part of the trace: another picture, with levels of its own.
-const SAME_PICTURE: f64 = 0.4;
 
 /// What the spectrum reports back to the app.
 pub struct SpectrumOut {
@@ -214,12 +212,15 @@ impl SpectrumView {
             _ => 1,
         };
         // the frames of a new source count from the start
-        let new_source = self.last_seq.is_none_or(|last| p.seq < last) || (new && std::mem::take(&mut self.other_source));
+        let new_source = (new && std::mem::take(&mut self.other_source)) || self.last_seq.is_none_or(|last| p.seq < last);
         self.last_seq = Some(p.seq);
         // the finer spectrum when it covers the view
         let trace = Trace::pick(p.spectrum, p.detail, p.band, p.view);
         if new_source || self.levels_of.1 != p.band.rate {
             self.avg = TraceAverager::default();
+            // A repaint between switching sources and receiving fresh data
+            // can have filled peak hold again with the previous spectrum.
+            self.reset_peak();
         }
         // A deep zoom can reuse a detail across several whole-band frames.
         let stale = trace.fft > p.spectrum.len() && p.detail.is_some_and(|d| d.seq != p.seq);
@@ -243,7 +244,9 @@ impl SpectrumView {
         let holds = waits && same_source && self.waited as f32 <= WAIT_S * p.fps && self.levels.shown().is_some();
         if !holds {
             let (moved, fft) = ((p.band.center - self.levels_of.0).abs(), self.levels_of.2);
-            if !same_source || fft != trace.fft || moved > trace.band(p.band).rate * SAME_PICTURE {
+            // Even a fast drag can move over half a capture between frames.
+            // Keep the scale while captures overlap, never the old samples.
+            if !same_source || fft != trace.fft || moved >= p.band.rate {
                 self.levels.new_band();
             } else if moved > 0.0 {
                 self.levels.dragged();
@@ -265,8 +268,12 @@ impl SpectrumView {
         let bins = bin_range(band, n, view);
         let part = bins_band(band, n, &bins);
         let cols = ((ui.available_width() * ui.ctx().pixels_per_point()) as usize).clamp(64, 4096);
-        let to_points = |s: &[f32]| -> Vec<[f64; 2]> {
-            let r = reduce_max(s.get(bins.clone()).unwrap_or(&[]), cols);
+        let to_points = |s: &[f32], live: bool| -> Vec<[f64; 2]> {
+            let mut r = reduce_max(s.get(bins.clone()).unwrap_or(&[]), cols);
+            // Leave individual FFT bins and the peak-hold envelope exact.
+            if live && bins.len() > cols {
+                smooth_columns(&mut r);
+            }
             let n = r.len();
             // Cover the half-bin at each capture edge. At deep zoom just
             // one coarse bin may be on screen while waiting for detail.
@@ -280,8 +287,8 @@ impl SpectrumView {
             }
             points
         };
-        let trace = to_points(src);
-        let peak = (p.peak_hold && self.peak.db.len() == n && n > 0).then(|| to_points(&self.peak.db));
+        let trace = to_points(src, true);
+        let peak = (p.peak_hold && self.peak.db.len() == n && n > 0).then(|| to_points(&self.peak.db, false));
         let dark = ui.visuals().dark_mode;
         let line_color = if dark { Color32::from_rgb(230, 244, 255) } else { Color32::from_rgb(30, 60, 120) };
         let peak_color = Color32::from_rgb(230, 150, 60);

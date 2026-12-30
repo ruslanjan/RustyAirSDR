@@ -68,7 +68,7 @@ impl RustyAirSdrApp {
             // When another flick starts before the last retune has a frame,
             // the edge can carry the marker underneath the returning finger.
             // Allow a deliberate grab on the handle, but keep panning elsewhere.
-            let catching_up = self.kept.edge && (axis.view.center - band.center - self.view_pan).abs() > axis.hz_per_px();
+            let catching_up = self.kept.edge && (axis.view.center - self.view_band(band).center - self.view_pan).abs() > axis.hz_per_px();
             let by_handle = p.y >= resp.rect.bottom() - HANDLE_UP - HANDLE.y;
             self.mobile.grab = if seen && (p.x - x).abs() <= GRAB_X && (!catching_up || by_handle) {
                 Grab::Marker(self.s.offset)
@@ -85,8 +85,8 @@ impl RustyAirSdrApp {
         // from where the finger came down: the way before egui calls it a drag counts too
         let raw = raw + f64::from(at.x - from.x) * axis.hz_per_px();
         // the edges of the band are not in it
-        let half = (band.rate / 2.0 - 1.0).max(0.0);
-        let (lo, hi) = ((axis.view.lo() - band.center).max(-half), (axis.view.hi() - band.center).min(half));
+        let (left, right) = self.display_limits();
+        let (lo, hi) = ((axis.view.lo() - band.center).max(left + 1.0), (axis.view.hi() - band.center).min(right - 1.0));
         let g = self.grid_shift();
         self.s.offset = held_offset(raw + g, drag_step(self.s.step(), STEP_X * axis.hz_per_px()), lo + g, hi + g) - g;
         // the channel is under the finger: the view must not jump

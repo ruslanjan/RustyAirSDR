@@ -159,6 +159,7 @@ impl Worker {
                 s
             },
             spec_out: Vec::new(),
+            preview_rbw: None,
             usable: None,
             spec_seq: 0,
             spec_tuning: None,

@@ -11,11 +11,12 @@ struct Shown {
     ctx: egui::Context,
     view: SpectrumView,
     seq: u64,
+    peak_hold: bool,
 }
 
 impl Shown {
     fn new() -> Shown {
-        Shown { ctx: egui::Context::default(), view: SpectrumView::default(), seq: 0 }
+        Shown { ctx: egui::Context::default(), view: SpectrumView::default(), seq: 0, peak_hold: false }
     }
 
     /// A frame of noise at `floor` with the radio at `center`, and at a zoom of 8 the detail with its own noise. The
@@ -37,7 +38,7 @@ impl Shown {
             mode: ModeId("nfm"),
             channel_band: (-6e3, 6e3),
             offset: 0.0,
-            peak_hold: false,
+            peak_hold: self.peak_hold,
             auto_range: true,
             spec_range: (-120.0, 0.0),
             wf_range: (-120.0, 0.0),
@@ -71,6 +72,30 @@ fn a_drag_of_the_radio_keeps_the_brightness() {
     }
     // a jump to another band is followed at once
     let now = p.frame(145e6, -94.0, 1.0, None);
+    assert!((now - was + 4.0).abs() < 0.1, "{was} {now}");
+}
+
+#[test]
+fn a_repaint_before_the_first_new_source_frame_cannot_restore_old_peaks() {
+    let mut p = Shown::new();
+    p.peak_hold = true;
+    p.frame(100e6, -45.0, 1.0, None);
+    p.view.reset_peak();
+    p.view.new_source();
+    p.seq = 0; // repaint the same frame while waiting
+    p.frame(100e6, -45.0, 1.0, None);
+    p.frame(100e6, -96.0, 1.0, None);
+    assert_eq!(p.view.peak.db, vec![-96.0; 2048]);
+}
+
+#[test]
+fn a_fast_pan_keeps_the_scale_until_the_captures_no_longer_overlap() {
+    let mut p = Shown::new();
+    let was = p.frame(100e6, -90.0, 1.0, None);
+    for center in [98.5e6, 97e6, 98.5e6, 100e6] {
+        assert_eq!(p.frame(center, -92.4, 1.0, None), was);
+    }
+    let now = p.frame(100e6 - RATE, -94.0, 1.0, None);
     assert!((now - was + 4.0).abs() < 0.1, "{was} {now}");
 }
 

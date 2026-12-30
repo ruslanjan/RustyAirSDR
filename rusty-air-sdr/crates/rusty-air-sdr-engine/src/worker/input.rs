@@ -101,6 +101,7 @@ impl Worker {
     /// next one comes. One that is of this band stays after Stop, to look at.
     pub(super) fn forget_picture(&mut self) {
         self.spec_out.clear();
+        self.preview_rbw = None;
         self.spectrum.reset();
         self.detail.reset();
         self.faint = Default::default();

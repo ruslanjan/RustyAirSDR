@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-//! Averaging of the spectrum trace in time (OnAir's "Spectrum averaging").
+//! Smoothing of the spectrum line and averaging in time (OnAir's "Spectrum averaging").
 //! The engine sends 30 spectra a second; with a fast radio each one jumps
 //! by the noise, and the trace flickers. The average is of power, over a
 //! time constant in seconds, so a steady signal keeps its level and the
@@ -15,6 +15,26 @@ pub const MAX_AVG_S: f32 = 3.0;
 /// The setting in its range (a hand-edited settings file).
 pub fn sane(v: f32) -> f32 {
     if v.is_finite() { v.clamp(0.0, MAX_AVG_S) } else { 0.0 }
+}
+
+/// Calm the small variations between adjacent screen columns after peak
+/// reduction. A 1:2:1 filter fades out between 2 and 4 dB of contrast on
+/// either side, so a narrow carrier neither shrinks nor spreads. Only
+/// this frame contributes, including the first one after a retune.
+pub(super) fn smooth_columns(db: &mut [f32]) {
+    if db.len() < 3 {
+        return;
+    }
+    let mut left = db[0];
+    for i in 1..db.len() - 1 {
+        let (mid, right) = (db[i], db[i + 1]);
+        let contrast = (left - mid).abs().max((right - mid).abs());
+        if contrast < 4.0 && left.is_finite() && mid.is_finite() && right.is_finite() {
+            let weight = ((4.0 - contrast) * 0.5).min(1.0);
+            db[i] = mid + weight * 0.25 * ((left - mid) + (right - mid));
+        }
+        left = mid;
+    }
 }
 
 /// The averaged trace of the spectrum view.
@@ -44,6 +64,24 @@ impl TraceAverager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn smoothing_keeps_single_column_bursts_sharp_without_a_trail() {
+        let mut line = [-100.0, -102.0, -100.0, -102.0, -100.0, -94.0, -100.0, -61.0, -100.0];
+        smooth_columns(&mut line);
+        assert_eq!(&line[1..4], &[-101.0; 3]);
+        assert_eq!(&line[4..], &[-100.0, -94.0, -100.0, -61.0, -100.0]);
+    }
+
+    #[test]
+    fn a_capture_edge_does_not_pull_the_line_down() {
+        let mut line = [f32::NEG_INFINITY, -100.0, -102.0, f32::NAN];
+        smooth_columns(&mut line);
+        assert_eq!(&line[1..3], &[-100.0, -102.0]);
+        assert!(line[3].is_nan());
+        smooth_columns(&mut []);
+        smooth_columns(&mut [-100.0]);
+    }
 
     #[test]
     fn trace_rises_faster_than_it_falls_and_redraws_only_on_new_data() {

@@ -66,12 +66,13 @@ impl CallsPanel {
     /// Show the tab. `caps`: the listen settings of the running receiver; the picks go out through `take_params`.
     pub fn ui(&mut self, ui: &mut Ui, caps: &ListenCaps, empty: &Empty) {
         self.tick(SystemTime::now());
+        self.replay_status(ui);
         if is_touch(ui) {
             return self.phone_ui(ui, caps, empty);
         }
         let count = self.count();
         ui.horizontal_wrapped(|ui| self.tools(ui));
-        if caps.any() {
+        if caps.any() && !self.replay.active() {
             self.listen_row(ui, caps);
         }
         let shown = self.visible();
@@ -86,17 +87,23 @@ impl CallsPanel {
         let details_h = if self.selected.is_some() { 230.0 } else { 0.0 };
         let list_h = (ui.available_height() - details_h).max(80.0);
         let row_h = ui.text_style_height(&egui::TextStyle::Body) + 4.0;
+        let compact = ui.available_width() < 490.0;
         let mut listen = None;
         egui::ScrollArea::both().id_salt("calls-list").max_height(list_h).auto_shrink([false, false]).show_rows(
             ui,
             row_h,
             shown.len() + 1,
             |ui, range| {
-                egui::Grid::new("calls-grid").num_columns(7).striped(true).min_row_height(row_h - 4.0).show(ui, |ui| {
+                egui::Grid::new(("calls-grid", compact)).num_columns(7).striped(true).min_row_height(row_h - 4.0).show(ui, |ui| {
                     for r in range {
                         if r == 0 {
-                            // the state and the length are in view in a narrow panel; the count of events can wait for a scroll
-                            for h in ["Start (UTC)", "State", "Length", "Name", "Listen", "Sound", "Events"] {
+                            // Keep the call name and playback in view even with both side panels open.
+                            let headings = if compact {
+                                ["Length", "Listen", "Name", "State", "Sound", "Start (UTC)", "Events"]
+                            } else {
+                                ["Start (UTC)", "State", "Length", "Name", "Listen", "Sound", "Events"]
+                            };
+                            for h in headings {
                                 ui.label(RichText::new(h).strong());
                             }
                             ui.end_row();
@@ -111,12 +118,21 @@ impl CallsPanel {
                         if c.keep {
                             name.push_str("  [kept]");
                         }
-                        let color = state_color(ui, c);
-                        let on_start = ui.selectable_label(sel, RichText::new(start_text(c.start)).monospace()).clicked();
-                        ui.colored_label(color, c.state());
-                        ui.monospace(length_of(c));
-                        let clicked = on_start | ui.selectable_label(sel, name).clicked();
-                        if c.playing && c.active {
+                        let (state, color, length) = (c.state(), state_color(ui, c), length_of(c));
+                        let start = start_text(c.start);
+                        let mut clicked = false;
+                        if compact {
+                            ui.monospace(&length);
+                        } else {
+                            clicked = ui.selectable_label(sel, RichText::new(&start).monospace()).clicked();
+                            ui.colored_label(color, state);
+                            ui.monospace(&length);
+                            clicked |= ui.selectable_label(sel, &name).clicked();
+                        }
+                        let row = self.desk.as_ref().map_or(RowAudio::None, |d| d.lock().row(c));
+                        if let Some(clip) = self.clip(c) {
+                            self.play_button(ui, id, clip);
+                        } else if c.playing && c.active && !self.replay.active() {
                             ui.colored_label(Color32::from_rgb(110, 200, 120), "playing").on_hover_text("The receiver plays this call now");
                         } else if listenable(c, caps) {
                             if ui.small_button("Listen").on_hover_text(LISTEN_TIP).clicked() {
@@ -125,8 +141,14 @@ impl CallsPanel {
                         } else {
                             ui.label("");
                         }
-                        let row = self.desk.as_ref().map_or(RowAudio::None, |d| d.lock().row(c));
+                        if compact {
+                            clicked |= ui.selectable_label(sel, name).clicked();
+                            ui.colored_label(color, state);
+                        }
                         self.sound_cell(ui, id, &row);
+                        if compact {
+                            clicked |= ui.selectable_label(sel, RichText::new(start).monospace()).clicked();
+                        }
                         ui.monospace(events.to_string());
                         ui.end_row();
                         if clicked {
@@ -137,6 +159,7 @@ impl CallsPanel {
             },
         );
         if let Some(id) = listen {
+            self.replay.stop();
             self.listen_to(id, caps);
             self.selected = Some(id);
         }
@@ -297,15 +320,16 @@ impl CallsPanel {
         let held = self.held(caps);
         let mut pick: Option<fn(&mut CallsPanel, u64, &ListenCaps)> = None;
         let desk = self.desk.clone();
+        let playable = self.find(id).and_then(|c| self.clip(c));
         let Some(c) = self.find_mut(id) else {
             return;
         };
         egui::ScrollArea::vertical().id_salt("call-details").auto_shrink([false, false]).show(ui, |ui| {
-            if caps.mode == Some(c.mode) && caps.any() {
+            if caps.mode == Some(c.mode) && caps.any() && c.wide_freq_hz.is_none() {
                 ui.horizontal_wrapped(|ui| {
                     let slot_ok = caps.slot.is_some() && c.slot.parse::<u32>().is_ok();
                     let ok = slot_ok && listenable(c, caps);
-                    if ui.add_enabled(ok, egui::Button::new("Listen")).on_hover_text(LISTEN_TIP).clicked() {
+                    if c.active && ui.add_enabled(ok, egui::Button::new("Listen")).on_hover_text(LISTEN_TIP).clicked() {
                         pick = Some(CallsPanel::listen_to);
                     }
                     let slot_held = held == Listen::Slot(c.slot.clone());
@@ -333,6 +357,11 @@ impl CallsPanel {
             }
             let secs = c.length_s().map_or(String::new(), |s| format!(", {s:.0} s"));
             ui.label(RichText::new(format!("{}{secs}", c.name())).strong());
+            if let Some(hz) = c.wide_freq_hz {
+                ui.weak(format!("Whole span heard this call at {:.5} MHz. No audio was captured.", hz / 1e6));
+            } else if !c.active && !c.elsewhere() && !c.encrypted && playable.is_none() {
+                ui.weak("No audio available for replay.");
+            }
             ui.weak(format!("{} UTC  -  {}{}", start_text(c.start), length_of(c), if c.active { "  (on the air)" } else { "" }));
             ui.checkbox(&mut c.keep, "Keep (never delete)").on_hover_text("A kept call stays when the list is full and when you press Clear");
             let to = match (c.group, known(&c.to)) {
@@ -385,6 +414,7 @@ impl CallsPanel {
             }
         });
         if let Some(f) = pick {
+            self.replay.stop();
             f(self, id, caps);
         }
     }
@@ -395,7 +425,7 @@ const LISTEN_TIP: &str = "Play this call now instead of the one that plays (unti
 /// True when the receiver can be asked to play this call now: it is on the air, clear, heard here, of the running mode,
 /// and the receiver can pick its slot.
 pub(super) fn listenable(c: &Call, caps: &ListenCaps) -> bool {
-    caps.mode == Some(c.mode) && caps.slot.is_some() && c.active && !c.encrypted && !c.elsewhere() && !c.playing && c.slot.parse::<u32>().is_ok()
+    caps.mode == Some(c.mode) && caps.slot.is_some() && c.active && !c.encrypted && !c.elsewhere() && c.wide_freq_hz.is_none() && !c.playing && c.slot.parse::<u32>().is_ok()
 }
 
 /// Why a granted call was not played, and what makes the program go there by itself.

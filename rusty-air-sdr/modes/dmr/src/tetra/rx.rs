@@ -165,11 +165,6 @@ impl TetraReceiver {
     /// The end of the input: the sound and the call summary that are still held.
     pub fn flush(&mut self) -> RxOutput {
         let mut out = RxOutput::default();
-        let (ev, audio) = self.voice.flush();
-        if let Some(e) = ev {
-            self.voice_event(e, f64::MAX);
-        }
-        out.audio = audio;
         self.slots_flush(&mut out);
         out.decodes.append(&mut self.out);
         out
@@ -265,6 +260,14 @@ impl TetraReceiver {
                     d = d.field("source", t);
                 }
                 d
+            }
+            // Listen moved to a different slot. The recorder is still following this
+            // transmission and will report its full length when it actually ends.
+            VoiceEvent::End { tn, .. } if self.slots.followed(tn) => {
+                Decode::new(super::ID, format!("TETRA stopped listening to timeslot {tn}"))
+                    .field("timeslot", tn)
+                    .field("audio", "end")
+                    .field("kind", "control")
             }
             VoiceEvent::End { tn, sec, frames } => Decode::new(
                 super::ID,
@@ -495,9 +498,6 @@ impl TetraReceiver {
             // after the played voice: a timeslot it took now is not told again as not played
             self.slot_frame(f.tn, f.speech, slot, ce, scr, f.now);
             last = f.now;
-        }
-        if let Some(e) = self.voice.end_of_block(last) {
-            self.voice_event(e, last);
         }
         self.slots_end_of_block(last);
     }

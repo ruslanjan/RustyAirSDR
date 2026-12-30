@@ -43,6 +43,19 @@ fn the_end_that_comes_with_a_retune_is_of_the_call_before() {
     assert_eq!(rows(&p)[1], ("2", false, End::Done));
 }
 
+#[test]
+fn a_wide_slot_end_does_not_move_the_new_primary_call_before_a_retune() {
+    let mut p = CallsPanel::default();
+    let mode = Some(ModeId("tetra"));
+    let call = |id: u32| Decode::new(ModeId("tetra"), "voice").field("call_id", id).field("timeslot", 2);
+    let wide = || call(8).field("wide_freq_hz", 410_325_000);
+    p.take(&[wide().field("voice", "on")], true, mode, 410.0e6);
+    p.take(&[call(9).field("voice", "on").field("audio", "start"), wide().field("duration_s", 2)], true, mode, 410.1e6);
+    assert_eq!(p.len(), 2);
+    assert_eq!(p.playing().unwrap().call_id, "9");
+    assert_eq!(p.calls().next().unwrap().end, End::Done);
+}
+
 /// P25 phase 2 tells the grant of a call on another channel again after each retune or start: that is one call, and
 /// its length is not known here.
 #[test]

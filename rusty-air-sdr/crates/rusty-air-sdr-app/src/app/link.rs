@@ -335,7 +335,7 @@ impl RustyAirSdrApp {
         push!(volume, s.volume, Command::SetVolume(s.volume));
         push!(audio_device, s.audio_device.clone(), Command::SetAudioDevice(s.audio_device.clone()));
         // only one receiver plays its sound
-        let mute = s.muted || self.silenced;
+        let mute = s.muted || self.silenced || self.calls.replay.active();
         push!(muted, mute, Command::SetMute(mute));
         if self.sent.cleanup.as_ref() != Some(&s.cleanup) && self.send(Command::SetCleanupBank(s.cleanup.clone())) {
             self.sent.cleanup = Some(s.cleanup.clone());

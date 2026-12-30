@@ -58,7 +58,9 @@ impl CallsPanel {
         let call_id = get(d, "call_id").filter(|v| known(v));
         let slot = field(d, &SLOT_KEYS).map(|f| f.1);
         let session = self.session;
-        let ours = |c: &Call| c.mode == d.mode && c.session == session;
+        let network = get(d, "network").filter(|v| known(v));
+        let ours = |c: &Call| c.mode == d.mode && c.session == session && c.wide_freq_hz.is_none()
+            && network.is_none_or(|n| !known(&c.network) || c.network == n);
         let found = call_id
             .and_then(|id| self.calls.iter().rposition(|c| ours(c) && c.call_id == id))
             .or_else(|| slot.and_then(|s| self.calls.iter().rposition(|c| ours(c) && (c.active || !start) && c.slot == s)));
@@ -88,7 +90,7 @@ impl CallsPanel {
 
     /// Play this call now: hold its slot until the slot goes quiet, then let the receiver pick again.
     pub fn listen_to(&mut self, id: u64, caps: &ListenCaps) {
-        let Some(c) = self.find(id) else { return };
+        let Some(c) = self.find(id).filter(|c| c.wide_freq_hz.is_none()) else { return };
         let (mode, slot) = (c.mode, c.slot.clone());
         if caps.mode != Some(mode) || caps.slot.is_none() || slot.parse::<u32>().is_err() {
             return;
@@ -102,7 +104,7 @@ impl CallsPanel {
 
     /// Hold the slot of this call until the user picks Automatic.
     pub fn hold_slot(&mut self, id: u64, caps: &ListenCaps) {
-        let Some(slot) = self.find(id).filter(|c| caps.mode == Some(c.mode)).map(|c| c.slot.clone()) else { return };
+        let Some(slot) = self.find(id).filter(|c| caps.mode == Some(c.mode) && c.wide_freq_hz.is_none()).map(|c| c.slot.clone()) else { return };
         if caps.slot.is_none() || slot.parse::<u32>().is_err() {
             return;
         }
@@ -162,7 +164,7 @@ impl CallsPanel {
             self.listen = Listen::Auto;
             return;
         }
-        let busy = self.calls.iter().any(|c| c.mode == mode && c.session == self.session && c.active && c.slot == slot);
+        let busy = self.calls.iter().any(|c| c.mode == mode && c.session == self.session && c.wide_freq_hz.is_none() && c.active && c.slot == slot);
         if busy {
             self.listen = Listen::Call { mode, slot, quiet_since: None };
             return;

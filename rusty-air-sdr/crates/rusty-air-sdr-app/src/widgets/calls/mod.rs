@@ -29,7 +29,9 @@
 pub mod desk;
 mod listen;
 mod phone;
+mod replay;
 mod take;
+mod tetra;
 mod ui;
 mod view;
 
@@ -116,7 +118,7 @@ pub struct Call {
     /// The run of the receiver the call was heard in: see [`CallsPanel::scope`].
     pub session: u64,
     pub end: End,
-    /// True when a set-up event of the call came: the next one is another call.
+    /// True when a set-up event of the call came. TETRA can repeat it on several carriers.
     pub setup: bool,
     /// The receiver said it hears the voice of the call (`voice` "on") and will tell its end: no event in between
     /// is no end (see [`Call::idle_after`]).
@@ -125,6 +127,9 @@ pub struct Call {
     pub channel: String,
     /// The frequency of that channel, when the grant said it (Hz).
     pub channel_hz: Option<f64>,
+    /// Receiver supplying the call's slot. Whole-span receivers report decodes only.
+    /// None for the main receiver, whose slot can be played and recorded.
+    pub wide_freq_hz: Option<f64>,
     /// True when an event other than a grant came: the voice of the call is heard here.
     pub heard: bool,
     pub events: u32,
@@ -219,6 +224,8 @@ pub struct CallsPanel {
     next_id: u64,
     /// Counts the runs of the receiver; the mode and the frequency of this one.
     session: u64,
+    /// Earliest tuning session in the current uninterrupted run of this mode.
+    run_start: u64,
     tuned: Option<(Option<ModeId>, f64)>,
     pub search: String,
     pub only_active: bool,
@@ -235,6 +242,7 @@ pub struct CallsPanel {
     pub message: Option<(String, bool)>,
     /// Shared with the call recorder: the Record / Save buttons of the rows (None: no buttons).
     pub desk: Option<desk::CallDesk>,
+    pub(crate) replay: replay::Replay,
     /// What the user picked to listen to, and the settings to send for it.
     pub listen: Listen,
     pending: Vec<SetParam>,
@@ -269,7 +277,7 @@ impl CallsPanel {
     pub fn push(&mut self, decodes: &[Decode]) {
         for d in decodes {
             self.push_one(d);
-            if let Some(a) = get(d, "audio") {
+            if let Some(a) = get(d, "audio") && get(d, "wide_freq_hz").is_none() {
                 self.mark_playing(d, a == "start");
             }
         }
@@ -286,7 +294,15 @@ impl CallsPanel {
             let mode_kept = matches!((self.tuned, now), (Some(a), Some(b)) if a.0 == b.0);
             self.tuned = now;
             self.session += 1;
+            if !mode_kept {
+                self.run_start = self.session;
+            }
             for c in self.calls.iter_mut() {
+                // A retune of the main receiver does not retune the whole-span receivers.
+                if mode_kept && c.active && c.session >= self.run_start && c.wide_freq_hz.is_some() {
+                    c.session = self.session;
+                    continue;
+                }
                 // Keep the old session until the next grant or the voice confirms the match.
                 if !mode_kept || !c.elsewhere() {
                     c.active = false;
@@ -324,6 +340,7 @@ impl CallsPanel {
         let to_v = to.map_or("", |f| f.1);
         let slot = field(d, &SLOT_KEYS).map_or("", |f| f.1).to_owned();
         let network = get(d, "network").unwrap_or("");
+        let wide = get(d, "wide_freq_hz").and_then(|s| s.parse::<f64>().ok()).filter(|hz| hz.is_finite() && *hz > 0.0);
         let setup = get(d, "event") == Some("set-up");
         let same = |a: &str, b: &str| !known(a) || !known(b) || a == b;
         let gap = |c: &Call| d.time.duration_since(c.last).unwrap_or_default();
@@ -331,8 +348,8 @@ impl CallsPanel {
         // IDLE meanwhile): it is the same call
         let covers = |c: &Call| c.end == End::Open && dur.is_some_and(|s| gap(c).as_secs_f64() <= s + IDLE.as_secs_f64());
         let session = self.session;
-        let found = self.calls.iter().rposition(|c| {
-            if c.mode != d.mode || !same(&c.network, network) {
+        let matches = |c: &Call| {
+            if c.mode != d.mode || !same(&c.network, network) || c.wide_freq_hz != wide {
                 false
             } else if c.session != session && (grant || !c.active || !c.elsewhere()) {
                 // Recheck the grant even if we retuned before idle. An active grant's
@@ -357,7 +374,16 @@ impl CallsPanel {
                     && same(&c.from, from_v)
                     && (covers(c) || gap(c) <= c.idle_after().max(IDLE * 2))
             }
-        });
+        };
+        let found = if d.mode == ModeId("tetra") && !call_id.is_empty() {
+            match self.tetra_call(d, call_id, network, to_v, wide) {
+                tetra::Join::Ignore => return,
+                tetra::Join::Row(i) => Some(i),
+                tetra::Join::New => None,
+            }
+        } else {
+            self.calls.iter().rposition(matches)
+        };
         // the release of a call that is not in the list (its voice ended it already) is no call
         if found.is_none() && released {
             return;
@@ -387,6 +413,7 @@ impl CallsPanel {
                     voice: false,
                     channel: String::new(),
                     channel_hz: None,
+                    wide_freq_hz: wide,
                     heard: false,
                     events: 0,
                     active: true,
@@ -406,8 +433,23 @@ impl CallsPanel {
         let c = &mut self.calls[i];
         c.events += 1;
         c.active = true;
+        let switched = c.session != session;
         c.session = session;
-        if c.slot.is_empty() {
+        let local_grant = grant && yes("this_carrier");
+        // A whole-span copy may arrive before the main receiver, on another slot.
+        // Keep the slot and carrier together and prefer the voice we can record.
+        let main_voice = wide.is_none() && (voice_on || dur.is_some());
+        let main_grant = wide.is_none() && local_grant && (!c.voice || c.wide_freq_hz.is_some());
+        let prefer = switched || main_voice || main_grant || (!c.voice && voice_on);
+        if prefer && c.wide_freq_hz != wide {
+            c.wide_freq_hz = wide;
+            c.voice = false;
+            c.playing = false;
+            c.channel.clear();
+            c.channel_hz = None;
+            c.slot.clear();
+        }
+        if c.wide_freq_hz == wide && (c.slot.is_empty() || (prefer && known(&slot))) {
             c.slot = slot;
         }
         if c.call_id.is_empty() {
@@ -419,8 +461,8 @@ impl CallsPanel {
         c.setup |= setup;
         c.voice |= voice_on;
         // a grant on the carrier the receiver hears (TETRA `this_carrier`) is a call heard here
-        c.heard |= !grant || yes("this_carrier");
-        if grant && let Some(ch) = CHANNEL_KEYS.iter().find_map(|k| get(d, k)).filter(|v| known(v)) {
+        c.heard |= !grant || local_grant;
+        if grant && c.wide_freq_hz == wide && let Some(ch) = CHANNEL_KEYS.iter().find_map(|k| get(d, k)).filter(|v| known(v)) {
             c.channel = ch.to_owned();
             c.channel_hz = get(d, "freq_hz").and_then(|v| v.parse::<f64>().ok()).filter(|f| f.is_finite() && *f > 0.0);
         }

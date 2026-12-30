@@ -88,7 +88,12 @@ fn a_call_on_the_air_counts() {
         d.time = SystemTime::now() - Duration::from_secs(65);
         app.calls.push(&[d.clone()]);
         h.run_steps(4);
-        let counts = |h: &Harness<'_, State>| h.query_all_by_label_contains("1:0").next().is_some();
+        // Match the duration cell (or the duration after UTC on the phone).
+        // The start timestamp and the status clock can also contain "1:0".
+        let counts = |h: &Harness<'_, State>| {
+            h.query_all_by_label_contains("UTC, 1:0").next().is_some()
+                || (0..10).any(|s| h.query_all_by_label(&format!("1:0{s}")).next().is_some())
+        };
         assert!(counts(&h), "{size:?}");
         // a stop: its end did not come and no sound of it is held, so its length is not known
         h.state_mut().0.calls.scope(false, None, 0.0);

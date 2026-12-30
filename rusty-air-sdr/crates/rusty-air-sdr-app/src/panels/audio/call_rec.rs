@@ -59,8 +59,8 @@ struct Shared {
     error: Mutex<String>,
     /// A save failed since the folder was last checked.
     failed: AtomicBool,
-    /// Seconds of sound held of each call.
-    held: Mutex<HashMap<u64, f64>>,
+    /// Duration and completed audio of each buffered call.
+    held: Mutex<HashMap<u64, Tape>>,
     /// When sound last came for each call.
     heard: Mutex<HashMap<u64, Instant>>,
     /// What saving each call gave.
@@ -115,7 +115,10 @@ fn work(rx: &Receiver<Msg>, s: &Shared) {
                     t.audio(&stream, &b, Instant::now());
                     changed = true;
                 }
-                Msg::Route(r) => t.set_route(r),
+                Msg::Route(r) => {
+                    t.set_route(r);
+                    changed = true;
+                }
                 Msg::Save { id, path, json, mp3 } => {
                     let r = match t.save(id, &path, &json, mp3) {
                         Ok(Done::Saved(p, secs)) => {
@@ -360,7 +363,7 @@ impl CallRecorder {
             let mut checked = self.checked.clone();
             for c in &d.calls {
                 let wanted = (auto && !c.elsewhere()) || d.save.contains(&c.id);
-                if !wanted || c.encrypted || c.elsewhere() || self.done.contains(&c.id) {
+                if !wanted || c.encrypted || c.elsewhere() || c.wide_freq_hz.is_some() || self.done.contains(&c.id) {
                     continue;
                 }
                 ready(&mut dir, &mut checked, &self.shared);
@@ -407,11 +410,17 @@ impl CallRecorder {
             d.dir.clone_from(dir);
             let heard = lock(&self.shared.heard).clone();
             let sounding = |c: &Call| heard.get(&c.id).is_some_and(|t| now.saturating_duration_since(*t) < QUIET);
-            let live = |c: &Call| on_air(c, wall, sounding(c));
+            // Whole span sends decodes, not the samples of the other carriers.
+            let live = |c: &Call| c.wide_freq_hz.is_none() && on_air(c, wall, sounding(c));
             // the call of each stream: the newest call on the air of each slot, and the newest of all for the one sound
             let mut route: HashMap<String, (u64, SystemTime)> = HashMap::new();
             for c in d.calls.iter().filter(|c| live(c)) {
                 self.freq.entry(c.id).or_insert(freq_hz);
+                // A TETRA setup or grant alone doesn't own the slot. Wait for
+                // its voice start, with the first samples kept in pre-roll.
+                if c.mode.0 == "tetra" && !c.voice {
+                    continue;
+                }
                 let keys = if c.slot.is_empty() { vec![MAIN.to_owned()] } else { vec![MAIN.to_owned(), c.slot.clone()] };
                 for k in keys {
                     let e = route.entry(k).or_insert((c.id, c.last));
@@ -429,7 +438,7 @@ impl CallRecorder {
             let ids: HashSet<u64> = d.calls.iter().map(|c| c.id).collect();
             for c in &d.calls {
                 let id = c.id;
-                let wanted = (auto && !c.elsewhere()) || d.save.contains(&id);
+                let wanted = c.wide_freq_hz.is_none() && ((auto && !c.elsewhere()) || d.save.contains(&id));
                 if self.done.contains(&id) {
                     continue;
                 }
@@ -462,20 +471,15 @@ impl CallRecorder {
             d.dir.clone_from(dir);
             self.last.1.clone_from(dir);
             // what is held of each call, for the rows of the Calls tab
-            let held = lock(&self.shared.held).clone();
+            let mut tapes = lock(&self.shared.held).clone();
             let mut results = lock(&self.shared.results);
             results.retain(|id, _| ids.contains(id));
-            let mut tapes = HashMap::new();
-            for id in held.keys().chain(results.keys()) {
-                let r = results.get(id);
-                tapes.insert(
-                    *id,
-                    Tape {
-                        secs: held.get(id).copied().unwrap_or(0.0),
-                        saved: r.and_then(|r| r.as_ref().ok().cloned()),
-                        error: r.and_then(|r| r.as_ref().err().cloned()),
-                    },
-                );
+            for (&id, result) in results.iter() {
+                let tape = tapes.entry(id).or_default();
+                match result {
+                    Ok(saved) => tape.saved = Some(saved.clone()),
+                    Err(e) => tape.error = Some(e.clone()),
+                }
             }
             d.tapes = tapes;
             d.save.retain(|id| ids.contains(id));

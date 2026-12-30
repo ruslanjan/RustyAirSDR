@@ -18,9 +18,12 @@ impl CallsPanel {
         if let Some(id) = self.selected.filter(|_| self.phone_details)
             && self.find(id).is_some()
         {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if ui.button("Back to the calls").clicked() {
                     self.phone_details = false;
+                }
+                if let Some(clip) = self.find(id).and_then(|c| self.clip(c)) {
+                    self.play_button(ui, id, clip);
                 }
                 // Record / Save of this call: on the desktop it is in the row
                 let row = self.desk.as_ref().zip(self.find(id)).map_or(RowAudio::None, |(d, c)| d.lock().row(c));
@@ -46,7 +49,7 @@ impl CallsPanel {
                 }
             });
             // what plays matters once there is a call to pick, or while the user's pick holds
-            if caps.any() && (self.count() > 0 || self.held(caps) != Listen::Auto) {
+            if caps.any() && !self.replay.active() && (self.count() > 0 || self.held(caps) != Listen::Auto) {
                 self.listen_row(ui, caps);
             }
             let shown = self.visible();
@@ -71,13 +74,18 @@ impl CallsPanel {
 
     /// "DMR 2145 -> 4601    active" over "12-23 07:43:07, 0:06, playing".
     fn phone_row(&mut self, ui: &mut Ui, id: u64, rect: Rect) {
-        let r = ui.interact(rect, ui.scope_id().with(("call", id)), Sense::click());
         let Some(c) = self.find(id) else { return };
+        let clip = self.clip(c);
+        let mut row = rect;
+        row.max.x -= 64.0;
+        let hit = if clip.is_some() { row } else { rect };
+        let r = ui.interact(hit, ui.scope_id().with(("call", id)), Sense::click());
+        let rect = row;
         let mut second = format!("{} UTC", start_text(c.start));
         if c.length_s().is_some() {
             second += &format!(", {}", length_of(c));
         }
-        if c.playing && c.active {
+        if c.playing && c.active && !self.replay.active() {
             second.push_str(", playing");
         }
         if c.keep {
@@ -104,6 +112,12 @@ impl CallsPanel {
         p.hline(rect.x_range(), rect.bottom(), ui.visuals().widgets.noninteractive.bg_stroke);
         if r.clicked() {
             (self.selected, self.phone_details) = (Some(id), true);
+        }
+        if let Some(clip) = clip {
+            let button = Rect::from_min_size(rect.right_top() + vec2(4.0, 3.0), vec2(60.0, 46.0));
+            ui.scope_builder(egui::UiBuilder::new().id_salt(("replay", id)).max_rect(button), |ui| {
+                self.play_button(ui, id, clip);
+            });
         }
     }
 }

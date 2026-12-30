@@ -55,6 +55,42 @@ mod favourites;
 const PHONE: egui::Vec2 = vec2(390.0, 800.0);
 
 #[test]
+fn replay_is_in_the_calls_list_and_respects_mute() {
+    use crate::widgets::calls::desk::{Clip, Tape};
+    use rusty_air_sdr_core::Decode;
+    for size in [PHONE, vec2(1024.0, 700.0), vec2(1400.0, 860.0)] {
+        let mut app = new_app();
+        app.show_tab(Some("calls:tetra"));
+        app.s.muted = true;
+        if size.x == 1024.0 {
+            app.s.theme = Theme::Light;
+        }
+        app.panels.retain(|p| p.id() != "audio_recorder");
+        let call = |id| Decode::new(ModeId("tetra"), "end").field("talkgroup", id).field("call_id", id).field("duration_s", "3.0");
+        app.calls.push(&[call(1), call(2), call(3).field("encrypted", "yes")]);
+        let clip = Clip { rate: 8000, pcm: Arc::new(vec![800; 24000]) };
+        let desk = app.calls.desk.clone().unwrap();
+        desk.lock().attached = true;
+        for id in [2, 3] {
+            desk.lock().tapes.insert(id, Tape { clip: Some(clip.clone()), secs: 3.0, ..Default::default() });
+        }
+        let mut h = harness(app, size);
+        h.run_steps(5);
+        let play = h.get_by_label("Play");
+        assert!(play.rect().right() <= size.x, "{:?}", play.rect());
+        if size == PHONE {
+            assert!(play.rect().height() >= 44.0, "{:?}", play.rect());
+        }
+        h.get_by_label("Play").click();
+        h.run_steps(4);
+        assert_eq!(h.state().0.calls.selected, Some(2));
+        assert!(!h.state().0.calls.replay.active());
+        h.get_by_label_contains("No sound. Select this receiver");
+        assert!(h.state().0.s.muted && desk.lock().save.is_empty());
+    }
+}
+
+#[test]
 fn stopped_radio_explains_saved_power_switches() {
     for size in [PHONE, vec2(1024.0, 700.0), vec2(1400.0, 860.0)] {
         let mut app = new_app();

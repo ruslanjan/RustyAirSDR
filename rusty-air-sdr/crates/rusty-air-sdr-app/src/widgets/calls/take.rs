@@ -86,7 +86,8 @@ pub(super) fn goes_on(c: &Call, d: &Decode, from: &str, to: &str, call_id: &str,
 /// a second one is of a call that began in this frame.
 fn ends_before(d: &[Decode]) -> usize {
     let (mut slots, mut n) = (Vec::new(), 0);
-    for (i, d) in d.iter().enumerate().filter(|(_, d)| get(d, "duration_s").is_some()) {
+    // Another receiver's end says nothing about when the main receiver retuned.
+    for (i, d) in d.iter().enumerate().filter(|(_, d)| get(d, "duration_s").is_some() && get(d, "wide_freq_hz").is_none()) {
         let slot = (d.mode, field(d, &SLOT_KEYS).map(|f| f.1));
         if !slots.contains(&slot) {
             slots.push(slot);

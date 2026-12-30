@@ -17,9 +17,17 @@ use std::time::{Duration, SystemTime};
 /// The calls that ended longer ago than this are not published: their sound is gone from memory by then, mostly.
 pub const HOLD: Duration = Duration::from_secs(30 * 60);
 
+/// Mono sound shared with the player only once the recorder has stopped appending.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Clip {
+    pub rate: u32,
+    pub pcm: Arc<Vec<i16>>,
+}
+
 /// What the recorder has of one call.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Tape {
+    pub(crate) clip: Option<Clip>,
     /// Seconds of sound held in memory.
     pub secs: f64,
     /// The saved file and the length of its sound after trimming, in seconds.
@@ -91,7 +99,7 @@ pub enum RowAudio {
 impl Desk {
     /// What the row of `c` offers.
     pub fn row(&self, c: &Call) -> RowAudio {
-        if !self.attached || c.encrypted || c.elsewhere() {
+        if !self.attached || c.encrypted || c.elsewhere() || c.wide_freq_hz.is_some() {
             return RowAudio::None;
         }
         let t = self.tapes.get(&c.id);

@@ -108,6 +108,7 @@ impl RustyAirSdrApp {
     /// goes to the panels (recorders, logs) and the settings to the engine.
     pub(crate) fn background(&mut self, ctx: &egui::Context) {
         self.background = true;
+        self.calls.replay.stop();
         self.poll();
         self.run_panels(ctx);
         self.sync();

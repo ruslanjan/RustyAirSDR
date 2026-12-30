@@ -92,6 +92,24 @@ fn secs_of(p: &PathBuf) -> f64 {
 }
 
 #[test]
+fn only_the_tuned_carrier_gets_the_slot_audio_for_replay() {
+    let mut r = Rig::new("replay");
+    let voice = |id| Decode::new(ModeId("tetra"), "voice").field("call_id", id).field("timeslot", 2);
+    r.frame(false, &[voice(1).field("voice", "on"), voice(2).field("voice", "on").field("wide_freq_hz", 401_000_000)]);
+    r.rec.feed("2", &sound(0.8));
+    r.frame(false, &[]);
+    let desk = r.calls.desk.clone().unwrap();
+    assert!(desk.lock().tapes[&1].clip.is_none());
+    r.frame(false, &[voice(1).field("duration_s", "0.8")]);
+    r.frame(false, &[]);
+    let d = desk.lock();
+    let clip = d.tapes[&1].clip.as_ref().unwrap();
+    assert_eq!((clip.rate, clip.words().len()), (8000, 6400));
+    assert!(!d.tapes.contains_key(&2));
+    assert!(wavs(&r.dir).is_empty());
+}
+
+#[test]
 fn two_calls_at_once_on_two_slots_each_get_their_own_file() {
     let mut r = Rig::new("slots");
     r.frame(true, &[dmr(1, 2620001, 9), dmr(2, 2620002, 262)]);

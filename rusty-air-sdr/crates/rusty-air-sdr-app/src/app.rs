@@ -454,6 +454,7 @@ impl eframe::App for RustyAirSdrApp {
         self.tour_ui(&ctx);
         self.notices(&ctx);
 
+        self.calls.replay.update(&ctx, &self.s.audio_device, self.s.volume, self.s.muted || self.silenced);
         self.sync();
 
         let polling = self.poll_until.is_some_and(|t| Instant::now() < t);

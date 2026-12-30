@@ -105,6 +105,65 @@ fn tetra(summary: &str) -> Decode {
 }
 
 #[test]
+fn tetra_whole_span_copies_keep_one_recordable_row_and_the_main_slot() {
+    let mut p = CallsPanel::default();
+    let call = || tetra("call").field("network", "123-1").field("call_id", 7);
+    let setup = |slot: u32, carrier: u32| call().field("event", "set-up").field("talkgroup", 120).field("type", "grant")
+        .field("channel_slot", slot).field("carrier", carrier).field("this_carrier", "yes");
+    let voice = |slot: u32| call().field("timeslot", slot).field("voice", "on").field("audio", "start");
+    let end = |slot: u32, len: &str| call().field("timeslot", slot).field("duration_s", len).field("voice_frames", 120);
+    let wide = |d: Decode| d.field("wide_freq_hz", 405_125_000);
+    p.push(&[at(0, wide(setup(3, 205))), at(0, wide(voice(3)))]);
+    let id = p.calls().next().unwrap().id;
+    assert!(p.playing().is_none());
+    assert_eq!(p.find(id).unwrap().wide_freq_hz, Some(405_125_000.0));
+    p.listen_to(id, &caps("0", "0"));
+    assert!(p.take_params().is_empty());
+    p.push(&[at(1, setup(2, 201)), at(1, voice(2)), at(1, wide(setup(3, 205)))]);
+    p.push(&[at(2, setup(4, 209).field("wide_freq_hz", 405_225_000))]);
+    p.push(&[at(3, wide(end(3, "2.50").field("audio", "end")))]);
+    assert_eq!(p.len(), 1);
+    let c = p.playing().unwrap();
+    assert_eq!((c.id, c.slot.as_str(), c.channel.as_str(), c.wide_freq_hz), (id, "2", "201", None));
+    assert!(c.active && c.voice);
+    // Older logs have two ends per played slot, sometimes with different lengths.
+    p.push(&[at(7, end(2, "2.00").field("audio", "end")), at(7, end(2, "6.00"))]);
+    p.push(&[at(8, end(4, "5.88").field("wide_freq_hz", 405_225_000)), at(8, wide(setup(3, 205)))]);
+    assert_eq!(p.len(), 1);
+    let c = p.find(id).unwrap();
+    assert_eq!((c.active, c.playing, c.duration_s), (false, false, Some(6.0)));
+    p.push(&[at(9, voice(2))]);
+    assert_eq!(p.len(), 2, "a new transmission gets its own recording");
+}
+
+#[test]
+fn tetra_follows_a_wide_call_but_never_joins_distinct_ids_or_receiver_runs() {
+    let mut p = CallsPanel::default();
+    let mode = Some(ModeId("tetra"));
+    let voice = |id: u32| tetra("call").field("network", "123-1").field("call_id", id).field("talkgroup", 120)
+        .field("timeslot", 2).field("voice", "on").field("audio", "start");
+    p.take(&[at(0, voice(7).field("wide_freq_hz", 405_100_000))], true, mode, 405.2e6);
+    p.take(&[at(1, voice(7)), at(1, voice(8).field("wide_freq_hz", 405_200_000))], true, mode, 405.1e6);
+    assert_eq!(p.len(), 2);
+    assert_eq!(p.playing().unwrap().call_id, "7");
+    p.take(&[], false, mode, 405.1e6);
+    p.take(&[at(2, voice(7)), at(2, voice(8))], true, mode, 405.1e6);
+    assert_eq!(p.len(), 4);
+}
+
+#[test]
+fn tetra_repeated_setup_keeps_the_same_call_but_reuse_after_release_is_new() {
+    let mut p = CallsPanel::default();
+    let call = || tetra("call").field("network", "123-1").field("call_id", 7);
+    let setup = || call().field("event", "set-up").field("talkgroup", 120);
+    p.push(&[at(0, setup()), at(1, setup()), at(2, call().field("timeslot", 2).field("voice", "on"))]);
+    p.push(&[at(12, setup()), at(13, call().field("released", "yes"))]);
+    assert_eq!(p.len(), 1);
+    p.push(&[at(14, setup())]);
+    assert_eq!(p.len(), 2);
+}
+
+#[test]
 fn a_tetra_call_has_no_addresses_but_a_call_identifier() {
     let mut p = CallsPanel::default();
     // the decodes of the TETRA receiver: the set-up PDU, the voice of the timeslot, the release

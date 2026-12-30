@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-//! The sound of the calls, held in memory until a call is saved (as the C++ voice monitor, but for several calls at
+//! The sound of the calls, held in a bounded replay buffer (as the C++ voice monitor, but for several calls at
 //! once): the receiver's sound goes to the call it belongs to. A receiver that hears several calls at the same time
 //! (the two time slots of DMR) gives the sound of each ([`rusty_air_sdr_core::codec::StreamAudio`], named by the slot);
 //! the others give one sound, which belongs to their newest call. Which call each sound belongs to is said by the
@@ -13,6 +13,8 @@
 use rusty_air_sdr_audio::recorder::Mp3Writer;
 use rusty_air_sdr_audio::wav::{pcm16_header, to_i16};
 use rusty_air_sdr_core::AudioBlock;
+use crate::widgets::calls::desk::{Clip, Tape};
+use std::sync::Arc;
 use std::collections::{HashMap, VecDeque};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -40,7 +42,7 @@ pub(super) const MAIN: &str = "";
 #[derive(Default)]
 struct Buf {
     rate: u32,
-    pcm: Vec<i16>,
+    pcm: Arc<Vec<i16>>,
     /// Samples of sound (not silence) in it.
     loud: usize,
     /// When the last block with sound came.
@@ -133,7 +135,7 @@ impl Tapes {
             if n > 0 {
                 buf.heard = Some(now);
             }
-            buf.pcm.extend_from_slice(part);
+            Arc::make_mut(&mut buf.pcm).extend_from_slice(part);
         }
         self.trim();
     }
@@ -155,9 +157,12 @@ impl Tapes {
         }
     }
 
-    /// Seconds of sound held of each call (0 for a call with only silence).
-    pub(super) fn held(&self) -> HashMap<u64, f64> {
-        self.bufs.iter().filter(|(_, b)| b.loud > 0 && b.rate > 0).map(|(id, b)| (*id, b.pcm.len() as f64 / f64::from(b.rate))).collect()
+    /// Share completed clips without copying the samples on every audio block.
+    pub(super) fn held(&self) -> HashMap<u64, Tape> {
+        self.bufs.iter().filter(|(_, b)| b.loud > 0 && b.rate > 0).map(|(&id, b)| {
+            let clip = (!self.route.values().any(|&r| r == id)).then(|| Clip { rate: b.rate, pcm: b.pcm.clone() });
+            (id, Tape { secs: b.pcm.len() as f64 / f64::from(b.rate), clip, ..Default::default() })
+        }).collect()
     }
 
     /// When sound last came for each call that had some.
@@ -172,10 +177,9 @@ impl Tapes {
     }
 
     /// Writes a call to `path` (.wav, or .mp3 when `mp3`) with `json` beside it (its `"file"` and `"audio_s"`,
-    /// and a `"length_s"` of 0, are filled in here), and frees its sound.
+    /// and a `"length_s"` of 0, are filled in here). Replay uses the same bounded cache after saving.
     pub(super) fn save(&mut self, id: u64, path: &Path, json: &str, mp3: bool) -> std::io::Result<Done> {
-        let Some(b) = self.bufs.remove(&id) else { return Ok(Done::Silent) };
-        self.order.retain(|x| *x != id);
+        let Some(b) = self.bufs.get(&id) else { return Ok(Done::Silent) };
         save_pcm(&b.pcm, b.rate, path, json, mp3)
     }
 }
@@ -187,6 +191,12 @@ fn words(pcm: &[i16], rate: u32) -> &[i16] {
     let from = first.saturating_sub((LEAD_S * f64::from(rate)) as usize);
     let to = (last + 1 + (TAIL_S * f64::from(rate)) as usize).min(pcm.len());
     &pcm[from..to]
+}
+
+impl Clip {
+    pub(crate) fn words(&self) -> &[i16] {
+        words(&self.pcm, self.rate)
+    }
 }
 
 /// Writes the words of `pcm` to `path` (its extension becomes .mp3 when `mp3`), and `json` beside it.
@@ -306,7 +316,9 @@ mod tests {
         t.audio(MAIN, &tone(8000), now);
         // three seconds of silence after the last word
         t.audio(MAIN, &quiet(24000), now);
-        assert!(t.held()[&1] > 4.0);
+        assert!(t.held()[&1].secs > 4.0);
+        assert!(t.held()[&1].clip.is_none());
+        t.set_route(HashMap::new());
         let json = "{\n  \"audio_s\": 0,\n  \"file\": \"\"\n}\n";
         let Done::Saved(path, secs) = t.save(1, &p, json, false).unwrap() else { panic!("no file") };
         // 0.2 s lead (the pre-roll is silent before the word) + 0.1 + 1 s of words + 0.3 s tail
@@ -317,7 +329,8 @@ mod tests {
         assert!(w.frames().abs_diff(12800) < 80, "{} frames", w.frames());
         let j = std::fs::read_to_string(path.with_extension("json")).unwrap();
         assert!(j.contains("\"file\": \"call.wav\"") && j.contains("\"audio_s\": 1."), "{j}");
-        assert!(t.held().is_empty(), "the sound is freed");
+        let clip = t.held()[&1].clip.clone().expect("saved sound can still be played");
+        assert_eq!(words(&clip.pcm, clip.rate).len(), w.frames());
     }
 
     #[test]
@@ -347,7 +360,7 @@ mod tests {
             t.audio("2", &tone(800), now);
         }
         let held = t.held();
-        assert!((held[&10] - 1.0).abs() < 0.01 && (held[&11] - 2.0).abs() < 0.01, "{held:?}");
+        assert!((held[&10].secs - 1.0).abs() < 0.01 && (held[&11].secs - 2.0).abs() < 0.01, "{held:?}");
         let Done::Saved(a, sa) = t.save(10, &dir.join("a.wav"), "{}", false).unwrap() else { panic!() };
         let Done::Saved(b, sb) = t.save(11, &dir.join("b.wav"), "{}", false).unwrap() else { panic!() };
         assert!(a.exists() && b.exists());

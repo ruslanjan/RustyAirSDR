@@ -71,17 +71,34 @@ impl TetraReceiver {
 
     /// After each block: the timeslots that went quiet.
     pub(super) fn slots_end_of_block(&mut self, now: f64) {
-        for i in 0..4 {
-            if let Some(e) = self.slots.voice[i].end_of_block(now) {
-                self.slot_event(e, now);
-            }
-        }
+        let played = self.voice.end_of_block(now);
+        let ends = self.slots.voice.each_mut().map(|v| v.end_of_block(now));
+        self.voice_ends(played, ends.into_iter().flatten(), now);
     }
 
     /// The end of the input.
     pub(super) fn slots_flush(&mut self, out: &mut RxOutput) {
-        for e in self.slots.flush(out) {
-            self.slot_event(e, f64::MAX);
+        let (played, audio) = self.voice.flush();
+        out.audio = audio;
+        let ends = self.slots.flush(out);
+        self.voice_ends(played, ends.into_iter(), f64::MAX);
+    }
+
+    /// Both paths reset their timeslot before returning the end event. Match the
+    /// events themselves, keeping the full slot length even when Listen joined late.
+    fn voice_ends(&mut self, mut played: Option<VoiceEvent>, ends: impl Iterator<Item = VoiceEvent>, now: f64) {
+        for e in ends {
+            if let VoiceEvent::End { tn, .. } = e
+                && matches!(played, Some(VoiceEvent::End { tn: p, .. }) if tn == p)
+            {
+                self.voice_call = self.slots.call[tn - 1].take().or(self.voice_call);
+                played = Some(e);
+            } else {
+                self.slot_event(e, now);
+            }
+        }
+        if let Some(e) = played {
+            self.voice_event(e, now);
         }
     }
 
@@ -130,6 +147,43 @@ mod tests {
     use super::super::voice_tests::{CLEAR, SCR, Set, burst};
     use rusty_air_sdr_core::codec::install_local;
     use std::sync::Arc;
+
+    #[test]
+    fn listen_changes_the_speaker_but_each_slot_has_one_full_length_end() {
+        let _g = install_local(Arc::new(Set));
+        let b = burst();
+        for flush in [false, true] {
+            let mut rx = super::TetraReceiver::new();
+            for n in 0..20 {
+                let now = f64::from(n) * 0.060;
+                if n == 10 {
+                    rx.voice.want_tn = 2;
+                }
+                for tn in [1, 2] {
+                    if let Some(e) = rx.voice.frame(tn, i64::from(n), Slot::Traffic(&b), CLEAR, SCR, now) {
+                        rx.voice_event(e, now);
+                    }
+                    rx.slot_frame(tn, i64::from(n), Slot::Traffic(&b), CLEAR, SCR, now);
+                }
+            }
+            assert_eq!(rx.voice.timeslot(), 2);
+            assert!(!rx.out.iter().any(|d| d.fields.iter().any(|f| f.0 == "duration_s")));
+            let decodes = if flush {
+                rx.flush().decodes
+            } else {
+                rx.slots_end_of_block(4.0);
+                rx.out
+            };
+            let field = |d: &super::Decode, key: &str| d.fields.iter().find(|f| f.0 == key).map(|f| f.1.clone());
+            let ends: Vec<_> = decodes.iter().filter(|d| field(d, "duration_s").is_some()).collect();
+            assert_eq!(ends.len(), 2);
+            for tn in ["1", "2"] {
+                let end = ends.iter().find(|d| field(d, "timeslot").as_deref() == Some(tn)).unwrap();
+                assert_eq!(field(end, "duration_s").as_deref(), Some("1.20"));
+                assert_eq!(field(end, "audio").as_deref(), (tn == "2").then_some("end"));
+            }
+        }
+    }
 
     #[test]
     fn calls_on_two_timeslots_at_once_each_give_their_sound() {

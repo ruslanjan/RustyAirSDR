@@ -21,8 +21,14 @@ pub use ring::{Ring, reduce_max};
 
 /// Widest texture we make (the view is reduced to this many columns).
 pub const MAX_COLUMNS: usize = 4096;
-/// Widest history row (a larger spectrum is reduced to this many columns).
+/// Widest detail row.
 pub const RING_COLUMNS: usize = 4096;
+/// Keep peaks across the whole capture even when looking at a small slice.
+/// Bound desktop storage to 64 KiB per row. Keep the smaller mobile budget.
+const FULL_COLUMNS: usize = if cfg!(any(
+    target_os = "android", target_os = "ios", target_pointer_width = "32",
+    all(target_os = "linux", target_arch = "aarch64")
+)) { RING_COLUMNS } else { 16_384 };
 /// Tallest history in rows.
 pub const MAX_ROWS: usize = 2048;
 const MIN_ROWS: usize = 16;
@@ -32,6 +38,8 @@ pub struct Waterfall {
     ring: Ring,
     texture: Option<TextureHandle>,
     last_seq: Option<u64>,
+    /// Last spectrum admitted to smoothing, including a slow row still being collected.
+    last_input: Option<u64>,
     /// The map and the levels of the colours in the texture.
     colored: Option<(ColorMap, WfLevels)>,
     lut: [Color32; 256],
@@ -76,6 +84,7 @@ impl Default for Waterfall {
             ring: Ring::new(1, MIN_ROWS),
             texture: None,
             last_seq: None,
+            last_input: None,
             colored: None,
             lut: ColorMap::Turbo.lut(),
             full_upload: true,
@@ -143,6 +152,9 @@ impl Waterfall {
     /// Forget the history (new source or FFT size).
     pub fn clear(&mut self) {
         self.ring = Ring::new(self.ring.width(), self.ring.height());
+        self.smooth = Default::default();
+        self.last_input = None;
+        self.last_seq = None;
         self.group.reset();
         (self.fine, self.fine_on) = (None, false);
         self.full_upload = true;
@@ -213,13 +225,23 @@ impl Waterfall {
         self.inner = inner;
     }
 
-    /// As [`Waterfall::feed`], with the rows averaged over time first
-    /// (`tau` seconds at `fps` frames a second; 0: as they are), then put
+    /// As [`Waterfall::feed`], with a fast display response and optional
+    /// extra averaging (`tau` seconds at `fps` frames a second), then put
     /// together into slower rows when [`Waterfall::set_row_rate`] says so.
     pub fn feed_smoothed(&mut self, spectrum: &[f32], seq: u64, detail: Option<DetailRow<'_>>, tau: f32, fps: f32) -> bool {
-        if spectrum.is_empty() || self.last_seq == Some(seq) {
+        if spectrum.is_empty() || self.last_input == Some(seq) {
             return false;
         }
+        let steps = match self.last_input.replace(seq) {
+            Some(last) if seq > last => seq - last,
+            _ => {
+                self.smooth = Default::default();
+                self.group.reset();
+                self.last_seq = None;
+                1
+            }
+        };
+        let fps = fps / steps as f32;
         let mut sm = std::mem::take(&mut self.smooth);
         let [band, fine] = &mut sm;
         let row = band.smooth(spectrum, (0.0, 1.0), tau, fps);
@@ -240,7 +262,7 @@ impl Waterfall {
     }
 
     /// Add the spectrum of the whole band as a row if `seq` is new. Returns
-    /// true if a row was added. The history keeps up to [`RING_COLUMNS`]
+    /// true if a row was added. The history keeps up to `FULL_COLUMNS`
     /// columns, so a zoom or a pan shows the old rows too. `detail`: the
     /// finer spectrum of the part on the screen, when the engine sends one;
     /// its rows go to a second history, which [`Waterfall::paint`] shows
@@ -250,7 +272,7 @@ impl Waterfall {
             return false;
         }
         self.last_seq = Some(seq);
-        let row = reduce_max(spectrum, spectrum.len().min(RING_COLUMNS));
+        let row = reduce_max(spectrum, spectrum.len().min(FULL_COLUMNS));
         if row.len() != self.ring.width() {
             self.ring = Ring::new(row.len(), self.ring.height());
             self.fine = None;

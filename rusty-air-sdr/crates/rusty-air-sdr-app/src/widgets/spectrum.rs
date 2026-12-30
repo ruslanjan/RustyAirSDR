@@ -139,7 +139,7 @@ pub struct SpectrumParams<'a> {
     pub wf_range: (f32, f32),
     /// Contrast and brightness of the waterfall with automatic levels.
     pub wf_look: WfLook,
-    /// Averaging of the trace in time, seconds (0: off).
+    /// Extra power averaging of the trace in time, seconds (0: off).
     pub avg_s: f32,
     /// Spectrum frames a second that the engine makes.
     pub fps: f32,
@@ -218,13 +218,17 @@ impl SpectrumView {
         self.last_seq = Some(p.seq);
         // the finer spectrum when it covers the view
         let trace = Trace::pick(p.spectrum, p.detail, p.band, p.view);
-        let src = self.avg.trace(trace.db, trace.own.1, trace.own.0, steps, p.avg_s, p.fps);
+        if new_source || self.levels_of.1 != p.band.rate {
+            self.avg = TraceAverager::default();
+        }
+        // A deep zoom can reuse a detail across several whole-band frames.
+        let stale = trace.fft > p.spectrum.len() && p.detail.is_some_and(|d| d.seq != p.seq);
+        let src = self.avg.trace(trace.db, trace.own.1, trace.own.0, if stale { 0 } else { steps }, p.avg_s, p.fps);
         if p.peak_hold {
             self.peak.follow(&trace, p.band, new);
         } else {
             self.peak.db.clear();
         }
-        let trace = Trace::pick(p.spectrum, p.detail, p.band, p.view);
         if new_source {
             self.edges.reset();
         }
@@ -264,12 +268,22 @@ impl SpectrumView {
         let to_points = |s: &[f32]| -> Vec<[f64; 2]> {
             let r = reduce_max(s.get(bins.clone()).unwrap_or(&[]), cols);
             let n = r.len();
-            r.iter().enumerate().filter(|(_, v)| v.is_finite()).map(|(i, &v)| [part.bin_freq(i, n) / 1e6, f64::from(v)]).collect()
+            // Cover the half-bin at each capture edge. At deep zoom just
+            // one coarse bin may be on screen while waiting for detail.
+            let mut points = Vec::with_capacity(n + 2);
+            if let Some(&v) = r.first().filter(|v| v.is_finite()) {
+                points.push([part.lo() / 1e6, f64::from(v)]);
+            }
+            points.extend(r.iter().enumerate().filter(|(_, v)| v.is_finite()).map(|(i, &v)| [part.bin_freq(i, n) / 1e6, f64::from(v)]));
+            if let Some(&v) = r.last().filter(|v| v.is_finite()) {
+                points.push([part.hi() / 1e6, f64::from(v)]);
+            }
+            points
         };
         let trace = to_points(src);
         let peak = (p.peak_hold && self.peak.db.len() == n && n > 0).then(|| to_points(&self.peak.db));
         let dark = ui.visuals().dark_mode;
-        let line_color = if dark { Color32::from_rgb(235, 235, 225) } else { Color32::from_rgb(30, 60, 120) };
+        let line_color = if dark { Color32::from_rgb(230, 244, 255) } else { Color32::from_rgb(30, 60, 120) };
         let peak_color = Color32::from_rgb(230, 150, 60);
         let marker = Color32::from_rgba_unmultiplied(120, 170, 255, 50);
         let (b_lo, b_hi) = p.channel_band;
@@ -326,7 +340,14 @@ impl SpectrumView {
                 if let Some(pk) = peak {
                     pu.line(Line::new("peak", PlotPoints::new(pk)).color(peak_color).width(1.0));
                 }
-                pu.line(Line::new("spectrum", PlotPoints::new(trace)).color(line_color).width(1.0).fill(floor_y).fill_alpha(0.12));
+                let line = Line::new("spectrum", PlotPoints::new(trace)).width(1.0).fill(floor_y);
+                // Keep a pale stroke over a blue fill in a single plot item.
+                pu.line(if dark {
+                    line.color(Color32::from_rgb(32, 124, 214)).fill_alpha(0.32)
+                        .gradient_color(std::sync::Arc::new(move |_| line_color), false)
+                } else {
+                    line.color(line_color).fill_alpha(0.12)
+                });
             });
 
         let t = &resp.transform;

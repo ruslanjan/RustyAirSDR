@@ -13,7 +13,6 @@ use crate::format::format_freq;
 use crate::widgets::spectrum::Band;
 use crate::widgets::spectrum_trace::detail_span;
 use crate::widgets::view::{FreqView, wheel_steps};
-use super::plot_touch::drag_view;
 use egui::{CursorIcon, PointerButton, Response, Ui};
 use rusty_air_sdr_core::Hz;
 
@@ -103,11 +102,7 @@ impl RustyAirSdrApp {
         resp.context_menu(|ui| self.plot_menu(ui, band, axis));
         let mut view = FreqView { zoom: self.s.zoom, pan: self.view_pan };
         if resp.dragged_by(PointerButton::Secondary) || resp.dragged_by(PointerButton::Middle) {
-            // at the edge of the band the rest of the drag is for the radio, as with a finger
-            let travel = self.kept.travel(self.s.center, self.s.offset);
-            let (v, rest) = drag_view(view, band, -f64::from(resp.drag_delta().x) * k, max_zoom, travel);
-            view = v;
-            self.move_radio(rest, k);
+            view = self.pan_drag(band, resp.drag_delta().x, k, max_zoom);
             ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
         }
         if resp.contains_pointer() {

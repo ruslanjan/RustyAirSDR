@@ -228,6 +228,21 @@ fn divider_and_level_slider() {
 }
 
 #[test]
+fn scale_drag_pans_inside_the_capture_before_retuning() {
+    for kind in [SourceType::File, SourceType::RtlUsb] {
+        let mut r = Rig::new();
+        r.app.s.source.kind = kind;
+        r.app.s.zoom = 8.0;
+        r.run(vec![]);
+        r.run(vec![]);
+        let y = r.app.geom.scale.unwrap().center().y;
+        r.drag(pos2(r.x(100.05e6), y), pos2(r.x(100.0e6), y), PointerButton::Primary);
+        assert_eq!(r.app.s.center, 100e6);
+        assert!((r.app.geom.view.unwrap().center - 100.05e6).abs() < 1e3);
+    }
+}
+
+#[test]
 fn scale_drag_moves_the_radio() {
     let mut r = Rig::new();
     let s = r.app.geom.scale.unwrap();
@@ -357,6 +372,9 @@ fn the_edges_that_the_radio_tells_are_used_at_once() {
     let mut r = Rig::new();
     // 25 % of the band on each side is 12 dB lower: no edge that can be known by its shape
     let quiet = crate::widgets::auto_levels_probe::band(4096, 0.25, 0.002, 12.0);
+    // Measure this source from its first frame, without averaging in the
+    // flat placeholder spectrum Rig used to lay out the window.
+    r.app.spectrum.new_source();
     Arc::make_mut(&mut r.app.snap).spectrum = quiet;
     r.run(vec![]);
     let floor = |r: &Rig| r.app.spectrum.shown_range().unwrap().0;

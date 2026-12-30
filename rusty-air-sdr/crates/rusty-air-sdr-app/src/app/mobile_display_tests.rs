@@ -17,6 +17,34 @@ fn on_screen(h: &Harness<'static, State>, label: &str) {
 }
 
 #[test]
+fn clean_spectrum_sets_the_display_without_changing_tuning() {
+    use crate::settings::SourceType;
+    let mut h = harness(new_app(), PHONE);
+    h.run();
+    let before = (h.state().0.s.center, h.state().0.s.offset);
+    h.get_by_label("Display").click();
+    h.run();
+    h.get_by_label("Clean spectrum").click();
+    h.run();
+    let s = &h.state().0.s;
+    assert_eq!((s.center, s.offset), before);
+    assert!(s.auto_range && s.prefs.fft_auto && s.spec_avg_s == 0.15);
+    assert_eq!(s.colormap, crate::colormap::ColorMap::Blue);
+    let app = &mut h.state_mut().0;
+    for (kind, driver, zoom, expected) in [
+        (SourceType::Device, "airspy", 1.0, 1.25),
+        (SourceType::Device, "airspyhf", 1.0, 1.25),
+        (SourceType::Device, "airspyhf", 8.0, 8.0),
+        (SourceType::RtlUsb, "", 1.0, 1.0),
+        (SourceType::File, "airspy", 1.0, 1.0),
+    ] {
+        (app.s.source.kind, app.s.source.device_driver, app.s.zoom) = (kind, driver.into(), zoom);
+        app.clean_spectrum();
+        assert_eq!(app.s.zoom, expected);
+    }
+}
+
+#[test]
 fn the_display_pop_up_keeps_what_is_used_while_looking() {
     let mut h = harness(new_app(), PHONE);
     h.run();
@@ -72,16 +100,18 @@ fn all_display_settings_opens_the_spectrum_page_of_settings() {
     assert!(!s.faint_marks, "faint marks off");
     assert!(!s.waterfall.per_row, "levels per row off");
     // the FFT size: a combo box in Settings, Automatic too
-    for (open, pick) in [("2048", "4096"), ("4096", "Automatic")] {
+    for (open, pick) in [("Automatic", "4096"), ("4096", "65536"), ("65536", "Automatic")] {
         h.get_by_value(open).scroll_to_me();
         h.run();
         h.get_by_value(open).click();
         h.run();
+        h.get_by_label(pick).scroll_to_me();
+        h.run();
         h.get_by_label(pick).click();
         h.run();
-        if pick == "4096" {
+        if let Ok(n) = pick.parse::<usize>() {
             let s = &h.state().0.s;
-            assert!(s.fft_size == 4096 && !s.prefs.fft_auto);
+            assert!(s.fft_size == n && !s.prefs.fft_auto);
         }
     }
     assert!(h.state().0.s.prefs.fft_auto);

@@ -16,11 +16,13 @@ pub enum ColorMap {
     Inferno,
     Grey,
     Magma,
+    Blue,
 }
 
 impl ColorMap {
-    pub const ALL: [ColorMap; 6] = [
+    pub const ALL: [ColorMap; 7] = [
         ColorMap::Turbo,
+        ColorMap::Blue,
         ColorMap::Classic,
         ColorMap::Viridis,
         ColorMap::Inferno,
@@ -31,6 +33,7 @@ impl ColorMap {
     pub fn name(self) -> &'static str {
         match self {
             ColorMap::Turbo => "Turbo",
+            ColorMap::Blue => "Blue",
             ColorMap::Classic => "Classic",
             ColorMap::Viridis => "Viridis",
             ColorMap::Inferno => "Inferno",
@@ -44,6 +47,7 @@ impl ColorMap {
         let v = if v.is_nan() { 0.0 } else { v.clamp(0.0, 1.0) };
         match self {
             ColorMap::Turbo => turbo(v),
+            ColorMap::Blue => stops(&BLUE, v),
             ColorMap::Classic => stops(&CLASSIC, v),
             ColorMap::Viridis => stops(&VIRIDIS, v),
             ColorMap::Inferno => stops(&INFERNO, v),
@@ -71,6 +75,19 @@ pub fn level(db: f32, min_db: f32, max_db: f32) -> f32 {
     ((db - min_db) / span).clamp(0.0, 1.0)
 }
 
+// Leave the noise dark. Weak carriers rise through blue, strong ones
+// turn white, yellow and red.
+const BLUE: [[f32; 3]; 9] = [
+    [0., 2., 10.],
+    [3., 17., 58.],
+    [0., 57., 158.],
+    [18., 134., 228.],
+    [114., 206., 255.],
+    [244., 252., 255.],
+    [255., 233., 90.],
+    [255., 127., 23.],
+    [255., 42., 29.],
+];
 const CLASSIC: [[f32; 3]; 5] = [
     [6., 10., 20.],
     [16., 38., 70.],

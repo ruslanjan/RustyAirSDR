@@ -414,16 +414,21 @@ pub(super) fn fft_size(n: usize) -> usize {
     n.clamp(256, 65536).next_power_of_two().min(65536)
 }
 
-/// The largest automatic FFT size. Larger sizes cost too much on small
-/// one-board computers; a size asked for can be up to 65536.
-pub(crate) const AUTO_FFT_MAX: usize = 8192;
+/// Keep the smaller automatic FFT on phones, 32-bit systems and ARM boards.
+/// An explicit size is always honoured up to 65,536.
+const AUTO_FFT_MAX: usize = if cfg!(any(
+    target_os = "android",
+    target_os = "ios",
+    target_pointer_width = "32",
+    all(target_os = "linux", target_arch = "aarch64"),
+)) { 8192 } else { 65_536 };
 
-/// The automatic FFT size (C++ `SpectrumAnalyzer::autoSize`: bins of
-/// about 125 Hz or finer, at least 8192), at most [`AUTO_FFT_MAX`]. Thus
-/// 8192 at all rates now.
+/// Keep at least the original 8,192 bins. At higher sample rates use the
+/// finest FFT that fits in 80 ms of samples, so the first full trace is
+/// ready in about a tenth of a second even at 912 kS/s (Airspy HF+).
 pub(crate) fn auto_fft_size(rate: f64) -> usize {
-    let mut n = 8192usize.min(AUTO_FFT_MAX);
-    while n < AUTO_FFT_MAX && rate / n as f64 > 125.0 {
+    let mut n = 8192;
+    while n < AUTO_FFT_MAX && (2 * n) as f64 <= rate * 0.080 {
         n *= 2;
     }
     n

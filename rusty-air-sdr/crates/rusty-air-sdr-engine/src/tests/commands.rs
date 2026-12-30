@@ -357,10 +357,15 @@ fn receiver_constructor_panic_is_reported() {
 
 #[test]
 fn auto_fft_size_follows_the_rate_and_gives_the_rbw() {
-    // finding F7: Auto takes the C++ size (8192 or more), but at most 8192
-    // bins (larger sizes cost too much on small computers)
-    for rate in [48e3, 250e3, 2.4e6, 2.56e6, 20e6] {
-        assert_eq!(crate::worker::step_auto_fft_size(rate), 8192, "{rate}");
+    let desktop = !cfg!(any(
+        target_os = "android", target_os = "ios", target_pointer_width = "32",
+        all(target_os = "linux", target_arch = "aarch64"),
+    ));
+    for (rate, n) in [
+        (48e3, 8192), (192e3, 8192), (250e3, 16384), (456e3, 32768),
+        (912e3, 65536), (2.4e6, 65536), (6e6, 65536), (20e6, 65536),
+    ] {
+        assert_eq!(crate::worker::step_auto_fft_size(rate), if desktop { n } else { 8192 }, "{rate}");
     }
     let (f, _) = factories(tone_src(10_000.0), 0, None);
     let e = Engine::spawn_with(cfg(ModeId("ais"), 0.0, false), true, f);

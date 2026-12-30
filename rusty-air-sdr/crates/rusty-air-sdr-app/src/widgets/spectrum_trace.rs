@@ -35,15 +35,14 @@ pub struct Trace<'a> {
 
 impl<'a> Trace<'a> {
     /// The finer spectrum when it covers `view` (Hz) of `band`, else the
-    /// spectrum of the whole band. One from before a retune counts when it has the most of the view: it stays at its
-    /// frequencies until the next one comes.
+    /// spectrum of the whole band. A partially overlapping detail would
+    /// leave the newly exposed edge blank until the next detail arrives.
     pub fn pick(spectrum: &'a [f32], detail: Option<&'a SpectrumDetail>, band: Band, view: Band) -> Trace<'a> {
         let part = |f: Hz| if band.rate > 0.0 { (f - band.lo()) / band.rate } else { 0.0 };
         let v = in_band((part(view.lo()), part(view.hi())));
         if let Some(d) = detail.filter(|d| !d.spectrum.is_empty()) {
             let span = detail_span(d, band);
-            let most = span.1.min(v.1) - span.0.max(v.0) >= 0.5 * (v.1 - v.0);
-            if covers(span, v) || (detail_moved(d, band) != 0.0 && most) {
+            if covers(span, v) {
                 return Trace { db: &d.spectrum, span, fft: d.fft_size, own: (d.at.center, d.span) };
             }
         }
@@ -150,10 +149,14 @@ mod tests {
         let d = SpectrumDetail { spectrum: vec![-102.0; 4096], span: (0.75, 1.0), fft_size: 16384, at, ..Default::default() };
         // 100.4..100.9 MHz; the view is at the edge of the band, a little outside it, or mostly beside the detail
         let pick = |lo: f64, hi: f64| Trace::pick(&whole, Some(&d), band, Band { center: (lo + hi) / 2.0, rate: hi - lo });
-        for t in [pick(100.75e6, 101e6), pick(100.78e6, 101.03e6), pick(100.5e6, 100.7e6)] {
-            assert_eq!(t.fft, 16384);
-            assert!((t.band(band).lo() - 100.4e6).abs() < 1.0 && (t.band(band).hi() - 100.9e6).abs() < 1.0);
+        let t = pick(100.5e6, 100.7e6);
+        assert_eq!(t.fft, 16384);
+        assert!((t.band(band).lo() - 100.4e6).abs() < 1.0 && (t.band(band).hi() - 100.9e6).abs() < 1.0);
+        // Even a 60% overlap leaves a 100 kHz hole if we use the stale detail.
+        for t in [pick(100.75e6, 101e6), pick(100.78e6, 101.03e6)] {
+            assert_eq!(t.band(band), band);
         }
+        assert_eq!(pick(100.30e6, 100.55e6).band(band), band);
         assert_eq!(pick(100.85e6, 101e6).fft, 1024);
         // a new one must cover the part of the view that is in the band
         let d = SpectrumDetail { at: rusty_air_sdr_engine::SpectrumAt { center: 100e6, dc_shift: 0.0 }, ..d };

@@ -89,6 +89,16 @@ fn round_trip_and_defaults() {
 }
 
 #[test]
+fn fft_defaults_to_automatic_and_keeps_manual_sizes() {
+    assert!(Settings::default().prefs.fft_auto);
+    for n in [2048, 32768, 65536] {
+        let old: Settings = serde_json::from_str(&format!(r#"{{"fft_size":{n}}}"#)).unwrap();
+        let s = old.sanitized();
+        assert_eq!(s.prefs.fft_for_engine(s.fft_size), n);
+    }
+}
+
+#[test]
 fn sanitize() {
     let s = Settings { fft_size: 3000, volume: 7.0, spec_min_db: 0.0, spec_max_db: -10.0, ..Settings::default() }.sanitized();
     assert_eq!(s.fft_size, 2048);

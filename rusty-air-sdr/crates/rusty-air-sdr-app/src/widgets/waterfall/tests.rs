@@ -62,7 +62,7 @@ fn feed_once_per_seq() {
     let s = vec![-50.0f32; 8192];
     assert!(w.feed(&s, 1, None));
     assert!(!w.feed(&s, 1, None));
-    assert_eq!(w.ring.width(), RING_COLUMNS);
+    assert_eq!(w.ring.width(), s.len().min(FULL_COLUMNS));
     assert!(w.feed(&s[..512], 2, None));
     assert_eq!(w.ring.width(), 512);
     assert!(!w.feed(&[], 3, None));
@@ -121,6 +121,28 @@ fn levels_per_row_follow_each_rows_floor() {
     assert_eq!(per.for_row(&[f32::NEG_INFINITY; 4]), (0.0, 1.0));
     assert!(!per.differs(&WfLevels::PerRow { below: 3.1, span: 40.0 }));
     assert!(per.differs(&WfLevels::Fixed(-103.0, -63.0)));
+}
+
+#[test]
+fn a_burst_outside_the_zoom_is_visible_in_history_after_panning() {
+    let mut w = Waterfall::default();
+    let mut band = vec![-100.0; 65_536];
+    let bin = band.len() * 7 / 8;
+    band[bin] = -20.0;
+    let db = vec![-106.0; 4096];
+    let left = DetailRow { db: &db, span: (0.125, 0.140625), fft: 262_144, fresh: true, moved: 0.0 };
+    w.feed(&band, 1, Some(left));
+    band[bin] = -100.0;
+    w.feed(&band, 2, Some(left));
+    assert_eq!(w.ring.width(), FULL_COLUMNS);
+    assert_eq!(w.ring.row_by_age(1)[FULL_COLUMNS * 7 / 8], -20.0);
+    // A later detail centred on the burst sees it only in the older row.
+    let right = DetailRow { span: (0.875 - 1.0 / 128.0, 0.875 + 1.0 / 128.0), ..left };
+    w.feed(&band, 3, Some(right));
+    let ring = &w.fine.as_ref().unwrap().ring;
+    assert!(ring.row_by_age(2)[2048] > -30.0);
+    assert!(ring.row_by_age(1)[2048] < -95.0);
+    assert!(ring.row_by_age(0)[2048] < -95.0);
 }
 
 #[test]

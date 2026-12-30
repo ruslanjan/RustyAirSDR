@@ -28,8 +28,8 @@ pub fn default_frequency(id: ModeId) -> Hz {
 /// The key in eframe's storage.
 pub const STORAGE_KEY: &str = "rusty-air-sdr-settings";
 
-/// FFT sizes offered in the View menu (the engine accepts 256..=16384).
-pub const FFT_SIZES: [usize; 7] = [256, 512, 1024, 2048, 4096, 8192, 16384];
+/// FFT sizes offered in the View menu (the engine accepts 256..=65536).
+pub const FFT_SIZES: [usize; 9] = [256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub enum Theme {
@@ -311,6 +311,8 @@ pub struct Settings {
     /// The tours: seen, and where a guided tour was left.
     pub tour: crate::tour::TourSettings,
     /// Time, power and the other preferences (`crate::prefs`).
+    // Older settings without preferences used an explicit FFT size.
+    #[serde(default)]
     pub prefs: crate::prefs::Prefs,
     /// The multiplexes of the last Band scan (DAB / DVB-T).
     pub band_scan: crate::widgets::band_scan::SavedScan,
@@ -380,7 +382,7 @@ impl Default for Settings {
             second: crate::widgets::tuner::SecondForm::default(),
             dock: Default::default(),
             tour: Default::default(),
-            prefs: crate::prefs::Prefs::default(),
+            prefs: crate::prefs::Prefs { fft_auto: true, ..Default::default() },
             band_scan: Default::default(),
         }
     }

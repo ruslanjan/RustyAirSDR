@@ -25,11 +25,12 @@ impl RustyAirSdrApp {
                 SourceKind::TestSignal(self.s.mode)
             }
         };
+        let fft = self.s.prefs.fft_for_engine(self.s.fft_size);
         let cfg = EngineConfig {
             source: source.clone(),
             mode: self.s.mode,
             offset: self.s.offset,
-            fft_size: self.s.fft_size,
+            fft_size: fft,
             spectrum_fps: SPECTRUM_FPS,
             audio: true,
             // the chosen output opens first: no sound on the speakers before it
@@ -46,7 +47,7 @@ impl RustyAirSdrApp {
             source: Some(source),
             mode: Some(self.s.mode),
             offset: Some(self.s.offset),
-            fft: Some(self.s.fft_size),
+            fft: Some(fft),
             server: super::sent::PendingServer::of(&self.s.source),
             begun: (start_now && self.engine.is_ok()).then(Begun::now),
             audio_device: Some(self.s.audio_device.clone()),

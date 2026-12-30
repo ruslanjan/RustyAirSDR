@@ -21,6 +21,26 @@ pub(super) const SWEEP_COLOUR: egui::Color32 = egui::Color32::from_rgb(230, 170,
 const ID_MARK: egui::Color32 = egui::Color32::from_rgb(90, 200, 255);
 
 impl RustyAirSdrApp {
+    /// Set display parameters only. Keep the current station and any closer zoom.
+    pub(super) fn clean_spectrum(&mut self) {
+        use crate::settings::SourceType;
+        let s = &mut self.s;
+        s.prefs.fft_auto = true;
+        s.spec_avg_s = 0.15;
+        s.auto_range = true;
+        s.waterfall = Default::default();
+        s.colormap = crate::colormap::ColorMap::Blue;
+        if s.source.kind == SourceType::Device && matches!(s.source.device_driver.as_str(), "airspy" | "airspyhf") && s.zoom <= 1.25 {
+            // Frame the central 80% without throwing away the filter edges.
+            s.zoom = 1.25;
+            self.view_pan = 0.0;
+            self.followed_offset = None;
+            if self.snap.spectrum.is_empty() {
+                self.zoom_option = Some(s.zoom);
+            }
+        }
+    }
+
     /// The second row of the spectrum's header (desktop): Labels, Identify all,
     /// Identify, Pick, the Spectrum button, Whole span, Follow calls and
     /// Full view, wrapped when the spectrum is narrow.
@@ -132,6 +152,13 @@ impl RustyAirSdrApp {
         egui::Popup::from_toggle_button_response(&button).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
             ui.set_min_width(190.0);
             ui.set_max_width(260.0);
+            if ui.button("Clean spectrum")
+                .on_hover_text("Use automatic FFT and levels, 0.15 s trace averaging and a fast blue waterfall. On Airspy, zoom past the filter edges. Full view shows them again.")
+                .clicked()
+            {
+                self.clean_spectrum();
+                ui.close();
+            }
             ui.horizontal_wrapped(|ui| {
                 ds::peak_hold(ui, Popup, &mut self.s);
                 if ui.add_enabled(self.s.peak_hold, egui::Button::new("Reset peak hold")).clicked() {

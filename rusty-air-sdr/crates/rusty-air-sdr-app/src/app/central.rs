@@ -11,7 +11,7 @@
 //! * Shift + wheel, or a drag with the right or the middle button: pan; at
 //!   the edge of the band such a drag moves the radio's centre frequency;
 //! * a drag of an edge of the channel: the filter gets wider or narrower;
-//! * a drag of the frequency scale: the radio's centre frequency moves;
+//! * drag the frequency scale to pan, then move the radio at the edge;
 //! * when a drag moves the radio the channel stays on its frequency, until it
 //!   comes to the edge of the band (`kept.rs`);
 //! * a drag of the divider: more spectrum or more waterfall.

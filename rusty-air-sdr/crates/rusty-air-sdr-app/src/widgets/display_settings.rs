@@ -70,12 +70,12 @@ fn choice<T: PartialEq + Copy>(ui: &mut Ui, place: Place, salt: &str, items: &[(
 
 /// The help of the FFT size.
 pub const FFT_HELP: &str =
-    "More bins: a finer picture and more processor time. Automatic: the engine selects the size from the sample rate.";
+    "More bins separate nearby signals. Use fewer for a quicker response. Automatic follows the sample rate and uses 8192 bins in Low power mode.";
 
 /// The FFT size of the spectrum, with "Automatic".
 pub fn fft_size(ui: &mut Ui, place: Place, s: &mut Settings) {
     title(ui, place, "FFT size");
-    let mut items = vec![(None, "Automatic".to_owned(), "The engine selects the size from the sample rate")];
+    let mut items = vec![(None, "Automatic".to_owned(), FFT_HELP)];
     items.extend(FFT_SIZES.map(|n| (Some(n), n.to_string(), FFT_HELP)));
     let mut now = if s.prefs.fft_auto { None } else { Some(s.fft_size) };
     if choice(ui, place, "ds-fft", &items, &mut now) {
@@ -134,7 +134,7 @@ pub fn averaging(ui: &mut Ui, place: Place, s: &mut Settings) {
             .custom_formatter(|v, _| if v < 0.005 { "off".to_owned() } else { format!("{v:.2} s") })
             .step_by(0.05),
     )
-    .on_hover_text("Averages the spectrum line over time, so it stops flickering with a fast radio. More seconds: a calmer line that follows changes more slowly. The waterfall is not changed.");
+    .on_hover_text("Extra averaging for the trace. Try 0.15 s for a steadier noise floor or turn it off to see short bursts faster. The waterfall has its own response.");
 }
 
 /// The "Noise floor": the lift of the noise over the default, read from

@@ -230,7 +230,7 @@ pub fn reset_page(s: &mut Settings, cat: Category) {
             s.prefs.reduce_motion = false;
         }
         Category::Spectrum => {
-            (s.fft_size, s.prefs.fft_auto) = (d.fft_size, false);
+            (s.fft_size, s.prefs.fft_auto) = (d.fft_size, d.prefs.fft_auto);
             s.colormap = d.colormap;
             s.auto_range = d.auto_range;
             s.spec_min_db = d.spec_min_db;
@@ -264,7 +264,10 @@ pub fn reset_page(s: &mut Settings, cat: Category) {
         Category::Location => s.station = d.station,
         Category::Units => (s.prefs.local_time, s.prefs.utc_offset_min) = (false, 0),
         Category::Privacy => s.prefs.streamer = false,
-        Category::Performance => (s.prefs.low_power, s.prefs.save_power_hidden, s.fft_size) = (false, false, d.fft_size),
+        Category::Performance => {
+            (s.prefs.low_power, s.prefs.save_power_hidden) = (false, false);
+            (s.fft_size, s.prefs.fft_auto) = (d.fft_size, d.prefs.fft_auto);
+        }
         Category::Keyboard | Category::Profiles => {}
         Category::Advanced => s.params.clear(),
     }

@@ -264,9 +264,10 @@ impl Prefs {
         }
     }
 
-    /// The FFT size for the engine: 0 is automatic.
+    /// Zero lets the engine choose the FFT from the input rate. In Low
+    /// power mode keep the previous 8,192-bin budget unless set by hand.
     pub fn fft_for_engine(&self, size: usize) -> usize {
-        if self.fft_auto { 0 } else { size }
+        if !self.fft_auto { size } else if self.low_power { 8192 } else { 0 }
     }
 }
 
@@ -308,5 +309,9 @@ mod engine_tests {
         assert_eq!(p.fft_for_engine(4096), 4096);
         p.fft_auto = true;
         assert_eq!(p.fft_for_engine(4096), 0);
+        p.low_power = true;
+        assert_eq!(p.fft_for_engine(4096), 8192);
+        p.fft_auto = false;
+        assert_eq!(p.fft_for_engine(65536), 65536);
     }
 }

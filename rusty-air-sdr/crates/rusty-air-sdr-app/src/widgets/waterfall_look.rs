@@ -34,7 +34,7 @@ pub struct WfLook {
     /// dark end of the map; less than 0 puts the noise in the black. The
     /// spectrum moves with it (`floor_lift`): the "Noise floor" control.
     pub below_db: f32,
-    /// Each row averaged with the rows before it, in seconds (0: off).
+    /// Extra power averaging of each row, in seconds (0: off).
     /// Smooths the noise; a short burst is smeared over a few rows.
     pub smooth_s: f32,
     /// Automatic levels taken for each row from its own noise floor, not
@@ -108,37 +108,88 @@ impl WfLook {
 /// The help of the "Noise floor" control.
 pub const FLOOR_HELP: &str = "Where the noise sits in the picture. Plus lifts it higher in the spectrum and brighter in the waterfall, so what is just over it shows; minus pushes it down and darker, so the noise goes out of sight and only signals stay. Works with Automatic levels.";
 
-/// Averages rows in power over time (`WfLook::smooth_s`). Starts again when
-/// the rows change their size or their part of the band.
+/// Display response to rising and falling levels. The waterfall responds
+/// faster to keep the start and end of a short burst visible.
+#[derive(Clone, Copy)]
+pub(super) enum Response {
+    Trace,
+    Waterfall,
+}
+
+impl Response {
+    fn weights(self, fps: f32) -> (f32, f32) {
+        // Fraction of the change in dB to show in one 30 Hz frame.
+        let (attack, decay) = match self {
+            Self::Trace => (0.688_524_6, 0.491_803_3),
+            Self::Waterfall => (0.934_426_25, 0.786_885_26),
+        };
+        let weight = |w: f32| 1.0 - (1.0 - w).powf(30.0 / fps);
+        (weight(attack), weight(decay))
+    }
+}
+
+/// The display follows the engine's levels in dB. The optional, longer
+/// average is in power, before this envelope. Neither affects the decoder.
 #[derive(Debug, Default)]
 pub struct RowSmoother {
     pow: Vec<f32>,
     out: Vec<f32>,
-    key: (usize, u64, u64),
+    key: (usize, u64, u64, bool),
 }
 
 impl RowSmoother {
-    /// The row smoothed with a time constant of `tau` s at `fps` rows a
-    /// second, or the row itself when `tau` is 0. `span`: the part of the
-    /// band of the row (a new one starts again).
-    pub fn smooth<'a>(&'a mut self, row: &'a [f32], span: (f64, f64), tau: f32, fps: f32) -> &'a [f32] {
-        let key = (row.len(), span.0.to_bits(), span.1.to_bits());
-        if tau < 0.005 || fps.is_nan() || fps <= 0.0 {
-            self.pow.clear();
-            return row;
-        }
-        let alpha = 1.0 - (-1.0 / (fps * tau)).exp();
-        if self.key != key || self.pow.len() != row.len() {
+    /// One fresh waterfall row, with optional power averaging over `tau` s.
+    pub fn smooth(&mut self, row: &[f32], span: (f64, f64), tau: f32, fps: f32) -> &[f32] {
+        self.frame(row, span, tau, fps, Response::Waterfall)
+    }
+
+    /// `fps` is the effective rate including skipped frames. Zero means
+    /// repaint the previous frame, unless the view now needs other bins.
+    pub(super) fn frame(&mut self, row: &[f32], span: (f64, f64), tau: f32, fps: f32, response: Response) -> &[f32] {
+        let average = tau.is_finite() && tau >= 0.005;
+        let key = (row.len(), span.0.to_bits(), span.1.to_bits(), average);
+        if self.key != key {
             self.key = key;
-            self.pow = row.iter().map(|&v| db_to_pow(v)).collect();
+            self.out.clear();
+            self.out.extend_from_slice(row);
+            self.pow.clear();
+            if average {
+                self.pow.extend(row.iter().copied().map(db_to_pow));
+            }
+            return &self.out;
+        }
+        if !fps.is_finite() || fps <= 0.0 {
+            return &self.out;
+        }
+        let (rise, fall) = response.weights(fps);
+        let follow = |old: &mut f32, level: f32| {
+            if old.is_finite() && level.is_finite() {
+                let weight = if level > *old { rise } else { fall };
+                *old += weight * (level - *old);
+            } else {
+                // No history across a gap at an edge of the capture.
+                *old = level;
+            }
+        };
+        if average {
+            let alpha = 1.0 - (-1.0 / (fps * tau)).exp();
+            for ((old, p), &v) in self.out.iter_mut().zip(&mut self.pow).zip(row) {
+                let power = db_to_pow(v);
+                if !old.is_finite() || !v.is_finite() {
+                    *p = power;
+                    *old = v;
+                } else {
+                    *p += alpha * (power - *p);
+                    follow(old, 10.0 * p.max(1e-30).log10());
+                }
+            }
         } else {
-            for (p, &v) in self.pow.iter_mut().zip(row) {
-                *p += alpha * (db_to_pow(v) - *p);
+            // Usually the engine has already averaged enough power. This
+            // path needs no per-bin exponentials or logarithms.
+            for (old, &v) in self.out.iter_mut().zip(row) {
+                follow(old, v);
             }
         }
-        self.out.clear();
-        // a bin with no data (-inf: no signal there) stays without data
-        self.out.extend(self.pow.iter().zip(row).map(|(&p, &v)| if v.is_finite() { 10.0 * p.max(1e-30).log10() } else { v }));
         &self.out
     }
 }
@@ -174,9 +225,41 @@ mod tests {
     }
 
     #[test]
+    fn slow_waterfall_counts_each_input_once_and_resets_between_sources() {
+        use super::super::waterfall::Waterfall;
+        let mut w = Waterfall::default();
+        w.set_row_rate(2, RowCombine::Peak);
+        assert!(!w.feed_smoothed(&[-95.0; 8], 1, None, 0.0, 30.0));
+        assert!(!w.feed_smoothed(&[-20.0; 8], 1, None, 0.0, 30.0));
+        assert!(w.feed_smoothed(&[-95.0; 8], 2, None, 0.0, 30.0));
+        assert_eq!(w.history(1).next().unwrap(), &[-95.0; 8]);
+        w.clear();
+        w.set_row_rate(1, RowCombine::Peak);
+        assert!(w.feed_smoothed(&[-30.0; 8], 2, None, 0.0, 30.0));
+        assert_eq!(w.history(1).next().unwrap(), &[-30.0; 8]);
+    }
+
+    #[test]
+    fn waterfall_tracks_a_burst_and_drops_missing_bins_immediately() {
+        let mut s = RowSmoother::default();
+        for tau in [0.0, 1.0] {
+            let frame = |s: &mut RowSmoother, v| s.smooth(&[v], (0.0, 1.0), tau, 30.0)[0];
+            assert_eq!(frame(&mut s, -100.0), -100.0);
+            let up = frame(&mut s, -80.0);
+            let down = frame(&mut s, -100.0);
+            if tau == 0.0 {
+                assert!((up + 81.31).abs() < 0.01, "{up}");
+                assert!((down + 96.02).abs() < 0.01, "{down}");
+            }
+            assert_eq!(frame(&mut s, f32::NEG_INFINITY), f32::NEG_INFINITY);
+            assert_eq!(frame(&mut s, -105.0), -105.0);
+        }
+    }
+
+    #[test]
     fn smoothing_flattens_the_noise_and_keeps_no_data() {
         let mut s = RowSmoother::default();
-        // off: the row as it is
+        // The first frame has no history.
         assert_eq!(s.smooth(&[-90.0, -80.0], (0.0, 1.0), 0.0, 30.0), &[-90.0, -80.0]);
         let mut last = Vec::new();
         for i in 0..300 {

@@ -7,7 +7,7 @@
 //! time constant in seconds, so a steady signal keeps its level and the
 //! noise settles into a calm line. The waterfall keeps its own smoothing.
 
-use super::waterfall_look::RowSmoother;
+use super::waterfall_look::{Response, RowSmoother};
 
 /// Longest averaging of the trace, in seconds.
 pub const MAX_AVG_S: f32 = 3.0;
@@ -21,7 +21,6 @@ pub fn sane(v: f32) -> f32 {
 #[derive(Debug, Default)]
 pub struct TraceAverager {
     smoother: RowSmoother,
-    out: Vec<f32>,
     /// The radio's centre of the average: a retune starts it again.
     center: f64,
 }
@@ -32,23 +31,13 @@ impl TraceAverager {
     /// since the last call (0: none, a repaint shows the last average; more
     /// than 1: the screen skipped frames, and the one shown stands for all
     /// of them, so the average keeps its time constant in seconds).
-    pub fn trace<'a>(&'a mut self, db: &'a [f32], span: (f64, f64), center: f64, steps: u32, tau: f32, fps: f32) -> &'a [f32] {
-        if tau < 0.005 {
-            self.out.clear();
-            self.smoother = RowSmoother::default();
-            return db;
-        }
+    pub fn trace(&mut self, db: &[f32], span: (f64, f64), center: f64, steps: u32, tau: f32, fps: f32) -> &[f32] {
         if center.to_bits() != self.center.to_bits() {
             self.center = center;
             self.smoother = RowSmoother::default();
-            self.out.clear();
         }
-        if steps > 0 || self.out.len() != db.len() {
-            let avg = self.smoother.smooth(db, span, tau, fps / steps.max(1) as f32);
-            self.out.clear();
-            self.out.extend_from_slice(avg);
-        }
-        &self.out
+        let rate = if steps == 0 { 0.0 } else { fps / steps as f32 };
+        self.smoother.frame(db, span, tau, rate, Response::Trace)
     }
 }
 
@@ -57,9 +46,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn trace_rises_faster_than_it_falls_and_redraws_only_on_new_data() {
+        let mut a = TraceAverager::default();
+        let mut frame = |v, steps| a.trace(&[v], (0.0, 1.0), 1e8, steps, 0.0, 30.0)[0];
+        assert_eq!(frame(-100.0, 1), -100.0);
+        let up = frame(-80.0, 1);
+        assert!((up + 86.23).abs() < 0.01, "{up}");
+        assert_eq!(frame(-80.0, 0), up);
+        let down = frame(-100.0, 1);
+        assert!((down + 93.00).abs() < 0.01, "{down}");
+        assert!((frame(-100.0, 3) + 99.08).abs() < 0.01);
+    }
+
+    #[test]
+    fn panning_to_a_different_detail_of_the_same_frame_never_reuses_old_bins() {
+        for tau in [0.0, 0.15] {
+            let mut a = TraceAverager::default();
+            a.trace(&[-30.0], (0.2, 0.3), 1e8, 1, tau, 30.0);
+            assert_eq!(a.trace(&[-94.0], (0.6, 0.7), 1e8, 0, tau, 30.0), &[-94.0]);
+        }
+    }
+
+    #[test]
     fn averaging_calms_the_trace() {
         let mut a = TraceAverager::default();
-        // off: the frame as it is
+        // The first frame has no history.
         assert_eq!(a.trace(&[-90.0], (0.0, 1.0), 1e8, 1, 0.0, 30.0), &[-90.0]);
         let mut spread = (f32::MAX, f32::MIN);
         for i in 0..600 {

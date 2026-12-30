@@ -74,10 +74,8 @@ impl RustyAirSdrApp {
             return true;
         }
         if touching && resp.dragged_by(PointerButton::Primary) && !self.identify_tool {
-            let travel = self.kept.travel(self.s.center, self.s.offset);
-            let (v, rest) = drag_view(view, band, -f64::from(resp.drag_delta().x) * k, max_zoom, travel);
+            let v = self.pan_drag(band, resp.drag_delta().x, k, max_zoom);
             self.set_view(v);
-            self.move_radio(rest, k);
             return true;
         }
         let touch_now = touching || self.touched_lately(now);

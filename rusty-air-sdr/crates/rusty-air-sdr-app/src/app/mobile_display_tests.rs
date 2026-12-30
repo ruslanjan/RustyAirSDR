@@ -31,16 +31,39 @@ fn clean_spectrum_sets_the_display_without_changing_tuning() {
     assert!(s.auto_range && s.prefs.fft_auto && s.spec_avg_s == 0.15);
     assert_eq!(s.colormap, crate::colormap::ColorMap::Blue);
     let app = &mut h.state_mut().0;
-    for (kind, driver, zoom, expected) in [
-        (SourceType::Device, "airspy", 1.0, 1.25),
-        (SourceType::Device, "airspyhf", 1.0, 1.25),
-        (SourceType::Device, "airspyhf", 8.0, 8.0),
-        (SourceType::RtlUsb, "", 1.0, 1.0),
-        (SourceType::File, "airspy", 1.0, 1.0),
+    for (kind, driver, zoom, expected, crop) in [
+        (SourceType::Device, "airspy", 1.0, 1.0, true),
+        (SourceType::Device, "airspyhf", 1.25, 1.0, true),
+        (SourceType::Device, "airspyhf", 8.0, 6.4, true),
+        (SourceType::RtlUsb, "", 1.0, 1.0, false),
+        (SourceType::File, "airspy", 1.0, 1.0, false),
     ] {
         (app.s.source.kind, app.s.source.device_driver, app.s.zoom) = (kind, driver.into(), zoom);
+        app.s.prefs.middle_80 = false;
         app.clean_spectrum();
-        assert_eq!(app.s.zoom, expected);
+        app.clean_spectrum();
+        assert_eq!((app.s.zoom, app.crop_edges()), (expected, crop));
+    }
+}
+
+#[test]
+fn phone_display_can_limit_and_restore_the_live_band() {
+    let mut app = new_app();
+    app.s.source.kind = crate::settings::SourceType::RtlUsb;
+    app.s.center = 100e6;
+    app.snap = Arc::new(Snapshot {
+        running: true, center: 100e6, sample_rate: 2.4e6, spectrum: vec![-90.0; 4096], ..Snapshot::default()
+    });
+    let mut h = harness(app, PHONE);
+    h.run();
+    h.get_by_label("Display").click();
+    h.run();
+    for width in [1.92e6, 2.4e6] {
+        on_screen(&h, "Use middle 80%");
+        h.get_by_label("Use middle 80%").click();
+        h.run();
+        h.run();
+        assert_eq!(h.state().0.geom.view.unwrap().rate, width);
     }
 }
 

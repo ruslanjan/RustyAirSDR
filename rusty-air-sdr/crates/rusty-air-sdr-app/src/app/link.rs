@@ -458,17 +458,27 @@ impl RustyAirSdrApp {
     /// signal and the view stay where they were.
     fn keep_channel_in_band(&mut self) {
         let rate = self.snap.sample_rate;
-        if !(rate > 0.0 && rate.is_finite()) || rate == self.extras.seen_rate {
+        if !self.snap.running || !self.can_retune() || !(rate > 0.0 && rate.is_finite()) {
+            self.extras.seen_band = None;
             return;
         }
-        let first = self.extras.seen_rate == 0.0;
-        self.extras.seen_rate = rate;
-        if first || !self.snap.running || !self.can_retune() {
+        let crop = self.crop_edges();
+        let prev = self.extras.seen_band.replace((rate, crop));
+        if prev == Some((rate, crop)) || (prev.is_none() && !crop) {
             return;
         }
-        if let Some((center, offset)) = recenter_for_rate(self.s.center, self.s.offset, rate) {
+        // A newly hidden station must remain audible at its original RF
+        // frequency. Do this on transitions only, so autonomous tuning and
+        // hardware rounding cannot set off repeated retunes.
+        self.followed_offset = None;
+        let retune = if crop {
+            let freq = self.s.center + self.s.offset;
+            (self.s.offset.abs() >= self.display_band().rate / 2.0 && freq > 0.0).then_some((freq, 0.0))
+        } else {
+            recenter_for_rate(self.s.center, self.s.offset, rate)
+        };
+        if let Some((center, offset)) = retune {
             (self.s.center, self.s.offset) = (center, offset);
-            self.followed_offset = None;
         }
     }
 }
@@ -484,6 +494,22 @@ pub(super) fn recenter_for_rate(center: f64, offset: f64, rate: f64) -> Option<(
 #[cfg(test)]
 mod rate_tests {
     use super::recenter_for_rate;
+
+    #[test]
+    fn enabling_middle_80_keeps_a_station_in_the_hidden_edge() {
+        use super::*;
+        let cc = eframe::CreationContext::_new_kittest(egui::Context::default());
+        let mut app = RustyAirSdrApp::new(&cc, crate::app::Options { no_engine: true, ..Default::default() });
+        app.s.source.kind = crate::settings::SourceType::Device;
+        (app.s.center, app.s.offset) = (11.861e6, -380e3);
+        let snap = std::sync::Arc::make_mut(&mut app.snap);
+        (snap.running, snap.sample_rate) = (true, 912e3);
+        app.keep_channel_in_band();
+        app.s.prefs.middle_80 = true;
+        app.keep_channel_in_band();
+        assert_eq!((app.s.center, app.s.offset), (11.481e6, 0.0));
+        assert_eq!(app.display_band().rate, 729_600.0);
+    }
 
     #[test]
     fn a_narrower_band_keeps_the_channel() {

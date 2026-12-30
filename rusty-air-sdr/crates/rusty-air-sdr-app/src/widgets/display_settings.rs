@@ -101,6 +101,16 @@ pub fn labels(ui: &mut Ui, place: Place, s: &mut Settings) -> Response {
     switch(ui, place, &mut s.show_labels, "Labels").on_hover_text("Show the channel and saved memories on the spectrum")
 }
 
+pub fn middle_80(ui: &mut Ui, place: Place, s: &mut Settings) -> Response {
+    use crate::settings::SourceType;
+    let r = switch(ui, place, &mut s.prefs.middle_80, "Use middle 80%")
+        .on_hover_text("Hide 10% at each edge of a live radio. Scrolling or dragging past the usable band retunes the radio. Full view keeps the edges hidden. IQ files use their full width.");
+    if r.changed() && !matches!(s.source.kind, SourceType::TestSignal | SourceType::File) {
+        s.zoom = 1.0;
+    }
+    r
+}
+
 pub fn bands(ui: &mut Ui, place: Place, s: &mut Settings) -> Response {
     switch(ui, place, &mut s.show_bands, "Band plan").on_hover_text("Show the uses of frequency ranges above the spectrum")
 }

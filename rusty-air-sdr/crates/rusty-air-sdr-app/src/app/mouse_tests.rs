@@ -158,6 +158,67 @@ fn wheel_at_the_band_edge_moves_a_radio() {
 }
 
 #[test]
+fn middle_80_retunes_at_either_edge_and_preserves_the_requested_frequency() {
+    for sign in [1.0, -1.0] {
+        let mut r = Rig::new();
+        r.app.s.source.kind = SourceType::Device;
+        r.app.s.source.device_driver = "airspy".into();
+        Arc::make_mut(&mut r.app.snap).sample_rate = 6e6;
+        r.app.clean_spectrum();
+        r.app.s.offset = sign * 2.39e6;
+        r.run(vec![]);
+        let v = r.app.geom.view.unwrap();
+        assert_eq!((v.center, v.rate), (100e6, 4.8e6));
+        let part = r.app.spectrum_view.unwrap();
+        assert!((part.0 - 0.1).abs() < 1e-9 && (part.1 - 0.9).abs() < 1e-9);
+        assert_eq!(r.app.waterfall.width(), 4096);
+        assert_eq!(r.app.waterfall.shown().0, 409..3687);
+        r.wheel(r.in_spectrum(100e6), 2.0 * sign as f32);
+        assert_eq!(r.app.s.center + r.app.s.offset, 100e6 + sign * 2.41e6);
+        assert!(r.app.s.offset.abs() < 2.4e6);
+        let v = r.app.geom.view.unwrap();
+        assert_eq!((v.center, v.rate), (r.app.s.center, 4.8e6));
+        // Absolute tuning just beyond the crop must not clamp to its last bin.
+        r.app.tune_to(100e6 - sign * 2.45e6, false);
+        assert_eq!(r.app.s.center + r.app.s.offset, 100e6 - sign * 2.45e6);
+    }
+}
+
+#[test]
+fn middle_80_limits_zoom_and_pans_before_moving_the_radio() {
+    let mut r = Rig::new();
+    r.app.s.source.kind = SourceType::RtlUsb;
+    r.app.s.prefs.middle_80 = true;
+    r.app.s.zoom = 2.0;
+    r.run(vec![]);
+    let p = r.in_waterfall(100e6);
+    r.mods = Modifiers::SHIFT;
+    r.wheel(p, -3.0);
+    assert_eq!(r.app.s.center, 100e6);
+    assert!((r.app.view_pan - 288e3).abs() < 1.0);
+    r.wheel(p, -3.0);
+    assert_eq!(r.app.s.center, 100.096e6);
+    assert_eq!(r.app.geom.view.unwrap().hi(), r.app.s.center + 960e3);
+    assert_eq!(r.app.s.center + r.app.s.offset, 100e6);
+    r.mods = Modifiers::CTRL;
+    r.wheel(p, -20.0);
+    let v = r.app.geom.view.unwrap();
+    assert_eq!((v.center, v.rate), (r.app.s.center, 1.92e6));
+    r.mods = Modifiers::NONE;
+    r.app.s.prefs.wheel_zooms = true;
+    r.wheel(p, -3.0);
+    assert_eq!(r.app.geom.view.unwrap(), v);
+    let (a, b) = (r.in_spectrum(v.center + 150e3), r.in_spectrum(v.center));
+    r.drag(a, b, PointerButton::Middle);
+    assert!((r.app.s.center - v.center - 150e3).abs() < 1e3);
+    assert_eq!(r.app.view_pan, 0.0);
+    // Changing to a recording keeps the preference dormant.
+    r.app.s.source.kind = SourceType::File;
+    r.run(vec![]);
+    assert_eq!(r.app.geom.view.unwrap().rate, 2.4e6);
+}
+
+#[test]
 fn ctrl_wheel_zooms_at_the_pointer() {
     let mut r = Rig::new();
     let f = 100.6e6;

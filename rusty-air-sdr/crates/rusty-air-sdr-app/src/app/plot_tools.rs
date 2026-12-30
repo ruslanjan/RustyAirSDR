@@ -30,14 +30,12 @@ impl RustyAirSdrApp {
         s.auto_range = true;
         s.waterfall = Default::default();
         s.colormap = crate::colormap::ColorMap::Blue;
-        if s.source.kind == SourceType::Device && matches!(s.source.device_driver.as_str(), "airspy" | "airspyhf") && s.zoom <= 1.25 {
-            // Frame the central 80% without throwing away the filter edges.
-            s.zoom = 1.25;
-            self.view_pan = 0.0;
+        if s.source.kind == SourceType::Device && matches!(s.source.device_driver.as_str(), "airspy" | "airspyhf") && !s.prefs.middle_80 {
+            // Preserve the current span if already zoomed in. The old
+            // 1.25x preset becomes 1x within the usable band.
+            s.prefs.middle_80 = true;
+            s.zoom = (s.zoom * crate::widgets::view::MIDDLE_80 as f32).max(1.0);
             self.followed_offset = None;
-            if self.snap.spectrum.is_empty() {
-                self.zoom_option = Some(s.zoom);
-            }
         }
     }
 
@@ -54,10 +52,15 @@ impl RustyAirSdrApp {
             ui.separator();
             self.spectrum_settings_button(ui, "Spectrum");
             self.whole_span_buttons(ui);
+            let full = if self.crop_edges() {
+                "Show the middle 80%. To see the edges, turn off Use middle 80% in Spectrum."
+            } else {
+                "Show the whole band. Ctrl + wheel zooms."
+            };
             if ui
                 .add_enabled(self.s.zoom > 1.0, egui::Button::new("Full view"))
-                .on_hover_text("Show the whole band (zoom 1). The Panorama of the Scan page is something else: a range wider than the radio, hop by hop.")
-                .on_disabled_hover_text("The whole band is shown. Ctrl + wheel zooms.")
+                .on_hover_text(full)
+                .on_disabled_hover_text(full)
                 .clicked()
             {
                 self.s.zoom = 1.0;
@@ -153,7 +156,7 @@ impl RustyAirSdrApp {
             ui.set_min_width(190.0);
             ui.set_max_width(260.0);
             if ui.button("Clean spectrum")
-                .on_hover_text("Use automatic FFT and levels, 0.15 s trace averaging and a fast blue waterfall. On Airspy, zoom past the filter edges. Full view shows them again.")
+                .on_hover_text("Use automatic FFT and levels, 0.15 s trace averaging and a fast blue waterfall. On Airspy, keep the middle 80% in view.")
                 .clicked()
             {
                 self.clean_spectrum();
@@ -165,6 +168,7 @@ impl RustyAirSdrApp {
                     self.spectrum.reset_peak();
                 }
             });
+            ds::middle_80(ui, Popup, &mut self.s);
             ds::labels(ui, Popup, &mut self.s);
             ds::bands(ui, Popup, &mut self.s);
             ui.separator();

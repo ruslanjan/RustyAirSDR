@@ -13,6 +13,9 @@ use std::ops::Range;
 /// The view can not show less than this many FFT bins.
 pub const MIN_VIEW_BINS: f64 = 16.0;
 
+/// Fraction of a radio capture visible when hiding its filter edges.
+pub const MIDDLE_80: f64 = 0.8;
+
 /// Zoom and pan of the frequency axis.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FreqView {
@@ -88,10 +91,10 @@ pub fn max_zoom_for(bins: usize, limit: f32) -> f32 {
 /// The highest zoom of a spectrum of `bins` bins over a band of `rate` Hz
 /// (1 without a spectrum). A zoomed view gets finer bins from the engine
 /// (`Snapshot::detail`, up to `detail_max_size`), so the zoom goes as far
-/// as those, up to [`crate::settings::MAX_ZOOM`].
-pub fn zoom_limit(bins: usize, rate: f64) -> f32 {
+/// as those in the displayed fraction, up to [`crate::settings::MAX_ZOOM`].
+pub fn span_zoom_limit(bins: usize, rate: f64, fraction: f64) -> f32 {
     let finest = if bins == 0 { 0 } else { bins.max(rusty_air_sdr_engine::detail_max_size(rate)) };
-    max_zoom_for(finest, crate::settings::MAX_ZOOM)
+    max_zoom_for((finest as f64 * fraction) as usize, crate::settings::MAX_ZOOM)
 }
 
 /// The bins of a spectrum of `n` bins over `band` that touch `view` (one
@@ -206,9 +209,10 @@ mod tests {
         assert_eq!(max_zoom_for(256, 64.0), 16.0);
         assert_eq!(max_zoom_for(0, 64.0), 1.0);
         // the engine's detail goes deeper than the spectrum's own bins
-        assert_eq!(zoom_limit(4096, 2.4e6), crate::settings::MAX_ZOOM);
-        assert_eq!(zoom_limit(4096, 48_000.0), 4096.0);
-        assert_eq!(zoom_limit(0, 2.4e6), 1.0);
+        assert_eq!(span_zoom_limit(4096, 2.4e6, 1.0), crate::settings::MAX_ZOOM);
+        assert_eq!(span_zoom_limit(4096, 48_000.0, 1.0), 4096.0);
+        assert_eq!(span_zoom_limit(4096, 48_000.0, MIDDLE_80), 3276.75);
+        assert_eq!(span_zoom_limit(0, 2.4e6, MIDDLE_80), 1.0);
     }
 
     #[test]

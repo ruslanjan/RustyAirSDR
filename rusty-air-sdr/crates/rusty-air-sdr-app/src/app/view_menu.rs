@@ -36,8 +36,8 @@ pub(super) struct Extras {
     pub quit_ok: bool,
     pub lessons: super::lessons::LessonsUi,
     pub touch_applied: Option<(bool, bool)>,
-    /// The sample rate of the last snapshot (`RustyAirSdrApp::keep_channel_in_band`).
-    pub seen_rate: f64,
+    /// Last running radio's sample rate and filter-edge preference.
+    pub seen_band: Option<(f64, bool)>,
     /// The Real | SimTX switch (`simtx`).
     pub simtx: super::simtx::SimTxState,
     /// The Band scan tab of DAB and DVB-T (`right.rs`).

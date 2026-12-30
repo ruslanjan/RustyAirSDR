@@ -23,7 +23,7 @@ use crate::widgets::spectrum::{Band, CENTER_COLOR, SpectrumOut, SpectrumParams, 
 use crate::widgets::spectrum_trace::detail_moved;
 use crate::widgets::waterfall::DetailRow;
 use super::no_signal::{no_signal_blank, shade_no_signal, signal_part, usable_part};
-use crate::widgets::{view::{FreqView, bin_range, zoom_limit}, waterfall_rate::{frames_per_row, rows_per_sec}, waterfall_scale::paint_scales};
+use crate::widgets::{view::{FreqView, bin_range, span_zoom_limit}, waterfall_rate::{frames_per_row, rows_per_sec}, waterfall_scale::paint_scales};
 use super::plot_input::Drawn;
 use egui::{Color32, CursorIcon, Id, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
 use rusty_air_sdr_core::Hz;
@@ -136,13 +136,13 @@ impl RustyAirSdrApp {
 
     /// The highest zoom that the user can choose now (1 without a spectrum).
     pub(super) fn max_zoom(&self) -> f32 {
-        zoom_limit(self.snap.spectrum.len(), self.band().rate)
+        span_zoom_limit(self.snap.spectrum.len(), self.band().rate, self.display_fraction())
     }
 
     /// The highest zoom that a view keeps (1 before the first spectrum): the spectrum is empty for a moment at each start
     /// and change of the band, and the zoom of before must come back with it.
     fn view_limit(&self) -> f32 {
-        zoom_limit(self.snap.spectrum.len().max(usize::from(self.snap.spectrum_seq > 0)), self.band().rate)
+        span_zoom_limit(self.snap.spectrum.len().max(usize::from(self.snap.spectrum_seq > 0)), self.band().rate, self.display_fraction())
     }
 
     pub(super) fn set_view(&mut self, v: FreqView) {
@@ -240,7 +240,9 @@ impl RustyAirSdrApp {
 
         let slider_w = 48.0;
         let plot_w = (ui.available_width() - slider_w - 8.0).max(100.0);
-        self.spectrum_header(ui, band, vis, bin_range(band, n, vis).len(), plot_w);
+        // Resolution and bin indices belong to the capture even if the
+        // display stops short of the radio's filter edges.
+        self.spectrum_header(ui, Band { center: band.center, ..data }, vis, bin_range(data, n, vis).len(), plot_w);
         self.filter_bar(ui, band);
         let full_h = ui.available_height();
         ui.horizontal_top(|ui| {

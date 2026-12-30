@@ -89,6 +89,15 @@ fn round_trip_and_defaults() {
 }
 
 #[test]
+fn middle_80_is_persistent_and_opt_in_for_old_profiles() {
+    let mut s: Settings = serde_json::from_str(r#"{"prefs":{"fft_auto":true}}"#).unwrap();
+    assert!(!s.prefs.middle_80);
+    s.prefs.middle_80 = true;
+    let back: Settings = ron::from_str(&ron::to_string(&s).unwrap()).unwrap();
+    assert!(back.sanitized().prefs.middle_80);
+}
+
+#[test]
 fn fft_defaults_to_automatic_and_keeps_manual_sizes() {
     assert!(Settings::default().prefs.fft_auto);
     for n in [2048, 32768, 65536] {

@@ -242,6 +242,7 @@ pub fn reset_page(s: &mut Settings, cat: Category) {
             s.show_labels = d.show_labels;
             (s.spec_avg_s, s.faint_marks) = (d.spec_avg_s, d.faint_marks);
             s.prefs.wheel_zooms = d.prefs.wheel_zooms;
+            s.prefs.middle_80 = d.prefs.middle_80;
             (s.prefs.hide_grid, s.prefs.floor_line) = (false, false);
         }
         Category::Radio => {

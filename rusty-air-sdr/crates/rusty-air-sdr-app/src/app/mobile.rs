@@ -457,7 +457,8 @@ impl RustyAirSdrApp {
             if z(ui, self.s.zoom < max, "+", "Zoom in") {
                 self.s.zoom = (self.s.zoom * 2.0).min(max);
             }
-            if ui.add_enabled(self.s.zoom > 1.0, egui::Button::new("All").min_size(vec2(40.0, 34.0))).on_hover_text("Show the whole band").clicked() {
+            let full = if self.crop_edges() { "Show the middle 80%" } else { "Show the whole band" };
+            if ui.add_enabled(self.s.zoom > 1.0, egui::Button::new("All").min_size(vec2(40.0, 34.0))).on_hover_text(full).clicked() {
                 self.s.zoom = 1.0;
             }
             let label = format!("BW {}", super::central::hz_text(vis.rate));

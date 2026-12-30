@@ -112,7 +112,12 @@ impl RustyAirSdrApp {
                 view = view.zoom_at(band, w.zoom, at, max_zoom);
             } else if w.shift {
                 let steps = wheel_steps(&mut self.wheel_acc, w.lines, w.points, POINTS_PER_STEP);
-                view = view.panned(band, -f64::from(steps) * PAN_PER_NOTCH * axis.view.rate, max_zoom);
+                let by = -f64::from(steps) * PAN_PER_NOTCH * axis.view.rate;
+                let (moved, rest) = super::plot_touch::drag_view(view, band, by, max_zoom, 0.0);
+                view = moved;
+                if self.crop_edges() {
+                    self.move_radio(rest, k);
+                }
             } else {
                 let steps = wheel_steps(&mut self.wheel_acc, w.lines, w.points, POINTS_PER_STEP);
                 if self.s.prefs.wheel_zooms {
@@ -162,7 +167,8 @@ impl RustyAirSdrApp {
             self.s.offset = if keep.abs() <= band.rate / 2.0 { keep } else { 0.0 };
             ui.close();
         }
-        if ui.add_enabled(self.s.zoom > 1.0, egui::Button::new("Show the whole band")).clicked() {
+        let full = if self.crop_edges() { "Show the middle 80%" } else { "Show the whole band" };
+        if ui.add_enabled(self.s.zoom > 1.0, egui::Button::new(full)).clicked() {
             self.s.zoom = 1.0;
             ui.close();
         }

@@ -23,6 +23,8 @@ pub struct Prefs {
     pub save_power_hidden: bool,
     /// The mouse wheel on the spectrum zooms (false: it tunes).
     pub wheel_zooms: bool,
+    /// Keep the outer tenth on each side of a live radio out of the view.
+    pub middle_80: bool,
     /// Ask before the app closes.
     pub confirm_quit: bool,
     /// Streamer mode: the call sign, the position and file paths are not

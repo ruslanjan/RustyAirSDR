@@ -99,6 +99,15 @@ pub fn rows() -> Vec<Row> {
         },
         Row {
             cat: Category::Spectrum,
+            label: "Use middle 80%",
+            keys: "filter edges usable bandwidth crop pan airspy zoom alias",
+            differs: |s, d| s.prefs.middle_80 != d.prefs.middle_80,
+            ui: |ui, s| {
+                ds::middle_80(ui, Place::Row, s);
+            },
+        },
+        Row {
+            cat: Category::Spectrum,
             label: "Waterfall colours",
             keys: "colormap palette",
             differs: |s, d| s.colormap != d.colormap,

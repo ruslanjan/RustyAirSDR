@@ -14,12 +14,17 @@ pub fn reduce_max(src: &[f32], dst: usize) -> Vec<f32> {
     if dst >= src.len() {
         return src.to_vec();
     }
+    // Avoid dividing for each column when FFT and texture sizes divide exactly.
+    let peak = |bins: &[f32]| bins.iter().fold(f32::NEG_INFINITY, |m, &v| if v > m { v } else { m });
+    if src.len().is_multiple_of(dst) {
+        return src.chunks_exact(src.len() / dst).map(peak).collect();
+    }
     (0..dst)
         .map(|i| {
             let a = i * src.len() / dst;
             let b = ((i + 1) * src.len() / dst).max(a + 1);
             // NaN is never higher
-            src[a..b].iter().fold(f32::NEG_INFINITY, |m, &v| if v > m { v } else { m })
+            peak(&src[a..b])
         })
         .collect()
 }

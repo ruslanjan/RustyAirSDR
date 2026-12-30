@@ -53,6 +53,22 @@ fn a_tap_on_an_old_waterfall_row_uses_the_current_scale() {
 }
 
 #[test]
+fn a_zoomed_swipe_to_lower_frequencies_requests_samples_before_the_filter_edge() {
+    let mut r = radio(5.0, -200e3);
+    r.app.s.prefs.middle_80 = true;
+    let snap = Arc::make_mut(&mut r.app.snap);
+    snap.sample_rate = 912e3;
+    snap.usable = Some((-355_680.0, 369_360.0));
+    r.run(vec![]);
+    r.run(vec![]);
+    let p = r.in_waterfall(r.view().center) - vec2(75.0, 0.0);
+    r.drag(p, p + vec2(145.0, 0.0));
+    assert!(r.app.s.center < 100e6);
+    assert!(r.view().lo() >= 100e6 - 355_680.0);
+    assert!((r.app.s.center + r.app.s.offset - 100e6).abs() < 1.0);
+}
+
+#[test]
 fn a_fast_swipe_keeps_the_last_complete_frame_until_the_radio_catches_up() {
     let mut r = radio(1.0, 0.0);
     r.app.s.prefs.middle_80 = true;

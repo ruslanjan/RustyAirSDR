@@ -23,12 +23,31 @@ pub(super) struct Drawn {
 }
 
 impl RustyAirSdrApp {
-    /// All drag surfaces use the captured band first. Only the remaining
-    /// motion at its edge can request a different radio centre.
+    /// All drag surfaces use the captured band first.
     pub(super) fn pan_drag(&mut self, band: Band, dx: f32, k: f64, max_zoom: f32) -> FreqView {
         let view = FreqView { zoom: self.s.zoom, pan: self.view_pan };
         let travel = self.kept.travel(self.s.center, self.s.offset);
-        let (v, rest) = drag_view(view, band, -f64::from(dx) * k, max_zoom, travel);
+        self.pan_by(view, band, -f64::from(dx) * k, k, max_zoom, travel)
+    }
+
+    /// Start tuning while there are still samples ahead of the pointer.
+    /// The radio and the view share the movement, so the absolute frequency
+    /// under the pointer is unchanged when the new frame arrives.
+    pub(super) fn pan_by(&mut self, view: FreqView, band: Band, by: f64, k: f64, max_zoom: f32, travel: f64) -> FreqView {
+        let (mut v, mut rest) = drag_view(view, band, by, max_zoom, travel);
+        if self.crop_edges() && v.zoom > 1.0 && by != 0.0 {
+            let half = v.visible(band).rate / 2.0;
+            let edge = band.rate / 2.0;
+            let (lo, hi) = self.snap.usable.unwrap_or((-edge, edge));
+            // At deep zoom, leave up to half a screen in reserve for
+            // motion while the radio gathers the first complete FFT.
+            let reserve = half.min((edge / 2.0 - half).max(0.0));
+            let left = (lo.max(-edge) + half + reserve).min(0.0);
+            let right = (hi.min(edge) - half - reserve).max(0.0);
+            let pan = v.pan.clamp(left, right);
+            rest += v.pan - pan;
+            v.pan = pan;
+        }
         self.move_radio(rest, k);
         v
     }

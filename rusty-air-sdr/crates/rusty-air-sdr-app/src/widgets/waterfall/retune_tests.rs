@@ -74,10 +74,58 @@ fn live_carrier_stays_vertical_across_retunes() {
 }
 
 #[test]
+fn panning_a_zoomed_live_band_only_uploads_the_new_row() {
+    let ctx = egui::Context::default();
+    let mut w = Waterfall::default();
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1098.0, 32.0));
+    let db = vec![-110.0; 65_536];
+    let span = 147_300.0 / 912_000.0;
+    for seq in 0..64 {
+        let pan = seq as f64 * 0.012;
+        let lo = (0.5 - pan).max(0.1);
+        let view = (lo, lo + span);
+        w.follow_live(7.4e6 - (pan - 0.4).max(0.0) * 912_000.0, 912_000.0);
+        w.feed(&db, seq, None);
+        let input = egui::RawInput { max_texture_side: Some(8192), ..Default::default() };
+        let levels = WfLevels::PerRow { below: 3.0, span: 40.0 };
+        let mut out = ctx.run_ui(input, |ui| w.paint(ui, rect, view, ColorMap::Blue, levels));
+        let updates = std::mem::take(&mut out.textures_delta.set);
+        out.textures_delta.clear();
+        if seq > 0 {
+            let texture = w.texture.as_ref().unwrap().id();
+            let rows = &updates[&texture];
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].image.height(), 1, "repainted history at frame {seq}");
+            let need = (f64::from(rect.width()) / span).ceil() as usize;
+            assert!(rows[0].image.width() >= need.min(w.width()));
+        }
+    }
+}
+
+#[test]
+fn a_parallel_pan_cache_matches_individually_drawn_rows() {
+    let mut w = Waterfall::default();
+    for seq in 0..20 {
+        let center = 7.4e6 + 5e3 * seq as f64;
+        w.follow_live(center, RATE);
+        w.set_inner((0.11, 0.905));
+        w.feed(&band(center, 7.45e6), seq, None);
+    }
+    w.held = (0..w.ring.width(), 512);
+    for levels in [WfLevels::Fixed(-100.0, -20.0), WfLevels::PerRow { below: 3.0, span: 40.0 }] {
+        let image = w.pan_pixels(w.held.1, levels, 3);
+        for (r, row) in image.chunks_exact(w.held.1).enumerate() {
+            w.render_row(r, levels);
+            assert_eq!(row, w.scratch);
+        }
+    }
+}
+
+#[test]
 fn zoomed_retunes_load_the_right_columns_even_after_the_ring_wraps() {
     let mut w = Waterfall::default();
     let ctx = egui::Context::default();
-    let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.35), egui::vec2(128.0, 16.0));
+    let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.35), egui::vec2(256.0, 16.0));
     let view = (0.4375, 0.5625); // 128 kHz, with a 64 kHz texture margin each side
     let levels = WfLevels::Fixed(-100.0, -20.0);
     let f = 7_420_500.0;
@@ -86,8 +134,11 @@ fn zoomed_retunes_load_the_right_columns_even_after_the_ring_wraps() {
     for seq in 0..34 {
         let center = if seq % 2 == 0 { 7_200_000.0 } else { 7_400_000.0 };
         w.follow_live(center, RATE);
-        w.feed(&band(center, f), seq, None);
-        let mut out = ctx.run_ui(Default::default(), |ui| w.paint(ui, rect, view, ColorMap::Turbo, levels));
+        let db: Vec<_> = band(center, f).into_iter().flat_map(|v| [v, v]).collect();
+        w.feed(&db, seq, None);
+        // Exercise the windowed fallback on a device with a small texture limit.
+        let input = egui::RawInput { max_texture_side: Some(1024), ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| w.paint(ui, rect, view, ColorMap::Turbo, levels));
         let updates = std::mem::take(&mut out.textures_delta.set);
         out.textures_delta.clear();
         if seq % 2 == 1 {
@@ -99,7 +150,7 @@ fn zoomed_retunes_load_the_right_columns_even_after_the_ring_wraps() {
             for age in 0..w.ring.height().min(seq as usize + 1) {
                 let stored = (w.ring.head() + age) % w.ring.height();
                 let peak = (0..image.width()).find(|&x| image[(x, stored)] == w.lut[255]);
-                assert_eq!(peak, Some(w.held.1 / 2 + 20), "frame {seq}, row {age}");
+                assert_eq!(peak, Some(w.held.1 / 2 + 40), "frame {seq}, row {age}");
             }
             for s in out.shapes {
                 if let egui::Shape::Mesh(m) = s.shape && m.texture_id == tex {

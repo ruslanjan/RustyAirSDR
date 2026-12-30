@@ -111,11 +111,11 @@ impl RustyAirSdrApp {
             } else if w.shift {
                 let steps = wheel_steps(&mut self.wheel_acc, w.lines, w.points, POINTS_PER_STEP);
                 let by = -f64::from(steps) * PAN_PER_NOTCH * axis.view.rate;
-                let (moved, rest) = super::plot_touch::drag_view(view, band, by, max_zoom, 0.0);
-                view = moved;
-                if self.crop_edges() {
-                    self.move_radio(rest, k);
-                }
+                view = if self.crop_edges() {
+                    self.pan_by(view, band, by, k, max_zoom, 0.0)
+                } else {
+                    view.panned(band, by, max_zoom)
+                };
             } else {
                 let steps = wheel_steps(&mut self.wheel_acc, w.lines, w.points, POINTS_PER_STEP);
                 if self.s.prefs.wheel_zooms {

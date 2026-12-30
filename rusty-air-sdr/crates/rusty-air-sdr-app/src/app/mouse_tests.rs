@@ -250,6 +250,36 @@ fn fast_scrolling_waits_for_actual_fft_coverage_without_losing_any_steps() {
 }
 
 #[test]
+fn zoomed_hf_pan_leaves_room_for_the_radio_to_catch_up() {
+    for sign in [-1.0, 1.0] {
+        let mut r = Rig::new();
+        r.app.s.source.kind = SourceType::Device;
+        r.app.s.source.device_driver = "airspyhf".into();
+        r.app.s.prefs.middle_80 = true;
+        r.app.s.center = 7_076_000.0;
+        r.app.s.zoom = 729600.0 / 147300.0;
+        let snap = Arc::make_mut(&mut r.app.snap);
+        snap.center = r.app.s.center;
+        snap.sample_rate = 912000.0;
+        snap.usable = Some((-355_680.0, 369_360.0));
+        r.run(vec![]);
+        let start = r.app.s.center;
+        let band = r.app.display_band();
+        let view = r.app.pan_drag(band, -sign as f32 * 291.0, 1000.0, 128.0);
+        r.app.set_view(view);
+        r.run(vec![]);
+        let pending = r.app.geom.view.unwrap();
+        assert!(pending.lo() >= start - 355_680.0 && pending.hi() <= start + 369_360.0, "{pending:?}");
+        assert!((r.app.s.center - start) * sign > 0.0, "still waiting at the filter edge");
+        Arc::make_mut(&mut r.app.snap).center = r.app.s.center;
+        r.run(vec![]);
+        let v = r.app.geom.view.unwrap();
+        assert!((v.center - start - sign * 291000.0).abs() < 2.0, "{v:?}");
+        assert!((r.app.s.center + r.app.s.offset - start).abs() < 1.0);
+    }
+}
+
+#[test]
 fn middle_80_limits_zoom_and_pans_before_moving_the_radio() {
     let mut r = Rig::new();
     r.app.s.source.kind = SourceType::RtlUsb;

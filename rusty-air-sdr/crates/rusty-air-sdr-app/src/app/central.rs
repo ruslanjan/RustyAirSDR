@@ -430,11 +430,11 @@ impl RustyAirSdrApp {
 fn covered_view(requested: Band, pic: Band, shift: Hz, usable: Option<(Hz, Hz)>) -> Band {
     let (mut lo, mut hi) = rusty_air_sdr_engine::valid_span(pic.rate, shift);
     if let Some((from, to)) = usable {
-        // The receiver can report asymmetric filter skirts. Do not pan
-        // deeper into them than the normal middle-80% view would.
-        let edge = pic.rate * crate::widgets::view::MIDDLE_80 / 2.0;
-        lo = lo.max(from.min(-edge));
-        hi = hi.min(to.max(edge));
+        // Fit zoomed views inside the actual passband. A receiver can
+        // have a narrower or asymmetric passband even at the 80% setting.
+        let half = requested.rate / 2.0;
+        lo = lo.max(from.min(-half));
+        hi = hi.min(to.max(half));
     }
     let half = requested.rate / 2.0;
     let center = if lo + half <= hi - half {

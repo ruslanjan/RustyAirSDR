@@ -19,8 +19,10 @@ use std::ops::Range;
 pub use levels::WfLevels;
 pub use ring::{Ring, reduce_max};
 
-/// Widest texture we make (the view is reduced to this many columns).
+/// Maximum columns across the screen or a detail texture.
 pub const MAX_COLUMNS: usize = 4096;
+/// Cap the full-band pan cache at 32 MiB even on a tall desktop.
+const PAN_TEXELS: usize = 8192 * 1024;
 /// Widest detail row.
 pub const RING_COLUMNS: usize = 4096;
 /// Keep peaks across the whole capture even when looking at a small slice.
@@ -140,6 +142,11 @@ fn hold_columns(width: usize, view: (f64, f64), px: usize, max: usize, now: &(Ra
     (all, tex_w.clamp(1, max.min(len)))
 }
 
+fn row_floor(shown: &[f32], span: (f64, f64), inner: (f64, f64)) -> Option<f32> {
+    let part = &shown[part_bins(shown.len(), span, inner)];
+    floor_of(part, ROW_SHARE).or_else(|| floor_of(shown, ROW_SHARE))
+}
+
 impl Waterfall {
     /// Columns of the history.
     pub fn width(&self) -> usize {
@@ -209,8 +216,8 @@ impl Waterfall {
             Some(f) if self.fine_on => f.in_band(span, self.pos),
             _ => span,
         };
-        let inner = &shown[part_bins(shown.len(), of, self.ring.inner(stored))];
-        let find = || floor_of(inner, ROW_SHARE).or_else(|| floor_of(&shown, ROW_SHARE));
+        let inner = self.ring.inner(stored);
+        let find = || row_floor(&shown, of, inner);
         let all = !self.fine_on && part.len() == row.len();
         let (lo, hi) = levels.over(|| if all { self.ring.floor(stored, tex_w, find) } else { find() });
         color_row(&shown, &self.lut, lo, hi, &mut self.scratch);
@@ -322,16 +329,48 @@ impl Waterfall {
         true
     }
 
+    /// Build a large pan cache on a zoom change. Each complete row is
+    /// independent, so split this one-off conversion across a few cores.
+    fn pan_pixels(&self, width: usize, levels: WfLevels, workers: usize) -> Vec<Color32> {
+        let ring = &self.ring;
+        let rows = ring.height().div_ceil(workers);
+        let lut = &self.lut;
+        let mut pixels = vec![Color32::BLACK; width * ring.height()];
+        std::thread::scope(|scope| {
+            for (block, strip) in pixels.chunks_mut(width * rows).enumerate() {
+                scope.spawn(move || {
+                    let mut colors = Vec::with_capacity(width);
+                    for (i, dst) in strip.chunks_exact_mut(width).enumerate() {
+                        let r = block * rows + i;
+                        let shown = reduce_max(ring.stored_row(r), width);
+                        let (lo, hi) = levels.over(|| row_floor(&shown, WHOLE, ring.inner(r)));
+                        color_row(&shown, lut, lo, hi, &mut colors);
+                        dst.copy_from_slice(&colors);
+                    }
+                });
+            }
+        });
+        pixels
+    }
+
     fn upload(&mut self, ui: &Ui) {
         let Some((_, levels)) = self.colored else {
             return;
         };
         let (w, h) = (self.held.1, self.active().height());
-        let mut px = Vec::with_capacity(w * h);
-        for r in 0..h {
-            self.render_row(r, levels);
-            px.extend_from_slice(&self.scratch);
-        }
+        let large = self.tuning.is_live() && !self.fine_on && self.held.0.len() == self.ring.width() && w * h >= 1_000_000;
+        let workers = if large { std::thread::available_parallelism().map_or(1, |n| n.get().min(6)) } else { 1 };
+        let px = if workers > 1 {
+            self.tuning.whole_band();
+            self.pan_pixels(w, levels, workers)
+        } else {
+            let mut pixels = Vec::with_capacity(w * h);
+            for r in 0..h {
+                self.render_row(r, levels);
+                pixels.extend_from_slice(&self.scratch);
+            }
+            pixels
+        };
         let img = ColorImage::new([w, h], px);
         match &mut self.texture {
             Some(t) if t.resolution() == [w, h] => t.set(img, TextureOptions::LINEAR),
@@ -369,7 +408,18 @@ impl Waterfall {
         }
         let view = local.unwrap_or(view);
         let px = ((rect.width() * ppp) as usize).clamp(1, MAX_COLUMNS.min(max_side));
-        let held = hold_columns(self.active().width(), view, px, MAX_COLUMNS.min(max_side), &self.held);
+        let width = self.active().width();
+        let span = (view.1 - view.0).max(1e-12);
+        // Retuning used to re-colour every row whenever another capture
+        // crossed a texture margin. Cache the entire live band when we can
+        // still provide one texel per pixel. Only upload the new row as we pan.
+        let full = ((px as f64 / span).ceil() as usize).min(width);
+        let limit = max_side.min(8192).min(PAN_TEXELS / rows);
+        let held = if self.tuning.is_live() && !self.fine_on && full <= limit {
+            (0..width, full.max(1).next_power_of_two().min(width).min(limit))
+        } else {
+            hold_columns(width, view, px, MAX_COLUMNS.min(max_side), &self.held)
+        };
         if held != self.held {
             self.held = held;
             self.full_upload = true;
@@ -397,7 +447,6 @@ impl Waterfall {
         let Some(tex) = &self.texture else { return };
         // the texture covers whole columns: it can reach past the view edges
         let w = self.active().width() as f64;
-        let span = (view.1 - view.0).max(1e-12);
         let x_of = |col: usize| rect.left() + ((col as f64 / w - view.0) / span) as f32 * rect.width();
         let (left, right) = (x_of(self.held.0.start), x_of(self.held.0.end));
         let hz = ring_hz * span;

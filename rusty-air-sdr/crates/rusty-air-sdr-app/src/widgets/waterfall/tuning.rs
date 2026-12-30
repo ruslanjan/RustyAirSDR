@@ -52,6 +52,16 @@ impl Waterfall {
 }
 
 impl Tunings {
+    pub(super) fn is_live(&self) -> bool {
+        self.center.is_some()
+    }
+
+    pub(super) fn whole_band(&mut self) {
+        for row in &mut self.rows {
+            row.texture_center = row.center;
+        }
+    }
+
     pub(super) fn reset_rows(&mut self) {
         self.rows.clear();
     }

@@ -348,6 +348,10 @@ impl Receiver for NfmReceiver {
         }
     }
 
+    fn voice_active(&self) -> bool {
+        self.quiet && super::voice::audio_active(&self.audio)
+    }
+
     fn reset(&mut self) {
         *self = NfmReceiver::with_config(self.cfg.clone());
     }

@@ -45,6 +45,47 @@ fn search() -> Search {
 }
 
 #[test]
+fn follow_lsb_from_a_live_span_requests_the_dial_not_the_audio_peak() {
+    use rusty_air_sdr_core::Complex32;
+    use rusty_air_sdr_engine::{Tap, TapCtx, TapEvent, Tuning};
+    use std::time::Duration;
+
+    let mut p = search();
+    let mode = ModeId("lsb");
+    let center = 7_100_000.0;
+    let rate = 192_000.0;
+    let snap = Snapshot { running: true, mode: Some(mode), center, sample_rate: rate, ..Default::default() };
+    let station = Station::default();
+    let mut req = Requests::default();
+    let mut cx = PanelCtx {
+        snapshot: &snap, new_decodes: &[], new_text: &[], mode, center, offset: 0.0,
+        station: &station, identify: None, identify_all: None, whole_span: false,
+        follow_calls: true, source: None, new_memories: &[], muted: false, requests: &mut req,
+    };
+    p.tick(&mut cx);
+    let mut tap = p.wide.tap();
+    let tuning = Tuning { mode, center, offset: 0.0, source_rate: rate, channel_rate: 48_000.0, dc_shift: 0.0 };
+    let mut ctx = TapCtx::default();
+    assert!(p.wide.wait_idle(Duration::from_secs(5)));
+    // Two audio components in the lower sideband of a 7.130 MHz station.
+    let samples: Vec<_> = (0..192_000).map(|i| {
+        let tone = |hz: f64| Complex32::from_polar(0.25, (std::f64::consts::TAU * hz * i as f64 / rate) as f32);
+        tone(29_300.0) + tone(28_100.0)
+    }).collect();
+    for block in samples.chunks(8192) {
+        tap.event(&TapEvent::Iq { samples: block, tuning: &tuning }, &mut ctx);
+    }
+    assert!(p.wide.wait_idle(Duration::from_secs(30)));
+    let until = Instant::now() + Duration::from_secs(3);
+    while !cx.requests.follow && Instant::now() < until {
+        p.tick(&mut cx);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(cx.requests.follow);
+    assert_eq!(cx.requests.offset, Some(30_000.0));
+}
+
+#[test]
 fn identify_all_starts_and_the_switch_stops_the_search() {
     let mut p = search();
     assert_eq!(tick(&mut p, None).search_on, Some(false));

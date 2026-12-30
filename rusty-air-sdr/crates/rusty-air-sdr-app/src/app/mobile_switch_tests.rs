@@ -8,7 +8,7 @@ use super::*;
 
 /// Identify all (each carrier in the mode found) and Whole span (each carrier in this mode) are one or the other: the
 /// phone's header switch stops Identify all, and "Identify all signals" turns Whole span off (it would skip the
-/// identification). A Follow calls switch left on in P25 does nothing in NFM, where it is hidden.
+/// identification). A Follow calls switch left on in P25 does nothing in broadcast FM, where it is hidden.
 #[test]
 fn identify_all_and_whole_span_are_one_or_the_other_on_the_phone() {
     let mut app = new_app();
@@ -37,6 +37,6 @@ fn identify_all_and_whole_span_are_one_or_the_other_on_the_phone() {
     app.s.follow_calls = true;
     app.start_identify_all();
     assert!(app.s.follow_calls && app.follow_calls_here());
-    app.s.mode = ModeId("nfm");
+    app.s.mode = ModeId("fm");
     assert!(app.s.follow_calls && !app.follow_calls_here(), "the stored switch is not applied where it is hidden");
 }

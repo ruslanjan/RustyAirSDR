@@ -135,6 +135,8 @@ struct Entry {
     state: AutoState,
     /// The mode was given by hand.
     manual: bool,
+    /// Estimated dial frequency of a running sideband channel.
+    dial: Option<Hz>,
     tries: u32,
     path: Option<ChannelPath>,
     buf: Vec<Complex32>,
@@ -173,6 +175,15 @@ fn chan_of(id: u32) -> ChannelId {
     ChannelId(AUTO_ID_BASE.wrapping_add(id))
 }
 
+/// The speech centroid is above a suppressed USB carrier and below an LSB one.
+fn speech_offset(mode: &str) -> Hz {
+    match mode {
+        "usb" => 1300.0,
+        "lsb" => -1300.0,
+        _ => 0.0,
+    }
+}
+
 impl Auto {
     pub fn new(cfg: AutoConfig) -> Auto {
         Auto {
@@ -199,8 +210,12 @@ impl Auto {
     }
 
     fn finder_cfg(&self) -> CarrierCfg {
+        let speech = speech_offset(&self.cfg.force);
         CarrierCfg {
-            step_hz: self.cfg.step_hz,
+            // Put the detector cells on the speech, not the suppressed carrier.
+            step_hz: if speech != 0.0 { self.cfg.step_hz.min(3000.0) } else { self.cfg.step_hz },
+            grid_origin_hz: speech,
+            reject_tones: speech != 0.0,
             on_db: self.cfg.on_db,
             off_db: (self.cfg.on_db - 4.0).max(1.0),
             hold_sec: self.cfg.hold_sec,
@@ -265,7 +280,7 @@ impl Auto {
                 let e = self.entries.iter().find(|e| e.id == c.id)?;
                 Some(AutoEntry {
                     id: c.id,
-                    abs_hz: self.center + c.hz,
+                    abs_hz: e.dial.unwrap_or(self.center + c.hz),
                     width_hz: c.width_hz,
                     level_db: c.level_db,
                     snr_db: c.snr_db,
@@ -329,6 +344,7 @@ impl Auto {
                     identity: String::new(),
                     state: AutoState::Identifying,
                     manual: false,
+                    dial: None,
                     tries: 0,
                     path: None,
                     buf: Vec::new(),
@@ -452,6 +468,11 @@ impl Auto {
             };
             self.next_chan = self.next_chan.wrapping_add(1);
             let cid = chan_of(self.next_chan);
+            // Estimate the dial on a half-kHz grid once. The speech centroid
+            // varies as the operator speaks, but the receiver should stay put.
+            let speech = speech_offset(mode.0);
+            e.dial = (speech != 0.0).then(|| ((abs - speech) / 500.0).round() * 500.0);
+            let abs = e.dial.unwrap_or(abs);
             let name = format!(
                 "auto {} {:.4} MHz",
                 rusty_air_sdr_modes::registry::name(mode),

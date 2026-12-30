@@ -262,7 +262,11 @@ impl RustyAirSdrApp {
             self.s.center = c;
         }
         if let Some(o) = req.offset {
-            self.set_offset(o);
+            if req.follow && crate::panels::wide::follows_analogue(self.s.mode) {
+                self.tune_to(self.panel_center() + o, false);
+            } else {
+                self.set_offset(o);
+            }
         }
         if req.follow {
             let freq = self.panel_center() + self.s.offset;

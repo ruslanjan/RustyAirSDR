@@ -36,6 +36,7 @@ use receivers::*;
 use search::*;
 
 pub use search::{follows_grants_only, mode_supports_whole_span};
+pub(crate) use search::follows_analogue;
 
 /// The panels of this package, in menu order.
 pub fn panels() -> Vec<Box<dyn Panel>> {

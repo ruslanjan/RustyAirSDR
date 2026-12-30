@@ -7,7 +7,7 @@
 //! work.
 
 use super::RustyAirSdrApp;
-use crate::panels::wide::{follows_grants_only, mode_supports_whole_span};
+use crate::panels::wide::{follows_analogue, follows_grants_only, mode_supports_whole_span};
 use egui::Ui;
 use rusty_air_sdr_scan::trunkfollow::is_trunk_mode;
 
@@ -45,13 +45,15 @@ impl RustyAirSdrApp {
             // a trunked mode follows its control channel's grants: it does not need Whole span
             let r = ui
                 .add_enabled(ok || follows_grants_only(self.s.mode), egui::Button::selectable(self.s.follow_calls, text))
-                .on_hover_text(
+                .on_hover_text(if follows_analogue(self.s.mode) {
+                    "Listen for activity across the capture. Stay through short pauses, then move to the strongest active channel. Noise and data can trigger a move. Sideband tuning is approximate."
+                } else {
                     "Go to each voice call and stay until it ends. On a control channel that grants the calls \
                      (P25, NXDN, DMR Tier III, TETRA, MPT 1327, EDACS, LTR) the receiver stays on it and each \
                      call is followed from its grant, with a retune for a call outside the capture (a radio, not a \
                      recording). Channel numbers without a frequency are learnt while listening (DMR, NXDN). \
-                     On DMR Capacity Plus it goes to the carrier that has the call.",
-                )
+                     On DMR Capacity Plus it goes to the carrier that has the call."
+                })
                 .on_disabled_hover_text(off_text);
             if r.clicked() {
                 self.s.follow_calls = !self.s.follow_calls;
@@ -79,10 +81,13 @@ impl RustyAirSdrApp {
         }
     }
 
-    /// The receivers of the mode say when they decode a voice call (`Receiver::voice_active`: DMR), or the mode has a
-    /// control channel whose grants the Trunking follower follows (P25, NXDN, TETRA, ...).
+    /// Analogue receivers estimate activity. A sideband receiver in CW mode
+    /// has no voice calls. Trunked modes can also follow channel grants.
     fn mode_reports_calls(&self) -> bool {
-        self.s.mode.0 == "dmr" || is_trunk_mode(self.s.mode.0)
+        if matches!(self.s.mode.0, "usb" | "lsb") {
+            return !self.channel_params().iter().any(|p| p.key == "detector" && p.value == "CW");
+        }
+        follows_analogue(self.s.mode) || self.s.mode.0 == "dmr" || is_trunk_mode(self.s.mode.0)
     }
 
     /// "Monitor all signals continuously": every carrier is identified and decoded in
@@ -106,11 +111,9 @@ impl RustyAirSdrApp {
         }
     }
 
-    /// The stored Follow calls switch, where this mode shows it. A switch
-    /// left on in P25 does nothing in NFM (where it is hidden): it would
-    /// start Whole span's receivers that the user cannot see or stop.
+    /// Do not retune while the switch is hidden or a filter edge is moving.
     pub(super) fn follow_calls_here(&self) -> bool {
-        self.s.follow_calls && self.mode_reports_calls()
+        self.s.follow_calls && self.mode_reports_calls() && self.extras.edges.dragged().is_none()
     }
 }
 

@@ -35,6 +35,11 @@ pub fn follows_grants_only(mode: ModeId) -> bool {
     mode.0 != "dmr" && rusty_air_sdr_scan::trunkfollow::is_trunk_mode(mode.0)
 }
 
+/// In these modes the receiver estimates activity from the signal and sound.
+pub(crate) fn follows_analogue(mode: ModeId) -> bool {
+    matches!(mode.0, "usb" | "lsb" | "am" | "nfm" | "simplex_fm")
+}
+
 #[derive(serde::Serialize, serde::Deserialize, Default)]
 #[serde(default)]
 struct SearchSaved {
@@ -134,17 +139,32 @@ impl Search {
         }
         if !(cx.follow_calls && forced && cx.snapshot.running) {
             self.follower.reset();
+            self.followed.clear();
             return;
         }
         let st = self.wide.status();
+        let analogue = follows_analogue(cx.mode);
+        self.follower.cfg.near_hz = match cx.mode.0 {
+            "usb" | "lsb" => 1500.0,
+            _ if analogue => 3000.0,
+            _ => rusty_air_sdr_wide::follow::FollowCfg::default().near_hz,
+        };
+        if analogue && (cx.snapshot.mode != Some(cx.mode) || (st.bank.center - cx.center).abs() > 1.0) {
+            self.follower.reset();
+            self.followed.clear();
+            return;
+        }
         let carriers: Vec<Carrier> = st
             .bank
             .channels
             .iter()
-            .filter(|c| c.spec.mode == cx.mode)
+            .filter(|c| c.spec.mode == cx.mode && c.state == ChannelState::Running)
+            .filter(|c| !analogue || c.id.0 < AUTO_ID_BASE || st.auto.iter()
+                .any(|a| a.active && a.state == AutoState::Running(c.id)))
             .map(|c| Carrier {
                 hz: c.spec.freq_hz,
-                voice: c.voice,
+                // Simplex FM already reports an open, tone-gated squelch.
+                voice: if cx.mode.0 == "simplex_fm" { c.status.locked } else { c.voice },
                 level_db: c.level_db,
             })
             .collect();
@@ -158,7 +178,7 @@ impl Search {
         if cx.new_decodes.iter().any(|d| grant(&d)) {
             self.grants_at = Some(now);
         }
-        if self.on_control_channel(now) || cx.snapshot.second.active {
+        if (!analogue && self.on_control_channel(now)) || cx.snapshot.second.active {
             self.follower.reset();
             return;
         }
@@ -206,7 +226,10 @@ impl Panel for Search {
                     ""
                 }
             ));
-            if cx.follow_calls && self.on_control_channel(self.started.elapsed().as_secs_f64()) {
+            if cx.follow_calls && follows_analogue(cx.mode) {
+                ui.label("Follow calls estimates activity. Noise and data can trigger a move. Fine-tune sideband signals by ear.");
+            }
+            if cx.follow_calls && !follows_analogue(cx.mode) && self.on_control_channel(self.started.elapsed().as_secs_f64()) {
                 ui.weak("A control channel grants the calls here: the receiver stays on it and each call is followed from its grant (Scan > Trunking follower).");
             } else if cx.follow_calls && !self.followed.is_empty() {
                 ui.weak(&self.followed);

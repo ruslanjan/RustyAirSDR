@@ -103,6 +103,16 @@ pub(super) fn clean(v: f32) -> f32 {
     }
 }
 
+/// Require modulation alongside RF lock. A steady carrier or silence
+/// should not hold the call follower.
+pub(super) fn audio_active(audio: &[f32]) -> bool {
+    if audio.is_empty() {
+        return false;
+    }
+    let mean = audio.iter().sum::<f32>() / audio.len() as f32;
+    mean_power(audio) - mean * mean > 0.0001
+}
+
 /// Limits of the AM channel width, Hz. Down to 40 Hz to pick out one line
 /// of a radar or a carrier (sweeps per second of an HF radar).
 const AM_BW: (f32, f32) = (40.0, 20_000.0);
@@ -352,6 +362,12 @@ impl Receiver for AmReceiver {
             text,
             decodes: self.decodes,
         }
+    }
+
+    fn voice_active(&self) -> bool {
+        self.pll.is_locked()
+            && self.meter.snr_db().is_some_and(|snr| snr > 6.0)
+            && audio_active(&self.audio)
     }
 
     fn reset(&mut self) {

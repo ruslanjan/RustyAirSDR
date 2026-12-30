@@ -35,6 +35,7 @@ impl Auto {
             bank.remove(c);
         }
         e.manual = mode.is_some();
+        e.dial = None;
         e.mode = mode;
         e.tries = 0;
         e.path = None;

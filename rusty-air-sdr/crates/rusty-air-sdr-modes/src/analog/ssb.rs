@@ -197,6 +197,12 @@ impl Receiver for SsbReceiver {
         }
     }
 
+    fn voice_active(&self) -> bool {
+        !self.cfg.cw
+            && self.meter.snr_db().is_some_and(|snr| snr > 6.0)
+            && super::voice::audio_active(&self.audio)
+    }
+
     fn reset(&mut self) {
         *self = SsbReceiver::build(self.mode, self.cfg);
     }

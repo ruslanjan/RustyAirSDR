@@ -400,6 +400,30 @@ fn auto_in_the_worker() {
     assert!(!st.auto_on && st.bank.channels.is_empty());
 }
 
+#[test]
+fn analogue_follow_finds_the_dial_and_releases_on_silence() {
+    use crate::auto::{Auto, AutoConfig};
+    let rate = 192_000.0;
+    for id in ["lsb", "usb", "am", "nfm"] {
+        let mode = ModeId(id);
+        let dial = 30_000.0;
+        let x = span(&[(mode, dial)], rate, 1.6, 0.01);
+        let mut bank = Bank::new();
+        let mut auto = Auto::new(AutoConfig { force: id.into(), ..AutoConfig::default() });
+        let mut heard = false;
+        for block in x.chunks(8192) {
+            auto.process(block, CENTER, rate, &mut bank);
+            bank.process(block, CENTER, rate);
+            heard |= bank.view().channels.iter().any(|c| c.voice && (c.spec.freq_hz - CENTER - dial).abs() < 500.0);
+        }
+        assert!(heard, "{id}: {:?} {:?}", auto.entries(), bank.view().channels);
+        for _ in 0..40 {
+            bank.process(&[Complex32::default(); 8192], CENTER, rate);
+        }
+        assert!(!bank.view().channels.iter().any(|c| c.voice), "{id}");
+    }
+}
+
 /// Whole span: every carrier gets a receiver of the forced mode at once,
 /// and a DMR receiver of the bank says that it has a voice call.
 #[test]

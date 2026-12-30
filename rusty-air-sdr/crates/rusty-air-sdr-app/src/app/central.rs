@@ -385,14 +385,7 @@ impl RustyAirSdrApp {
         let view = (part(axis.view.lo()), part(axis.view.hi()));
         self.waterfall.paint(ui, rect, view, self.s.colormap, out.wf_levels);
 
-        let response = ui.interact(rect, ui.make_persistent_id("waterfall"), Sense::click_and_drag());
-        let id = response.id;
-        if let Some(p) = response.hover_pos() {
-            let delta = self.waterfall.row_offset((p.y - rect.top()) / rect.height());
-            if delta != 0.0 {
-                response.on_hover_text(format!("Earlier tuning · {}", crate::format::format_freq(axis.freq(p.x) + delta)));
-            }
-        }
+        let id = ui.interact(rect, ui.make_persistent_id("waterfall"), Sense::click_and_drag()).id;
         #[cfg(test)]
         {
             self.geom.waterfall = Some(rect);
@@ -404,10 +397,9 @@ impl RustyAirSdrApp {
         let (lo, hi) = self.channel_band();
         let channel = band.center + self.s.offset;
         let marker = Color32::from_rgba_unmultiplied(255, 255, 255, 90);
-        let live_bottom = rect.top() + self.waterfall.live_fraction() * rect.height();
         for f in [channel + lo, channel + hi] {
             let x = axis.x(f);
-            painter.line_segment([pos2(x, rect.top()), pos2(x, live_bottom)], Stroke::new(1.0, marker));
+            painter.line_segment([pos2(x, rect.top()), pos2(x, rect.bottom())], Stroke::new(1.0, marker));
         }
         self.edge_marks(ui, (id, rect), band, axis, false);
         paint_center_arrow(&painter, rect, axis.x(band.center));

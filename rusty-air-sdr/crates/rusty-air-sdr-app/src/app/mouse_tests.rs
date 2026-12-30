@@ -185,31 +185,24 @@ fn middle_80_retunes_at_either_edge_and_preserves_the_requested_frequency() {
 }
 
 #[test]
-fn old_waterfall_rows_survive_a_large_retune_and_click_at_their_original_frequency() {
+fn old_waterfall_rows_survive_a_large_retune_and_clicks_use_the_visible_axis() {
     let mut r = Rig::new();
     r.app.s.source.kind = SourceType::RtlUsb;
     r.app.s.prefs.middle_80 = true;
     for _ in 0..32 {
         r.run(vec![]);
     }
-    // Small retunes still line up against the live scale.
-    r.app.s.center = 100.05e6;
-    Arc::make_mut(&mut r.app.snap).center = r.app.s.center;
-    r.run(vec![]);
-    assert_eq!(r.app.waterfall.live_fraction(), 1.0);
-    // Move completely off the original capture. No historical row
-    // may be blanked, duplicated or mistaken for the current frequency.
+    // Keep the raw capture for panning back. Clicking at the height of
+    // an off-screen row must never recall an unrelated old frequency.
     r.app.s.center = 105e6;
     Arc::make_mut(&mut r.app.snap).center = r.app.s.center;
     r.run(vec![]);
     let wf = &r.app.waterfall;
     assert!(wf.history(30).all(|row| row.iter().all(|v| v.is_finite())));
-    assert!(wf.live_fraction() > 0.0 && wf.live_fraction() < 0.1);
     let plot = r.app.geom.waterfall.unwrap();
     let p = pos2(r.x(105.3e6), plot.top() + 18.0);
-    assert_eq!(wf.row_offset(18.0 / plot.height()), -5e6);
     r.click(p);
-    assert_eq!(r.app.s.center + r.app.s.offset, 100.3e6);
+    assert_eq!(r.app.s.center + r.app.s.offset, 105.3e6);
 }
 
 #[test]

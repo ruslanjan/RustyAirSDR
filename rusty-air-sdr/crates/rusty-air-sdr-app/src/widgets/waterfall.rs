@@ -196,12 +196,15 @@ impl Waterfall {
     /// Colour the part of a row that the texture holds.
     fn render_row(&mut self, stored: usize, levels: WfLevels) {
         let (cols, tex_w) = self.held.clone();
+        let ring = self.active();
+        let age = (stored + ring.height() - ring.head()) % ring.height();
+        let cols = self.tuning.columns(age, cols, ring.width(), self.ring_hz());
         let row = self.active().stored_row(stored);
-        let part = row.get(cols).unwrap_or(row);
+        let part = row.get(cols.clone()).unwrap_or(row);
         let shown = reduce_max(part, tex_w);
         // the filter edges of the radio (as they were when the row came) are not its noise
         let w = row.len() as f64;
-        let span = if part.len() == row.len() { WHOLE } else { (self.held.0.start as f64 / w, self.held.0.end as f64 / w) };
+        let span = if part.len() == row.len() { WHOLE } else { (cols.start as f64 / w, cols.end as f64 / w) };
         let of = match &self.fine {
             Some(f) if self.fine_on => f.in_band(span, self.pos),
             _ => span,
@@ -342,7 +345,8 @@ impl Waterfall {
     /// height, and the texture at most one column per pixel of width.
     pub fn paint(&mut self, ui: &Ui, rect: Rect, view: (f64, f64), map: ColorMap, levels: WfLevels) {
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 0.0, Color32::BLACK);
+        // Unobserved parts of the history use the same colour as missing bins.
+        painter.rect_filled(rect, 0.0, map.color(0.0));
         if rect.width() < 1.0 || rect.height() < 1.0 {
             return;
         }
@@ -370,6 +374,8 @@ impl Waterfall {
             self.held = held;
             self.full_upload = true;
         }
+        let ring_hz = self.ring_hz();
+        self.full_upload |= self.tuning.needs_columns(view, &self.held.0, self.active().width(), ring_hz);
         #[cfg(test)]
         {
             self.seen = view_columns(self.active().width(), view.0, view.1);
@@ -394,11 +400,7 @@ impl Waterfall {
         let span = (view.1 - view.0).max(1e-12);
         let x_of = |col: usize| rect.left() + ((col as f64 / w - view.0) / span) as f32 * rect.width();
         let (left, right) = (x_of(self.held.0.start), x_of(self.held.0.end));
-        let part = match &self.fine {
-            Some(f) if self.fine_on => f.in_band(view, self.pos),
-            _ => view,
-        };
-        let hz = self.place.map_or(0.0, |(_, _, rate)| rate * (part.1 - part.0));
+        let hz = ring_hz * span;
         let (head, height) = (self.active().head(), self.active().height());
         self.tuning.paint(&painter, tex.id(), rect, left..right, hz, head, height);
     }

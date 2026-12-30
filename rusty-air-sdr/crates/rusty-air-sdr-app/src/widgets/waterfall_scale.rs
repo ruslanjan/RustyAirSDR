@@ -59,15 +59,6 @@ pub fn paint_scales(painter: &Painter, rect: Rect, map: ColorMap, levels: WfLeve
         painter.text(pos, anchor, t, font.clone(), text);
     };
 
-    let earlier = wf.live_fraction();
-    if earlier < 1.0 {
-        let y = rect.top() + earlier * rect.height();
-        painter.line_segment([pos2(rect.left(), y), pos2(rect.right(), y)], Stroke::new(1.0, text));
-        if y + 17.0 < rect.bottom() {
-            label(pos2(rect.center().x, y + 2.0), Align2::CENTER_TOP, "Earlier tuning".to_owned());
-        }
-    }
-
     // the age of the rows
     let x = rect.left() + 4.0;
     label(pos2(x, rect.top() + 3.0), Align2::LEFT_TOP, "seconds ago".to_owned());

@@ -37,6 +37,22 @@ fn the_picture_is_under_the_finger_in_the_same_frame() {
 }
 
 #[test]
+fn a_tap_on_an_old_waterfall_row_uses_the_current_scale() {
+    let mut r = radio(1.0, 0.0);
+    r.app.s.prefs.middle_80 = true;
+    for _ in 0..20 {
+        r.run(vec![]);
+    }
+    r.app.s.center = 100.6e6;
+    Arc::make_mut(&mut r.app.snap).center = r.app.s.center;
+    r.run(vec![]);
+    let mut p = r.in_waterfall(100.3e6);
+    p.y = r.app.geom.waterfall.unwrap().top() + 12.0;
+    r.tap(p);
+    assert!((r.app.s.center + r.app.s.offset - 100.3e6).abs() < 5e3);
+}
+
+#[test]
 fn a_fast_swipe_keeps_the_last_complete_frame_until_the_radio_catches_up() {
     let mut r = radio(1.0, 0.0);
     r.app.s.prefs.middle_80 = true;

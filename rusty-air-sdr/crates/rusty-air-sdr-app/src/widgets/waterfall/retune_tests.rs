@@ -45,6 +45,73 @@ fn fine_carriers(w: &Waterfall, center: f64, rows: usize) -> Vec<Vec<f64>> {
 }
 
 #[test]
+fn live_carrier_stays_vertical_across_retunes() {
+    let mut w = Waterfall::default();
+    let f = 7_420_500.0;
+    let centers = [7_360_000.0, 7_560_000.0];
+    for (seq, center) in centers.into_iter().enumerate() {
+        w.follow_live(center, RATE);
+        w.feed(&band(center, f), seq as u64, None);
+    }
+    // The middle 80% still contains the carrier, though the previous
+    // capture no longer covers the whole screen. One pixel per kHz.
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(819.2, 16.0));
+    let mut out = egui::Context::default().run_ui(Default::default(), |ui| {
+        w.paint(ui, rect, (0.1, 0.9), ColorMap::Turbo, WfLevels::Fixed(-100.0, -20.0));
+    });
+    out.textures_delta.clear();
+    let tex = w.texture.as_ref().unwrap().id();
+    for (age, center) in centers.into_iter().rev().enumerate() {
+        let y = age as f32 + 0.5;
+        let quad = out.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Mesh(m) if m.texture_id == tex && m.calc_bounds().y_range().contains(y) => Some(m.calc_bounds()),
+            _ => None,
+        }).expect("the row is visible");
+        let x = quad.center().x + ((f - center) / 1000.0) as f32;
+        let expected = rect.center().x + ((f - centers[1]) / 1000.0) as f32;
+        assert!((x - expected).abs() < 1.0, "carrier on row {age} at {x}, expected {expected}");
+    }
+}
+
+#[test]
+fn zoomed_retunes_load_the_right_columns_even_after_the_ring_wraps() {
+    let mut w = Waterfall::default();
+    let ctx = egui::Context::default();
+    let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.35), egui::vec2(128.0, 16.0));
+    let view = (0.4375, 0.5625); // 128 kHz, with a 64 kHz texture margin each side
+    let levels = WfLevels::Fixed(-100.0, -20.0);
+    let f = 7_420_500.0;
+    // Each 200 kHz jump moves the carrier outside the cached columns
+    // of one tuning but still inside every original capture.
+    for seq in 0..34 {
+        let center = if seq % 2 == 0 { 7_200_000.0 } else { 7_400_000.0 };
+        w.follow_live(center, RATE);
+        w.feed(&band(center, f), seq, None);
+        let mut out = ctx.run_ui(Default::default(), |ui| w.paint(ui, rect, view, ColorMap::Turbo, levels));
+        let updates = std::mem::take(&mut out.textures_delta.set);
+        out.textures_delta.clear();
+        if seq % 2 == 1 {
+            let tex = w.texture.as_ref().unwrap().id();
+            let update = updates[&tex].iter().find(|u| u.pos.is_none()).expect("reloaded the missing columns");
+            let egui::ImageData::Color(image) = &update.image;
+            // Inspect the columns sent to the GPU, including the rows
+            // made at 7.2 MHz. The carrier belongs at +20 kHz on all of them.
+            for age in 0..w.ring.height().min(seq as usize + 1) {
+                let stored = (w.ring.head() + age) % w.ring.height();
+                let peak = (0..image.width()).find(|&x| image[(x, stored)] == w.lut[255]);
+                assert_eq!(peak, Some(w.held.1 / 2 + 20), "frame {seq}, row {age}");
+            }
+            for s in out.shapes {
+                if let egui::Shape::Mesh(m) = s.shape && m.texture_id == tex {
+                    assert!(m.vertices.iter().all(|v| v.pos.y.fract() == 0.0));
+                }
+            }
+            assert!(!w.tuning.needs_columns(view, &w.held.0, w.ring.width(), RATE));
+        }
+    }
+}
+
+#[test]
 fn the_rows_keep_their_frequencies_over_many_retunes() {
     let mut w = Waterfall::default();
     let f = 100.0305e6;

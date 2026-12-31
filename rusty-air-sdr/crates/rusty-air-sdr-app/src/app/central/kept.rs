@@ -80,6 +80,20 @@ impl RustyAirSdrApp {
         room_for((lo.clamp(left.max(-half), 0.0), hi.clamp(0.0, right.min(half))), self.channel_band())
     }
 
+    /// When the desired view and the channel can still share a capture,
+    /// stop the hop at the last centre that keeps the whole channel.
+    pub(in crate::app) fn pan_step(&self, target: Hz, room: Hz) -> Hz {
+        if room <= 0.0 || self.kept.edge {
+            return target;
+        }
+        let (lo, hi) = self.room();
+        let keep = target.clamp(self.s.offset - hi.max(self.s.offset), self.s.offset - lo.min(self.s.offset)).trunc();
+        // Once the channel is on the filter edge, another zero-length
+        // hop would consume the lead needed to collect the next FFT.
+        // Keep at least an eighth of the travel available after a hop.
+        if keep != 0.0 && (target - keep).abs() <= room * 0.875 { keep } else { target }
+    }
+
     /// The offset for a drag that moved the radio's centre by `moved`.
     pub(super) fn keep_channel(&mut self, moved: Hz, hz_per_px: f64) {
         if !KEEP {

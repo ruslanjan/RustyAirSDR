@@ -310,6 +310,73 @@ fn fast_scrolling_waits_for_actual_fft_coverage_without_losing_any_steps() {
 }
 
 #[test]
+fn tune_beside_does_not_shift_the_zoomed_view_after_a_hop() {
+    let mut r = Rig::new();
+    r.app.s.source.kind = SourceType::Device;
+    r.app.s.prefs.middle_80 = true;
+    r.app.s.zoom = 5.0;
+    r.app.view_pan = 80e3;
+    for shift in [-30e3, 30e3, -30e3] {
+        let snap = Arc::make_mut(&mut r.app.snap);
+        snap.sample_rate = 912e3;
+        snap.dc_shift = shift;
+        snap.usable = Some((-355_680.0 - shift, 369_360.0 - shift));
+        r.run(vec![]);
+        assert_eq!(r.app.geom.view.unwrap().center, 100_116_840.0);
+        assert!(r.app.waterfall.row_offset(1.5 / r.app.geom.waterfall.unwrap().height()).abs() < 1.0);
+    }
+}
+
+#[test]
+fn stepped_pan_uses_the_whole_capture_without_sending_each_mouse_move() {
+    for sign in [-1.0, 1.0] {
+        let mut r = Rig::new();
+        r.app.s.source.kind = SourceType::Device;
+        r.app.s.mode = ModeId("am");
+        r.app.s.prefs.middle_80 = true;
+        r.app.s.zoom = 725040.0 / 147300.0;
+        let snap = Arc::make_mut(&mut r.app.snap);
+        snap.sample_rate = 912000.0;
+        snap.usable = Some((-355_680.0, 369_360.0));
+        snap.mode = Some(ModeId("am"));
+        r.run(vec![]);
+        let start = r.app.s.center;
+        let mut hops = Vec::new();
+        // Four seconds at 60 Hz, 240 kHz/s. Count changed hardware targets
+        // before any coalescing by the engine or the driver.
+        for i in 1..=240 {
+            let before = r.app.s.center;
+            let band = r.app.display_band();
+            let view = r.app.pan_drag(band, -4.0 * sign as f32, 1000.0, 128.0);
+            r.app.set_view(view);
+            assert!((r.app.s.center + view.pan - start - sign * i as f64 * 4000.0).abs() < 1.0);
+            // Even at the channel limit, allow six more moves for a
+            // 100 ms tune and FFT before reaching the old capture edge.
+            let pan_on_old = r.app.s.center + view.pan - before;
+            assert!(pan_on_old.abs() + 24e3 < (band.rate - view.visible(band).rate) * 0.5);
+            if before != r.app.s.center {
+                hops.push(i);
+                println!("frame {i} target {} Hz from start", r.app.s.center - start);
+                Arc::make_mut(&mut r.app.snap).center = r.app.s.center;
+            }
+            if i <= 80 {
+                assert_eq!(r.app.s.center + r.app.s.offset, start);
+            }
+        }
+        println!("960 kHz, 240 moves, centre requests on frames {hops:?}");
+        assert!((3..=6).contains(&hops.len()));
+        assert!(hops[0] >= 45);
+        // Reverse within the current capture. The last target remains valid.
+        let last = r.app.s.center;
+        for _ in 0..25 {
+            let view = r.app.pan_drag(r.app.display_band(), 4.0 * sign as f32, 1000.0, 128.0);
+            r.app.set_view(view);
+            assert_eq!(r.app.s.center, last);
+        }
+    }
+}
+
+#[test]
 fn zoomed_hf_pan_leaves_room_for_the_radio_to_catch_up() {
     for sign in [-1.0, 1.0] {
         let mut r = Rig::new();
@@ -353,9 +420,12 @@ fn middle_80_limits_zoom_and_pans_before_moving_the_radio() {
     assert_eq!(r.app.s.center, 100e6);
     assert!((r.app.view_pan - 288e3).abs() < 1.0);
     r.wheel(p, -3.0);
-    assert_eq!(r.app.s.center, 100.096e6);
-    assert_eq!(r.app.geom.view.unwrap().hi(), r.app.s.center + 960e3);
+    // The second scroll opens up a new capture around the destination.
+    assert_eq!(r.app.s.center, 100.576e6);
+    assert!(r.app.view_pan.abs() < 1.0);
     assert_eq!(r.app.s.center + r.app.s.offset, 100e6);
+    Arc::make_mut(&mut r.app.snap).center = r.app.s.center;
+    r.run(vec![]);
     r.mods = Modifiers::CTRL;
     r.wheel(p, -20.0);
     let v = r.app.geom.view.unwrap();
@@ -499,15 +569,15 @@ fn a_right_or_middle_drag_at_the_band_edge_moves_a_radio() {
             r.app.s.source.kind = SourceType::RtlUsb;
             r.drag(a, b, button);
             assert!((r.app.s.center - 100.4e6).abs() < 5e3, "{}", r.app.s.center);
-            // zoomed in: first the view goes to the edge of the band, then the radio moves
+            // Zoomed in: leave room for more movement after crossing the edge.
             r.app.s.center = 100e6;
             (r.app.s.zoom, r.app.view_pan) = (4.0, 0.8e6);
             r.run(vec![]);
             r.run(vec![]);
             let (a, b) = (at(&r, 100.9e6), at(&r, 100.6e6));
             r.drag(a, b, button);
-            assert!((r.app.view_pan - 0.9e6).abs() < 1.0, "{}", r.app.view_pan);
-            assert!((r.app.s.center - 100.2e6).abs() < 5e3, "{}", r.app.s.center);
+            assert!(r.app.view_pan.abs() < 0.8e6, "{}", r.app.view_pan);
+            assert!((r.app.s.center + r.app.view_pan - 101.1e6).abs() < 5e3);
         }
     }
 }

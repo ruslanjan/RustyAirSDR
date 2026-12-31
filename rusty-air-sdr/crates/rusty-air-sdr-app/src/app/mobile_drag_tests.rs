@@ -53,6 +53,34 @@ fn a_tap_on_an_old_waterfall_row_uses_its_original_scale() {
 }
 
 #[test]
+fn a_zoomed_swipe_has_room_to_reverse_after_one_hop() {
+    let mut r = radio(5.0, 205e3);
+    r.app.s.prefs.middle_80 = true;
+    let snap = Arc::make_mut(&mut r.app.snap);
+    snap.sample_rate = 912e3;
+    snap.usable = Some((-355_680.0, 369_360.0));
+    r.run(vec![]);
+    let initial = r.view().center;
+    let start = r.in_waterfall(initial) + vec2(40.0, 0.0);
+    r.finger(TouchPhase::Start, start);
+    let mut changes = 0;
+    // Cross the touch drag threshold in the first event.
+    for i in (5..=20).chain((0..20).rev()) {
+        let before = r.app.s.center;
+        r.finger(TouchPhase::Move, start - vec2(4.0 * i as f32, 0.0));
+        if before != r.app.s.center {
+            changes += 1;
+            Arc::make_mut(&mut r.app.snap).center = r.app.s.center;
+        }
+        assert_eq!(r.app.s.center + r.app.s.offset, 100e6);
+    }
+    r.finger(TouchPhase::End, start);
+    r.run(vec![]);
+    assert_eq!(changes, 1);
+    assert!((r.view().center - initial).abs() < 1.0, "{initial} -> {}", r.view().center);
+}
+
+#[test]
 fn a_zoomed_swipe_to_lower_frequencies_requests_samples_before_the_filter_edge() {
     let mut r = radio(5.0, -200e3);
     r.app.s.prefs.middle_80 = true;

@@ -28,16 +28,26 @@ use egui::{PointerButton, Response, Ui};
 /// A double tap counts as a touch this long after the last finger went up, seconds.
 const TOUCH_MEMORY: f64 = 0.6;
 
-/// The view after a drag of `dx_hz` (the picture moves with the finger),
-/// and the part of the drag that the view could not make (Hz): the centre
-/// of a radio moves by that part.
+/// The unbounded digital pan and the proposed hardware movement. Start
+/// each new capture near the pointer's destination, so the next small
+/// moves in *either* direction only move the crop.
 pub(super) fn drag_view(view: FreqView, band: Band, dx_hz: f64, max_zoom: f32, travel: f64) -> (FreqView, f64) {
-    // Reverse the part that moved the radio first. Otherwise a zoomed view can
-    // return to its starting position with the station still outside the band.
-    let back = (-travel).clamp(dx_hz.min(0.0), dx_hz.max(0.0));
-    let moved = view.panned(band, dx_hz - back, max_zoom);
-    let done = moved.pan - view.clamped(band, max_zoom).pan;
-    (moved, dx_hz - done)
+    let mut v = view.clamped(band, max_zoom);
+    let room = (band.rate - v.visible(band).rate) * 0.5;
+    v.pan += dx_hz;
+    // Leave a quarter of the available travel, or up to four recent
+    // pointer increments for a fast sweep. Never oscillate at a boundary.
+    let reserve = (4.0 * dx_hz.abs()).min(0.35 * room).max(0.25 * room);
+    let step = if travel * dx_hz < 0.0 && (v.pan + travel).abs() <= room {
+        // Once the original station and this view fit again, recover
+        // the station lost at the edge in one move.
+        -travel
+    } else if dx_hz * v.pan > 0.0 && v.pan.abs() > room - reserve {
+        v.pan
+    } else {
+        0.0
+    };
+    (v, step)
 }
 
 impl RustyAirSdrApp {
@@ -99,12 +109,12 @@ mod tests {
         let v = FreqView { zoom: 4.0, pan: 0.0 };
         let (moved, rest) = drag_view(v, band, 100e3, 64.0, 0.0);
         assert!((moved.pan - 100e3).abs() < 1.0 && rest.abs() < 1.0);
-        // a long drag: the view stops at the edge, the rest is for the radio
+        // A long drag recentres in one step, leaving travel in both directions.
         let (moved, rest) = drag_view(v, band, 1.0e6, 64.0, 0.0);
-        assert!((moved.pan - 750e3).abs() < 1.0, "{}", moved.pan);
-        assert!((rest - 250e3).abs() < 1.0, "{rest}");
+        assert_eq!(moved.pan - rest, 0.0);
+        assert_eq!(rest, 1e6);
         // the whole band on the screen: all of the drag is for the radio
         let (moved, rest) = drag_view(FreqView { zoom: 1.0, pan: 0.0 }, band, -300e3, 64.0, 0.0);
-        assert!(moved.pan.abs() < 1.0 && (rest + 300e3).abs() < 1.0);
+        assert_eq!((moved.pan - rest, rest), (0.0, -300e3));
     }
 }

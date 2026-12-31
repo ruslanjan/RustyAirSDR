@@ -163,6 +163,8 @@ pub struct RustyAirSdrApp {
     last_device_send: Option<Instant>,
     /// When the last centre frequency went to the radio.
     last_center_send: Option<Instant>,
+    /// Centre and matching channel of a pan waiting for the radio.
+    pending_pan: Option<(Hz, Hz)>,
     /// Pan of the spectrum view: the view centre minus the band centre, Hz.
     view_pan: Hz,
     /// The offset that the view last followed (a new offset that is not on the screen moves the view).
@@ -293,6 +295,7 @@ impl RustyAirSdrApp {
             cpu: status::CpuMeter::default(),
             last_device_send: None,
             last_center_send: None,
+            pending_pan: None,
             view_pan: 0.0,
             followed_offset: None,
             grid: None,

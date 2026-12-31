@@ -327,7 +327,8 @@ impl RustyAirSdrApp {
                 self.show_channel_button(ui, out.response.rect, axis, band);
                 self.divider(ui, plot_w, plots_h);
                 let waterfall = self.waterfall_area(ui, &snap, band, axis, &out);
-                self.drawn = Some(Drawn { axis, max_zoom, scale, plots: [out.response.id, waterfall] });
+                let bias = (self.crop_edges() && self.s.zoom > 1.0).then_some(screen.center - band.center);
+                self.drawn = Some(Drawn { axis, bias, max_zoom, scale, plots: [out.response.id, waterfall] });
             });
             ui.allocate_ui_with_layout(vec2(slider_w, full_h), egui::Layout::top_down(egui::Align::Center), |ui| {
                 self.level_sliders(ui, full_h)
@@ -396,7 +397,14 @@ impl RustyAirSdrApp {
         let shift = bias / data.rate;
         if radio {
             self.waterfall.follow_live(data.center + bias, data.rate);
-            self.waterfall.set_live_view(self.view_pan);
+            if self.s.zoom > 1.0 {
+                // The visible axis already includes our hardware hop and
+                // the opposite digital movement. Use the same axis for
+                // history, even before the new samples have arrived.
+                self.waterfall.set_live_pan(band.rate);
+            } else {
+                self.waterfall.set_live_view(self.view_pan);
+            }
         } else {
             self.waterfall.follow(data.center, data.rate);
         }

@@ -76,6 +76,54 @@ fn live_retunes_keep_full_rows_in_place_and_recover_their_rf() {
 }
 
 #[test]
+fn stepped_capture_keeps_the_same_carrier_under_the_pointer() {
+    let ctx = egui::Context::default();
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(256.0, 16.0));
+    for limit in [2048, 1024] {
+        let mut w = Waterfall::default();
+        let carrier = 7_620_500.0;
+        let input = || egui::RawInput { max_texture_side: Some(limit), ..Default::default() };
+        let levels = WfLevels::Fixed(-100.0, -20.0);
+        // The view is 128 kHz wide. Its centre stays at 7.6 MHz across
+        // a 200 kHz change of hardware centre.
+        for (seq, center) in [7.4e6, 7.6e6, 7.6e6].into_iter().enumerate() {
+            w.follow_live(center, RATE);
+            w.set_live_pan(800e3);
+            let db: Vec<_> = band(center, carrier).into_iter().flat_map(|v| [v, v]).collect();
+            w.feed(&db, seq as u64, None);
+            let lo = 0.5 + (7.6e6 - center - 64e3) / RATE;
+            let mut out = ctx.run_ui(input(), |ui| w.paint(ui, rect, (lo, lo + 0.125), ColorMap::Turbo, levels));
+            if seq == 2 {
+                for tex in w.pan_history.iter().chain(w.texture.iter()) {
+                    assert!(out.textures_delta.set[&tex.id()].iter().all(|d| d.image.height() == 1));
+                }
+            }
+            out.textures_delta.clear();
+            for age in 0..=seq {
+                let y = age as f32 + 0.5;
+                let quad = out.shapes.iter().find_map(|s| match &s.shape {
+                    egui::Shape::Mesh(m) if m.calc_bounds().y_range().contains(y) => Some(m.calc_bounds()),
+                    _ => None,
+                }).unwrap();
+                let old = if age == seq { 7.4e6 } else { 7.6e6 };
+                let col = (0.5 + (carrier - old) / RATE) * 2048.0;
+                let cols = if old == center { w.held.0.clone() } else { 0..2048 };
+                let x = quad.left() + ((col - cols.start as f64) / cols.len() as f64) as f32 * quad.width();
+                assert!((x - 169.0).abs() < 0.01, "{x} at age {age}, limit {limit}");
+                assert!(w.row_offset(y / rect.height()).abs() < 0.01);
+            }
+        }
+        // Beyond the old capture, its last valid crop stays visible,
+        // and the old row is still clickable at its original frequency.
+        let lo = 0.5 + (300e3 - 64e3) / RATE;
+        let mut out = ctx.run_ui(input(), |ui| w.paint(ui, rect, (lo, lo + 0.125), ColorMap::Turbo, levels));
+        out.textures_delta.clear();
+        assert_eq!(w.row_offset(0.0), 0.0);
+        assert_eq!(w.row_offset(2.5 / 16.0), -164e3);
+    }
+}
+
+#[test]
 fn a_pending_retune_keeps_the_crop_of_an_asymmetric_passband() {
     let mut w = Waterfall::default();
     let ctx = egui::Context::default();

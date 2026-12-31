@@ -16,6 +16,8 @@ use egui::{CursorIcon, Id, Rect, Sense, Ui, pos2};
 /// The parts of the last frame that take the mouse, and the frequencies that they had.
 pub(super) struct Drawn {
     pub axis: Axis,
+    /// Centre of the usable filter relative to the dial on a zoomed radio.
+    pub bias: Option<f64>,
     pub max_zoom: f32,
     pub scale: Option<Id>,
     /// The spectrum and the waterfall.
@@ -26,7 +28,7 @@ impl RustyAirSdrApp {
     /// All drag surfaces use the captured band first.
     pub(super) fn pan_drag(&mut self, band: Band, dx: f32, k: f64, max_zoom: f32) -> FreqView {
         let view = FreqView { zoom: self.s.zoom, pan: self.view_pan };
-        let travel = self.kept.travel(self.s.center, self.s.offset);
+        let travel = if self.kept.edge { self.kept.travel(self.s.center, self.s.offset) } else { 0.0 };
         self.pan_by(view, band, -f64::from(dx) * k, k, max_zoom, travel)
     }
 
@@ -34,26 +36,32 @@ impl RustyAirSdrApp {
     /// The radio and the view share the movement, so the absolute frequency
     /// under the pointer is unchanged when the new frame arrives.
     pub(super) fn pan_by(&mut self, view: FreqView, band: Band, by: f64, k: f64, max_zoom: f32, travel: f64) -> FreqView {
-        let (mut v, mut rest) = drag_view(view, band, by, max_zoom, travel);
-        if self.crop_edges() && v.zoom > 1.0 && by != 0.0 {
-            let half = v.visible(band).rate / 2.0;
-            let edge = band.rate / 2.0;
-            // At deep zoom, leave up to half a screen in reserve for
-            // motion while the radio gathers the first complete FFT.
-            let reserve = half.min((edge / 2.0 - half).max(0.0));
-            let limit = (edge - half - reserve).max(0.0);
-            let pan = v.pan.clamp(-limit, limit);
-            rest += v.pan - pan;
-            v.pan = pan;
+        if !self.can_retune() {
+            return view.panned(band, by, max_zoom);
         }
-        self.move_radio(rest, k);
-        v
+        let (mut v, step) = drag_view(view, band, by, max_zoom, travel);
+        if step != 0.0 {
+            let before = self.s.center;
+            let room = (band.rate - v.visible(band).rate) * 0.5;
+            let step = self.pan_step(step, room);
+            self.move_radio(step, k);
+            // Keep the fractional remainder as well as any digital pan
+            // left over when the station limits how far we can step.
+            v.pan -= self.s.center - before;
+        }
+        v.clamped(band, max_zoom)
     }
 
     /// What the pointer did since the last frame.
     pub(super) fn plot_input(&mut self, ui: &Ui) {
         self.new_touch(ui.ctx());
         let Some(d) = self.drawn.take() else { return };
+        if let Some(old) = d.bias && self.crop_edges() && self.s.zoom > 1.0 && self.followed_offset == Some(self.s.offset) {
+            // Tune beside can move the usable filter after a hop. Keep
+            // the same absolute zoomed view where the new filter allows.
+            let (lo, hi) = self.display_limits();
+            self.view_pan += old - (lo + hi) * 0.5;
+        }
         if let Some(r) = d.scale.and_then(|id| ui.ctx().read_response(id))
             && r.dragged()
         {

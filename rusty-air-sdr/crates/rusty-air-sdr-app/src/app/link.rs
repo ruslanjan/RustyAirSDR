@@ -10,10 +10,19 @@ use crate::settings::SourceType;
 use rusty_air_sdr_core::SourceKind;
 use rusty_air_sdr_engine::{Command, EngineConfig, Snapshot};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+/// A nearly full-width view has little or no digital travel. Batch
+/// small movements for up to 80 ms, but follow a fast sweep sooner.
+/// This is in addition to the engine's settling and slow-device limits.
+fn pan_wait(distance: f64, width: f64, elapsed: Duration) -> Option<Duration> {
+    let ms = if distance.abs() < 0.02 * width { 80 } else { 45 };
+    Duration::from_millis(ms).checked_sub(elapsed).filter(|d| !d.is_zero())
+}
 
 impl RustyAirSdrApp {
     pub(super) fn spawn_engine(&mut self, mut start_now: bool) {
+        self.pending_pan = None;
         self.engine.shutdown();
         self.stop_asked = false;
         let source = match self.s.source.to_kind() {
@@ -187,6 +196,7 @@ impl RustyAirSdrApp {
 
     /// Send the source form to the engine (or show what is wrong with it).
     pub(super) fn apply_source(&mut self) {
+        self.pending_pan = None;
         match self.s.source.to_kind() {
             Ok(k) => {
                 self.source_error = None;
@@ -273,10 +283,16 @@ impl RustyAirSdrApp {
             self.send_saved_params();
             self.sent.params = None; // the new mode's settings are the base
         }
-        // the offset is from its centre: both go together. A drag makes many: the engine tunes the radio to the newest
-        // one, as often as the radio can
+        // Keep only the newest pan. Never send the new offset against an
+        // old centre. A click or other tuning command bypasses this wait.
+        let pan = self.pending_pan.take() == Some((s.center, s.offset));
         if self.sent.center != Some(s.center) && s.center.is_finite() {
-            if self.send(Command::SetTuning { center: s.center, offset: s.offset }) {
+            if pan && let (Some(from), Some(last)) = (self.sent.center, self.last_center_send)
+                && let Some(wait) = pan_wait(s.center - from, self.display_band().rate, last.elapsed())
+            {
+                self.pending_pan = Some((s.center, s.offset));
+                self.egui_ctx.request_repaint_after(wait);
+            } else if self.send(Command::SetTuning { center: s.center, offset: s.offset }) {
                 (self.sent.center, self.sent.offset) = (Some(s.center), Some(s.offset));
                 self.last_center_send = Some(Instant::now());
             }
@@ -494,6 +510,24 @@ pub(super) fn recenter_for_rate(center: f64, offset: f64, rate: f64) -> Option<(
 #[cfg(test)]
 mod rate_tests {
     use super::recenter_for_rate;
+
+    #[test]
+    fn full_width_pan_batches_tiny_moves_and_delivers_the_last_target() {
+        use super::{Duration, pan_wait};
+        let ms = Duration::from_millis;
+        let mut sent = 0;
+        let mut last = 0;
+        for t in 1..=1000 {
+            if pan_wait((t - last) as f64 * 100.0, 725040.0, ms(t - last)).is_none() {
+                sent += 1;
+                last = t;
+            }
+        }
+        assert_eq!((sent, last), (12, 960));
+        assert_eq!(pan_wait(4000.0, 725040.0, ms(40)), Some(ms(40)));
+        assert_eq!(pan_wait(4000.0, 725040.0, ms(80)), None);
+        assert_eq!(pan_wait(-40000.0, 725040.0, ms(45)), None);
+    }
 
     #[test]
     fn enabling_middle_80_keeps_a_station_in_the_hidden_edge() {

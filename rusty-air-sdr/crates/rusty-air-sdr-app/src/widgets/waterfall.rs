@@ -39,6 +39,9 @@ const MIN_ROWS: usize = 16;
 pub struct Waterfall {
     ring: Ring,
     texture: Option<TextureHandle>,
+    /// Only needed when the active texture covers a narrow part of
+    /// the band and rows from a previous capture are still visible.
+    pan_history: Option<TextureHandle>,
     last_seq: Option<u64>,
     /// Last spectrum admitted to smoothing, including a slow row still being collected.
     last_input: Option<u64>,
@@ -87,6 +90,7 @@ impl Default for Waterfall {
         Waterfall {
             ring: Ring::new(1, MIN_ROWS),
             texture: None,
+            pan_history: None,
             last_seq: None,
             last_input: None,
             colored: None,
@@ -172,6 +176,7 @@ impl Waterfall {
         self.place = None;
         self.ages = ages::Ages::default();
         self.tuning = Default::default();
+        self.pan_history = None;
     }
 
     /// Rows made since the speed last changed, when rows of the old speed
@@ -291,6 +296,7 @@ impl Waterfall {
         if row.len() != self.ring.width() {
             self.ring = Ring::new(row.len(), self.ring.height());
             self.tuning.reset_rows();
+            self.pan_history = None;
             self.fine = None;
             self.full_upload = true;
             self.speed_rows = (0, None);
@@ -312,6 +318,14 @@ impl Waterfall {
         self.ring.set_inner(self.inner);
         self.ages.push(self.ring.height());
         self.tuning.push(self.ring.height());
+        if let (Some(tex), Some((_, levels))) = (&mut self.pan_history, self.colored) {
+            let width = tex.resolution()[0];
+            let shown = reduce_max(&row, width);
+            let (lo, hi) = levels.over(|| row_floor(&shown, WHOLE, self.inner));
+            color_row(&shown, &self.lut, lo, hi, &mut self.scratch);
+            let img = ColorImage::new([width, 1], std::mem::take(&mut self.scratch));
+            tex.set_partial([0, self.ring.head()], img, TextureOptions::LINEAR);
+        }
         self.speed_rows.0 += 1;
         self.speed_rows.1 = self.speed_rows.1.map(|n| n + 1).filter(|&n| n < self.ring.height() as u64);
         if let (Some(f), Some(d)) = (self.fine.as_mut(), &detail) {
@@ -394,13 +408,16 @@ impl Waterfall {
         let rows = ((rect.height() * ppp).round() as usize).clamp(MIN_ROWS, MAX_ROWS.min(max_side));
         if rows != self.ring.height() {
             self.ring.set_height(rows);
+            self.pan_history = None;
             self.tuning.resize(rows);
             if let Some(f) = self.fine.as_mut() {
                 f.ring.set_height(rows);
             }
             self.full_upload = true;
         }
-        let view = self.tuning.view(view, self.place.map_or(0.0, |(_, _, rate)| rate));
+        let rate = self.place.map_or(0.0, |(_, _, rate)| rate);
+        let view = self.tuning.view(view, rate);
+        let capture = view;
         // the finer history when it covers the view, else the whole band
         let local = self.fine.as_ref().and_then(|f| f.local(view, self.pos));
         if local.is_some() != self.fine_on {
@@ -439,6 +456,7 @@ impl Waterfall {
             }
             self.colored = Some((map, levels));
             self.full_upload = true;
+            self.pan_history = None;
         }
         if self.full_upload || self.texture.is_none() {
             self.upload(ui);
@@ -448,8 +466,25 @@ impl Waterfall {
         let w = self.active().width() as f64;
         let x_of = |col: usize| rect.left() + ((col as f64 / w - view.0) / span) as f32 * rect.width();
         let (left, right) = (x_of(self.held.0.start), x_of(self.held.0.end));
-        let (head, height) = (self.active().head(), self.active().height());
-        tuning::paint(&painter, tex.id(), rect, left..right, head, height);
+        let active = tuning::Strip { tex: tex.id(), x: left..right };
+        let fraction = (capture.1 - capture.0).max(1e-12);
+        let history = if (self.fine_on || self.held.0.len() != width) && self.tuning.mixed() {
+            // A deep zoom's active texture cannot address the bins from
+            // before the hop. Cache them once, then upload one row at a time.
+            let cols = self.ring.width().min(limit);
+            if self.pan_history.as_ref().is_none_or(|t| t.resolution() != [cols, rows]) {
+                let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(6));
+                let pixels = self.pan_pixels(cols, levels, workers);
+                let img = ColorImage::new([cols, rows], pixels);
+                self.pan_history = Some(ui.ctx().load_texture("waterfall-pan-history", img, TextureOptions::LINEAR));
+            }
+            let x = |p: f64| rect.left() + ((p - capture.0) / fraction) as f32 * rect.width();
+            tuning::Strip { tex: self.pan_history.as_ref().unwrap().id(), x: x(0.0)..x(1.0) }
+        } else {
+            self.pan_history = None;
+            tuning::Strip { tex: tex.id(), x: left..right }
+        };
+        tuning::paint(&painter, rect, active, history, fraction * rate, self);
     }
 }
 

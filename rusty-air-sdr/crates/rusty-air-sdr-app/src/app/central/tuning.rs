@@ -56,6 +56,10 @@ impl RustyAirSdrApp {
             return;
         }
         let from = asked - self.grid_shift();
+        if self.grid_shift() != 0.0 && self.s.zoom > 1.0 {
+            // Hardware rounding of a pan step must not move the plot.
+            self.view_pan += asked - snap.center;
+        }
         let before = (asked, self.s.offset);
         // moved meanwhile: that is from the asked centre
         self.s.offset = if self.sent.offset == Some(self.s.offset) { snap.offset } else { self.s.offset + asked - snap.center };
@@ -184,6 +188,7 @@ impl RustyAirSdrApp {
         self.s.center = to;
         self.grid = Some(Grid { center: to, from });
         self.keep_channel(moved, hz_per_px);
+        self.pending_pan = Some((to, self.s.offset));
         // the view stays where the drag put it, also when the channel leaves it
         self.followed_offset = Some(self.s.offset);
     }

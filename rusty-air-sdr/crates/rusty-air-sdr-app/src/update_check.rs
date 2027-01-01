@@ -39,22 +39,28 @@ pub fn parse_version(tag: &str) -> Option<Vec<u64>> {
     v.filter(|v| !v.is_empty())
 }
 
-/// A number of the old series, which had parts of two digits (up to v0.2.48). Since v0.2.5 of 2026-12-19 each part is
-/// one digit, so v0.2.5 came after v0.2.48.
-fn old_series(v: &[u64]) -> bool {
-    v.iter().any(|p| *p > 9)
+/// Only the 0.2 series mixed patch numbering schemes. In release order:
+/// .1, .11, .2, .21 ... .4, .41 ... .48, .5, .6, .50, .51, .60.
+/// Keep the actual patch as a tie-breaker so .5 and .6 both precede .50.
+fn part_key(v: &[u64], i: usize) -> (u64, u64) {
+    let part = v.get(i).copied().unwrap_or(0);
+    let order = if i == 2 && v.starts_with(&[0, 2]) {
+        match part {
+            5 | 6 => 50,
+            1..=9 => part * 10,
+            _ => part,
+        }
+    } else {
+        part
+    };
+    (order, part)
 }
 
-/// `a` is newer than `b` (missing parts count as 0: 0.3 == 0.3.0; a number
-/// of the old series is older than any other).
+/// `a` is newer than `b` (missing parts count as 0: 0.3 == 0.3.0).
 fn newer(a: &[u64], b: &[u64]) -> bool {
-    if old_series(a) != old_series(b) {
-        return old_series(b);
-    }
     let n = a.len().max(b.len());
-    let at = |v: &[u64], i: usize| v.get(i).copied().unwrap_or(0);
     (0..n)
-        .map(|i| (at(a, i), at(b, i)))
+        .map(|i| (part_key(a, i), part_key(b, i)))
         .find(|(x, y)| x != y)
         .is_some_and(|(x, y)| x > y)
 }
@@ -321,7 +327,7 @@ mod tests {
 
     /// v0.2.48 was offered to the users of v0.2.5 and v0.2.6 (issue 248).
     #[test]
-    fn one_digit_numbers_are_newer_than_the_old_series() {
+    fn patches_five_and_six_follow_patch_48() {
         let list = r#"[
             {"tag_name":"v0.2.6","assets":[{"name":"a"}]},
             {"tag_name":"v0.2.5","assets":[{"name":"a"}]},
@@ -335,6 +341,29 @@ mod tests {
             assert!(matches!(verdict(Some(old), n.clone()), Status::Available(_)), "{old}");
         }
         assert!(newer(&[0, 3, 0], &[0, 2, 9]) && newer(&[0, 3, 0], &[0, 2, 48]));
+    }
+
+    #[test]
+    fn update_order_across_mixed_patch_numbers() {
+        let list = r#"[
+            {"tag_name":"v0.2.50","assets":[]},
+            {"tag_name":"v0.2.5","assets":[{}]},
+            {"tag_name":"v0.2.48","assets":[{}]}
+        ]"#;
+        let latest = newest_release(list).unwrap();
+        assert_eq!(verdict(Some("v0.2.5"), latest.clone()), Status::UpToDate("v0.2.5".into()));
+        assert!(matches!(verdict(Some("v0.2.48"), latest), Status::Available(r) if r.tag == "v0.2.5"));
+        for (older, later) in [
+            ("0.2.4", "0.2.48"),
+            ("0.2.48", "0.2.5"),
+            ("0.2.6", "0.2.50"),
+            ("0.2.60", "0.4.0"),
+            ("0.4.9", "0.4.10"),
+        ] {
+            let a = parse_version(older).unwrap();
+            let b = parse_version(later).unwrap();
+            assert!(newer(&b, &a) && !newer(&a, &b), "{older} before {later}");
+        }
     }
 
     #[test]

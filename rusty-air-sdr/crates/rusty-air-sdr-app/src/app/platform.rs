@@ -189,6 +189,25 @@ impl RustyAirSdrApp {
         }
     }
 
+    /// Sharing can continue on a background receiver and with local audio muted.
+    pub(crate) fn audio_stream_bar(&mut self, ui: &mut egui::Ui) {
+        let phone = self.phone(ui.ctx());
+        let Some((panel, count)) = self.panels.iter_mut().find_map(|p| p.audio_listeners().map(|n| (p, n))) else { return };
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+        egui::Panel::bottom(egui::Id::unique(("audio-share", self.rx_id))).show(ui, |ui| {
+            if phone {
+                crate::widgets::phone_bar::touch_sized(ui);
+            }
+            ui.horizontal_wrapped(|ui| {
+                ui.strong(format!("RX {} · Sharing audio", self.rx_id));
+                ui.label(format!("{count} listening"));
+                if ui.button("Stop sharing").clicked() {
+                    panel.stop_all();
+                }
+            });
+        });
+    }
+
     /// The open panel windows of the layout on the screen. The phone has
     /// its own set (its sheets): a phone tab closes them, and that does not
     /// close the windows of the desktop layout (`Settings::open_panels`).

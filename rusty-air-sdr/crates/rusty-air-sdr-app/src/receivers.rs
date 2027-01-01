@@ -232,6 +232,9 @@ impl eframe::App for Receivers {
             crate::tour::mark(&ctx, crate::tour::Anchor::Receivers, row.response.rect);
             row.inner
         };
+        for a in &mut self.apps {
+            a.audio_stream_bar(ui);
+        }
         for a in self.apps.iter_mut().filter(|a| a.rx_id != self.shown) {
             a.tx_guard_hidden(ui);
         }

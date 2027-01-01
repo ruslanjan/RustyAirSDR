@@ -4,7 +4,7 @@
 //! The panels of the platform package `net` (rusty-air-sdr-remote); see
 //! `docs/PLATFORM_PLAN.md`. Only that package edits this file.
 //!
-//! One panel, "Network services": the remote-control API and its web page,
+//! "Audio stream" has its own listen-only port. "Network services" has the remote-control API and its web page,
 //! the MCP server, the rtl_tcp share server, the data feeds, MQTT and the
 //! Wireshark output. Every service is off until the user turns it on, and
 //! every listener uses 127.0.0.1 unless the user selects "LAN".
@@ -18,9 +18,13 @@ use rusty_air_sdr_remote::services::{NetServices, NetSettings, ServiceOptions};
 use std::sync::Arc;
 use std::time::Instant;
 
+mod stream;
+
 /// The panels of this package, in menu order.
 pub fn panels() -> Vec<Box<dyn Panel>> {
-    vec![Box::new(NetPanel::new())]
+    let net = NetPanel::new();
+    let listen = stream::ListenPanel::new(net.bridge.audio.clone());
+    vec![Box::new(listen), Box::new(net)]
 }
 
 /// Most network controls run in one frame.

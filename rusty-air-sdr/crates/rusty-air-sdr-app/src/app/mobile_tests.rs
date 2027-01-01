@@ -208,6 +208,27 @@ fn new_app() -> RustyAirSdrApp {
 }
 
 #[test]
+fn audio_stream_panel_fits_and_mutes_only_the_local_output() {
+    let mut app = new_app();
+    app.s.muted = false;
+    app.mobile.sheets.insert("net_audio".into());
+    let mut h = harness(app, PHONE);
+    h.run();
+    for label in ["Generate password", "Start sharing", "Mute this device only"] {
+        let r = h.get_by_label(label).rect();
+        assert!(r.height() >= 44.0, "{label} {r:?}");
+        assert!(r.left() >= 0.0 && r.right() <= PHONE.x && r.bottom() <= PHONE.y, "{label} {r:?}");
+    }
+    h.get_by_label("Mute this device only").click();
+    h.run();
+    assert!(h.state().0.s.muted);
+    h.get_by_label("Generate password").click();
+    h.run();
+    assert!(h.query_by_label("Copy password").is_some());
+    assert!(h.state().0.panels.iter().all(|p| p.audio_listeners().is_none()));
+}
+
+#[test]
 fn follow_calls_for_analogue_voice_on_the_phone() {
     for mode in ["lsb", "usb", "am", "nfm", "simplex_fm"] {
         let mut app = new_app();

@@ -62,6 +62,23 @@ For amateur voice, start with **LSB** on 40 or 80 m, or **USB** on 20 m. In the 
 
 When you stop reception, change radios or close the app, RustyAirSDR asks the driver to turn off antenna power (bias tee) and the RF amplifier before releasing the radio. Restarting reception on the same radio restores your choices. If a device disconnects or the driver fails, the app cannot confirm that power is off.
 
+## Share live receiver audio
+
+1. Open **Network → Audio stream**. On a phone, open **More** first.
+2. Choose a local port (default **8877**). Select **Generate password** or enter at least 12 characters, then select **Start sharing**.
+3. Start reception. **Open player** opens the listen-only page on this computer. Select **Copy password**, enter it in the browser and press **Play stream**. The full-screen button shows the audio visualizer by itself. Click or tap to leave full screen.
+4. Select **Mute this device only** to silence local playback. The top-bar mute controls the same setting. Each browser has its own volume control.
+
+The player listens only on `127.0.0.1`. It streams mono audio over WebSocket and has no tuning controls. It shares up to four audio slots with the remote API, which can stay off. The port is remembered. Sharing and the password are cleared when the app closes.
+
+For a temporary [Cloudflare Quick Tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/), **Copy tunnel command** puts the command for your chosen port on the clipboard. Run it yourself on the same computer. With the default port, use
+
+```sh
+cloudflared tunnel --url http://127.0.0.1:8877
+```
+
+Share the printed HTTPS link and send the password separately. Use **Stop sharing** to disconnect listeners and close the local port. Press Ctrl+C in the terminal to end the tunnel.
+
 ## Finding digital voice calls
 
 1. While receiving, click **Identify all** to check up to 12 strong signals in one capture. The app tries up to eight matching decoders per signal. Look for a frame count. A short burst can look like FM or fall between captures. Use **Identify tuned** for a weak signal, or **Wide search → Monitor continuously** to watch for new ones.

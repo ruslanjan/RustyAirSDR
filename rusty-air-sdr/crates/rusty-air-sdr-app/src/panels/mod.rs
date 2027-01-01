@@ -194,6 +194,10 @@ pub trait Panel {
     fn recording(&self) -> bool {
         false
     }
+    /// Some while the password-protected player is running, even with no listeners.
+    fn audio_listeners(&self) -> Option<usize> {
+        None
+    }
     /// What the panel has armed or sends now: every page then shows it with a button that calls [`Panel::transmit_halt`].
     fn transmit_state(&self) -> Option<String> {
         None

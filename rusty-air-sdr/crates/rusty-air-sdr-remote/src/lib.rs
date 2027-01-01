@@ -11,6 +11,7 @@
 //! service is off until the user turns it on.
 
 pub mod api;
+pub mod audio_stream;
 pub mod bridge;
 pub mod feeds;
 pub mod feeds_fmt;

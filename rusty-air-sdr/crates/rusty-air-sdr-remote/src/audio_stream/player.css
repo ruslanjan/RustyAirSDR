@@ -1,0 +1,33 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+* { box-sizing: border-box }
+[hidden] { display:none !important }
+body { margin:0; background:#000; color:#f7fafc; font:16px system-ui,sans-serif; --accent:#79efd5 }
+header, strong, .controls, #status { display:flex; align-items:center; gap:12px }
+header { justify-content:space-between; padding:0 5vw; height:76px; border-bottom:1px solid #202124 }
+strong { font-size:19px; letter-spacing:-.6px }
+strong svg,.kicker { color:var(--accent) }
+#status,.kicker { text-transform:uppercase; font:600 12px ui-monospace,monospace; letter-spacing:1.5px }
+#status { color:#acb1b7; gap:7px; font-size:11px }
+#status::before { content:""; background:currentColor; height:7px; width:7px; border-radius:50% }
+#status.live { color:var(--accent) }
+main { display:grid; min-height:calc(100svh - 76px); place-items:center }
+form { width:min(365px,88vw); padding:28px 0 }
+h1 { font-size:clamp(36px,6vw,48px); letter-spacing:-2px; margin:6px 0 34px }
+label { font-size:14px; color:#ccd0d5 }
+button, input { font:inherit; color:inherit; border-radius:10px; border:1px solid #35373c; background:#121315; padding:0 17px; height:48px }
+button { cursor:pointer; font-weight:600 }
+button:hover { filter:brightness(1.22) }
+button:disabled { opacity:.65 }
+:focus-visible { outline:2px solid var(--accent); outline-offset:3px }
+form input,form button { width:100%; margin:9px 0 }
+form button { background:var(--accent); border:none; color:#041d19 }
+#error { color:#ffb7a9; min-height:3em; font-size:14px; margin:6px 0 }
+#player { width:100%; text-align:center }
+canvas { display:block; width:100%; height:clamp(140px,52svh,50vw); background:#000 }
+canvas:fullscreen,canvas.large { background:#000; width:100%; height:100% }
+canvas.large { position:fixed; inset:0; z-index:1 }
+.controls { margin:28px auto; width:min(480px,92vw); justify-content:center }
+#stop { white-space:nowrap; margin-right:auto }
+#expand { display:grid; place-items:center; padding:0; min-width:48px; margin-left:auto }
+#volume { accent-color:var(--accent); padding:0; width:min(30vw,160px); cursor:pointer }
+@media(max-width:440px) { .controls label { display:none } #status { letter-spacing:.5px } }

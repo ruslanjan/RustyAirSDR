@@ -101,6 +101,33 @@ impl Bench {
 }
 
 #[test]
+fn a_fast_filter_drag_does_not_tune_on_the_first_frame() {
+    for waterfall in [false, true] {
+        let mut b = Bench::new("fm", &[], 1.0);
+        let before = b.place();
+        let width = b.band().1;
+        let mut from = b.handle(Side::High);
+        if waterfall {
+            from = b.edge(Side::High);
+            from.y = b.r.app.geom.waterfall.unwrap().center().y;
+        }
+        let to = from - vec2(10.0, 0.0);
+        b.r.move_to(from);
+        b.r.run(vec![
+            Event::PointerButton { pos: from, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE },
+            Event::PointerMoved(to),
+        ]);
+        b.answer();
+        assert_eq!(b.place(), before, "a press and movement in the same frame must keep the dial");
+        assert!(b.band().1 < width, "the width follows the first movement");
+        let end = to - vec2(2.0, 0.0);
+        b.release(end);
+        assert!((b.band().1 - (width - b.hz(12.0))).abs() < 51.0);
+        assert_eq!(b.place(), before);
+    }
+}
+
+#[test]
 fn desktop_handles_tune_broadcast_and_simplex_filters_without_moving_the_dial() {
     for (mode, zoom, dx) in [("fm", 6.0, -48.0), ("simplex_fm", 32.0, 50.0)] {
         let mut b = Bench::new(mode, &[], zoom);

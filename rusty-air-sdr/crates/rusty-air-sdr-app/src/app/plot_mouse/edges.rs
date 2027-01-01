@@ -172,8 +172,13 @@ impl RustyAirSdrApp {
             self.extras.edges.held = Some(h);
             return true;
         }
-        let stopped = resp.drag_stopped_by(PointerButton::Primary);
-        let (down, gone) = ui.input(|i| (i.pointer.primary_down(), !i.focused || !i.pointer.has_pointer()));
+        // egui can skip the dragged state when motion shares a frame with
+        // the press or release. We already own this edge, so use the same
+        // click threshold and count that motion, including the final point.
+        let (down, released, past_click, gone) = ui.input(|i| {
+            (i.pointer.primary_down(), i.pointer.primary_released(), !i.pointer.could_any_button_be_click(), !i.focused || !i.pointer.has_pointer())
+        });
+        let stopped = resp.drag_stopped_by(PointerButton::Primary) || (released && past_click);
         if !down && !stopped {
             return false; // a click, or a release that was not seen
         }
@@ -187,10 +192,10 @@ impl RustyAirSdrApp {
                 h.dropped = true;
             }
         }
-        let drag = stopped || resp.dragged_by(PointerButton::Primary);
+        let drag = stopped || resp.dragged_by(PointerButton::Primary) || (down && past_click);
         if drag
             && !h.dropped
-            && let Some(p) = resp.interact_pointer_pos()
+            && let Some(p) = resp.interact_pointer_pos().or_else(|| ui.input(|i| i.pointer.interact_pos()))
             && (h.moved || (p.x - h.from).abs() >= 0.5)
         {
             h.moved = true;
@@ -226,15 +231,16 @@ impl RustyAirSdrApp {
         }
         if pressed && resp.is_pointer_button_down_on() {
             self.extras.edges.held = None; // the end of the last one was not seen
-        }
-        if self.extras.edges.held.is_some() {
-            return self.drag_edge(ui, resp, band, axis);
-        }
-        if pressed && resp.is_pointer_button_down_on() {
-            let from = ui.input(|i| i.pointer.press_origin());
-            if let (Some(side), Some(p)) = (from.and_then(|p| self.mouse_takes(p, resp, band, axis)), from) {
+            if let Some(p) = ui.input(|i| i.pointer.press_origin())
+                && let Some(side) = self.mouse_takes(p, resp, band, axis)
+            {
                 self.take_edge(side, resp.id, p.x, false, band, axis);
+                if self.drag_edge(ui, resp, band, axis) {
+                    return true;
+                }
             }
+        } else if self.extras.edges.held.is_some() {
+            return self.drag_edge(ui, resp, band, axis);
         }
         let held = self.extras.edges.held.is_some();
         // a button that is down without an edge does something else
@@ -258,7 +264,7 @@ impl RustyAirSdrApp {
     pub(in crate::app) fn edge_touch(&mut self, ui: &Ui, resp: &Response, band: Band, axis: Axis) -> bool {
         let (touching, more, from) = ui.input(|i| (i.any_touches(), i.multi_touch().is_some(), i.pointer.press_origin()));
         if self.extras.edges.held.as_ref().is_some_and(|h| h.finger) {
-            if more || resp.long_touched() || (!touching && !resp.drag_stopped() && self.extras.edges.held.as_ref().is_some_and(|h| h.plot == resp.id)) {
+            if more || resp.long_touched() || (!touching && !ui.input(|i| i.pointer.primary_released()) && self.extras.edges.held.as_ref().is_some_and(|h| h.plot == resp.id)) {
                 // a pinch, or the menu of a long press: the width stays as it is now
                 self.extras.edges.held = None;
                 return false;
@@ -280,6 +286,7 @@ impl RustyAirSdrApp {
             if let Some((side, ..)) = all.into_iter().find(|(_, place, _)| place.contains(p)) {
                 self.take_edge(side, resp.id, p.x, true, band, axis);
                 self.mobile.grab = Grab::Edge;
+                return self.drag_edge(ui, resp, band, axis);
             }
         }
         false

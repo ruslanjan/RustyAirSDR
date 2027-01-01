@@ -117,6 +117,24 @@ fn changing_or_resetting_the_width_on_results_supersedes_the_old_marker() {
 }
 
 #[test]
+fn a_quick_handle_drag_counts_movement_in_the_release_frame() {
+    let mut r = rig("am", &[], 64.0);
+    let (view, from) = (r.view(), handle(&r, Side::High));
+    let to = from + vec2(18.0, 0.0);
+    r.finger(TouchPhase::Start, from);
+    r.run(vec![
+        Rig::touch(1, TouchPhase::Move, to),
+        Event::PointerMoved(to),
+        Rig::touch(1, TouchPhase::End, to),
+        Event::PointerButton { pos: to, button: PointerButton::Primary, pressed: false, modifiers: Default::default() },
+        Event::PointerGone,
+    ]);
+    assert!((r.app.channel_band().1 - 5000.0 - hz(&r, 18.0)).abs() <= 51.0);
+    assert_eq!((r.app.s.offset, r.view()), (20_000.0, view));
+    assert_eq!((r.app.mobile.grab, r.app.extras.edges.held()), (Grab::None, None));
+}
+
+#[test]
 fn a_finger_on_a_handle_moves_the_edge_and_nothing_else() {
     for (mode, side, dx, key, was, unit) in [
         ("am", Side::High, 25.0, "bandwidth_khz", 10_000.0, 1e3),

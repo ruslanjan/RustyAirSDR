@@ -126,6 +126,31 @@ pub fn radio_settings(ui: &mut Ui, s: &mut Settings, snap: &Snapshot, r: &mut Ra
     req
 }
 
+/// Edit the same option as the address field and saved servers. A change
+/// goes through the usual source restart, including on the phone.
+pub(super) fn spyserver_format(ui: &mut Ui, args: &mut String) -> bool {
+    use rusty_air_sdr_sdr::args::{Args, with_option};
+
+    let current = Args::parse(args).get("format") == Some("16");
+    let mut sixteen_bit = current;
+    let touch = super::phone_bar::is_touch(ui);
+    if touch {
+        ui.label("Wire format");
+    }
+    ui.horizontal_wrapped(|ui| {
+        if !touch {
+            ui.label("Wire format");
+        }
+        ui.selectable_value(&mut sixteen_bit, false, "8-bit");
+        ui.selectable_value(&mut sixteen_bit, true, "16-bit");
+    });
+    if sixteen_bit != current {
+        *args = with_option(args, "format", sixteen_bit.then_some("16"));
+    }
+    ui.weak("16-bit keeps more detail in weak signals and uses twice the network bandwidth.");
+    sixteen_bit != current
+}
+
 fn rtl_part(ui: &mut Ui, radio: &mut RadioSettings, offset_capable: bool) {
     let head = ui.weak("Direct sampling (HF)");
     egui::ComboBox::from_id_salt("radio-ds").selected_text(radio.direct_sampling.label()).width(170.0).show_ui(ui, |ui| {

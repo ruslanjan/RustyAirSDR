@@ -32,13 +32,13 @@ fn command(s: &mut TcpStream) -> std::io::Result<(u32, Vec<u8>)> {
     Ok((ty, b))
 }
 
-/// One fake server session: handshake, collect the settings until
-/// streaming is on, send `blocks` IQ messages (uint8), then close.
-fn serve(s: &mut TcpStream, blocks: &[Vec<u8>], settings: &mut Vec<(u32, u32)>) {
+/// Collect settings until the client enables streaming.
+fn configure(s: &mut TcpStream, forced_format: u32) -> Vec<(u32, u32)> {
+    let mut settings = Vec::new();
     let (ty, body) = command(s).unwrap();
     assert_eq!(ty, spy::CMD_HELLO);
     assert_eq!(&body[4..], b"RustyAirSDR");
-    // Airspy, serial, 10 Msps, bw, 9 stages, gain stages, 21, 24 MHz .. 1.8 GHz, res, min dec 0, no forced format
+    // Airspy, serial, 10 Msps, bw, 9 stages, gain stages, 21, 24 MHz .. 1.8 GHz, res, min dec 0, format
     s.write_all(&msg(
         MSG_DEVICE_INFO,
         0,
@@ -54,7 +54,7 @@ fn serve(s: &mut TcpStream, blocks: &[Vec<u8>], settings: &mut Vec<(u32, u32)>) 
             1_800_000_000,
             32,
             0,
-            0,
+            forced_format,
         ]),
     ))
     .unwrap();
@@ -84,6 +84,11 @@ fn serve(s: &mut TcpStream, blocks: &[Vec<u8>], settings: &mut Vec<(u32, u32)>) 
             break;
         }
     }
+    settings
+}
+
+fn serve(s: &mut TcpStream, blocks: &[Vec<u8>], settings: &mut Vec<(u32, u32)>) {
+    *settings = configure(s, 0);
     for (k, blk) in blocks.iter().enumerate() {
         // sequence numbers skip one between the 2nd and 3rd message
         let seq = if k >= 2 { k as u32 + 1 } else { k as u32 };
@@ -113,6 +118,40 @@ fn rates_and_conversion() {
         &mut v,
     );
     assert_eq!(v, vec![Complex32::new(1.0, 2.0)]);
+}
+
+#[test]
+fn wire_format_requests_int16_and_reports_server_overrides() {
+    for forced in [0, FMT_UINT8] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let settings = configure(&mut socket, forced);
+            if forced == 0 {
+                // Both components are smaller than one 8-bit step.
+                socket.write_all(&msg(MSG_IQ_INT16, 0, &[1, 0, 255, 255])).unwrap();
+            }
+            (socket, settings)
+        });
+        let args = Args::parse(&format!("{addr},format=16"));
+        let mut src = SpyServerSource::open(&args, 1.475e6).unwrap();
+        let (_socket, settings) = server.join().unwrap();
+        if forced == 0 {
+            assert!(settings.contains(&(setting::IQ_FORMAT, FMT_INT16)));
+            assert!(src.notes().is_empty());
+            let mut sample = [Complex32::default()];
+            let until = Instant::now() + Duration::from_secs(5);
+            while src.read(&mut sample).unwrap() == 0 {
+                assert!(Instant::now() < until, "no 16-bit data");
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            assert_eq!(sample[0], Complex32::new(1.0 / 32768.0, -1.0 / 32768.0));
+        } else {
+            assert!(settings.contains(&(setting::IQ_FORMAT, FMT_UINT8)));
+            assert!(src.notes().iter().any(|note| note.contains("8-bit")));
+        }
+    }
 }
 
 #[test]

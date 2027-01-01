@@ -106,6 +106,22 @@ impl Args {
     }
 }
 
+/// Replace all occurrences of an option, preserving bare hosts and the order
+/// of other arguments. Omit the option for the driver's default.
+pub fn with_option(text: &str, key: &str, value: Option<&str>) -> String {
+    let option = value.map(|value| format!("{key}={value}"));
+    text.split([',', ';'])
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .filter(|p| {
+            !p.split_once('=')
+                .is_some_and(|(k, _)| k.trim().eq_ignore_ascii_case(key))
+        })
+        .chain(option.as_deref())
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 /// "1e6", "2.4M", "500k", "10G" (suffixes k, M, G; case of k does not matter).
 pub fn parse_num(v: &str) -> Option<f64> {
     let v = v.trim();

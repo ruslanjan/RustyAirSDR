@@ -67,6 +67,13 @@ pub struct SpyInfo {
 }
 
 impl SpyInfo {
+    fn wire_format(&self, requested: u32) -> u32 {
+        match self.forced_format {
+            FMT_UINT8 | FMT_INT16 | FMT_FLOAT => self.forced_format,
+            _ => requested,
+        }
+    }
+
     pub fn parse_device_info(&mut self, b: &[u8]) {
         let v = spy::device_info(b);
         self.dev_type = v[0];
@@ -187,10 +194,7 @@ fn read_message(
 fn apply(sh: &Shared, info: &SpyInfo) -> bool {
     let w = *lock(&sh.wanted);
     let (dec, rate) = info.decimation_for(w.rate);
-    let fmt = match info.forced_format {
-        FMT_UINT8 | FMT_INT16 | FMT_FLOAT => info.forced_format,
-        _ => w.format,
-    };
+    let fmt = info.wire_format(w.format);
     let hz = if w.freq.is_finite() {
         w.freq.clamp(0.0, 4.29e9).round() as u32
     } else {
@@ -319,6 +323,7 @@ impl SpyServerSource {
         let first = handshake(&sh, &probe)
             .map_err(|e| Error::Device(format!("SpyServer {host}:{port}: {e}")))?;
         let info = first.1;
+        *lock(&sh.info) = info;
         let (_, r) = info.decimation_for(wanted.rate);
         sh.rate.store(r.to_bits(), Ordering::Relaxed);
         let name = format!(
@@ -397,6 +402,20 @@ impl Source for SpyServerSource {
     /// The bits stay 0 also with 8-bit samples: each message can have another digital gain, which makes other steps.
     fn controls(&self) -> rusty_air_sdr_core::SourceControls {
         rusty_air_sdr_core::SourceControls::default()
+    }
+
+    fn notes(&self) -> Vec<String> {
+        let requested = lock(&self.sh.wanted).format;
+        let actual = self.info().wire_format(requested);
+        if actual == requested {
+            return Vec::new();
+        }
+        let bits = match actual {
+            FMT_UINT8 => 8,
+            FMT_INT16 => 16,
+            _ => 32,
+        };
+        vec![format!("SpyServer requires {bits}-bit samples and overrides the selected wire format.")]
     }
 
     fn describe(&self) -> String {

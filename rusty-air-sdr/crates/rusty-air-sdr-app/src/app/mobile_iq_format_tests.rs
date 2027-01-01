@@ -1,14 +1,43 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-//! Record IQ on a phone: the format list with "Auto", and the line about an empty recording.
+//! IQ formats for network reception and recording on a phone.
 
 use super::{PHONE, harness, new_app};
+use crate::settings::{SourceType, Theme};
 use crate::widgets::phone_bar::PhoneTab;
 use egui::vec2;
 use egui_kittest::kittest::Queryable;
 use rusty_air_sdr_core::SourceControls;
 use rusty_air_sdr_engine::Snapshot;
+
+#[test]
+fn spyserver_wire_format_on_phone_and_desktop() {
+    for (size, theme) in [PHONE, vec2(1024.0, 700.0), vec2(1400.0, 860.0)]
+        .into_iter().flat_map(|size| [Theme::Dark, Theme::Light].map(|theme| (size, theme)))
+    {
+        let mut app = new_app();
+        app.s.theme = theme;
+        app.mobile.tab = PhoneTab::Radio;
+        app.s.source.kind = SourceType::Device;
+        app.s.source.device_driver = "spyserver".into();
+        app.s.source.device_args = "pi:5555,gain=12".into();
+        let mut h = harness(app, size);
+        h.run();
+        h.get_by_label("Wire format");
+        for label in ["8-bit", "16-bit"] {
+            let rect = h.get_by_label(label).rect();
+            assert!(rect.left() >= 0.0 && rect.right() <= size.x, "{rect:?}");
+            assert!(size != PHONE || rect.height() >= 44.0, "{rect:?}");
+        }
+        h.get_by_label("16-bit").click();
+        h.run();
+        assert_eq!(h.state().0.s.source.device_args, "pi:5555,gain=12,format=16");
+        h.get_by_label("8-bit").click();
+        h.run();
+        assert_eq!(h.state().0.s.source.device_args, "pi:5555,gain=12");
+    }
+}
 
 #[test]
 fn the_phone_warns_before_recording_weak_hf_signals_during_a_pan() {

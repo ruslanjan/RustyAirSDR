@@ -149,6 +149,28 @@ fn sdrplay_api_radio_not_plugged_in_has_a_readable_name() {
 }
 
 #[test]
+fn spyserver_format_follows_saved_options_and_reapplies_only_on_change() {
+    let mut s = Settings::default();
+    s.source.kind = SourceType::Device;
+    s.source.device_driver = "spyserver".into();
+    s.source.device_args = "host=pi;Format=8;port=5555, FORMAT = 16,rate=1475k".into();
+    let mut h = harness(s);
+    h.run();
+    assert_eq!(h.get_by_label("16-bit").accesskit_node().toggled(), Some(Toggled::True));
+    h.get_by_label("16-bit").click();
+    h.run();
+    assert!(!h.state().2.apply_source);
+    h.get_by_label("8-bit").click();
+    h.run();
+    assert!(h.state().2.apply_source);
+    assert_eq!(h.state().0.source.device_args, "host=pi,port=5555,rate=1475k");
+    assert_eq!(h.get_by_label("8-bit").accesskit_node().toggled(), Some(Toggled::True));
+    h.state_mut().0.source.device_driver = "kiwisdr".into();
+    h.run();
+    assert!(h.query_by_label("Wire format").is_none());
+}
+
+#[test]
 fn kiwisdr_and_openwebrx_list_their_saved_servers() {
     use crate::settings::SavedServer;
     let saved = |d: &str, a: &str, fav| SavedServer { driver: d.into(), args: a.into(), favourite: fav };

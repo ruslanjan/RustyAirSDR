@@ -391,10 +391,11 @@ fn saved_servers(ui: &mut Ui, s: &mut Settings, out: &mut SourceOut) {
     }
 }
 
-/// The Driver list of the chosen radio. True when the user picked another driver.
+/// A driver or wire format change restarts the source.
 fn driver_row(ui: &mut Ui, s: &mut Settings) -> bool {
     let f = &mut s.source;
     match f.kind {
+        SourceType::Device if f.device_driver == "spyserver" => super::radio_settings::spyserver_format(ui, &mut f.device_args),
         SourceType::Device => driver_choice(ui, &f.device_driver, &mut f.device_args),
         SourceType::RtlUsb => {
             // our own driver (the default) or the installed librtlsdr
@@ -465,8 +466,9 @@ fn source_fields(ui: &mut Ui, s: &mut Settings, out: &mut SourceOut, text: &mut 
             // always shown: a network radio's address, a USB radio's options
             // (amp=, bias=, firmware= ...), which apply at every start
             let hint = fixed_entry(&f.device_driver).map_or("options", |n| n.2);
+            let width = if f.device_driver == "spyserver" { ui.available_width() } else { 180.0 };
             let r = ui
-                .add(egui::TextEdit::singleline(&mut f.device_args).id_salt("sdr-device-args").hint_text(hint).desired_width(180.0))
+                .add(egui::TextEdit::singleline(&mut f.device_args).id_salt("sdr-device-args").hint_text(hint).desired_width(width))
                 .on_hover_text("Options of the radio, comma separated (serial=..., amp=on, bias=on ...)");
             text.typed |= r.changed();
             out.apply_source |= enter(&r);

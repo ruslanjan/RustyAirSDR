@@ -136,20 +136,7 @@ pub fn chosen_in(args: &str) -> &'static str {
 /// `args` with `use=` set to `key` (other options kept, in their order).
 /// [`RUST`] removes the option, since it is the default.
 pub fn with_use(args: &str, key: &str) -> String {
-    let mut parts: Vec<String> = args
-        .split([',', ';'])
-        .map(str::trim)
-        .filter(|p| !p.is_empty())
-        .filter(|p| {
-            !p.split_once('=')
-                .is_some_and(|(k, _)| k.trim().eq_ignore_ascii_case("use"))
-        })
-        .map(str::to_owned)
-        .collect();
-    if key != RUST {
-        parts.push(format!("use={key}"));
-    }
-    parts.join(",")
+    crate::args::with_option(args, "use", (key != RUST).then_some(key))
 }
 
 #[cfg(test)]

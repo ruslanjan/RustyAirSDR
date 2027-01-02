@@ -218,10 +218,6 @@ pub fn detect(rx: &[C], offsets: &[usize], search_lo: usize, search_hi: usize) -
         tmax[ix] = if best == f32::MIN { 0.0 } else { best };
         targ[ix] = bs as i16;
     }
-    // robust normalisation of T (mean and spread over the window)
-    let mut srt: Vec<f32> = tmax.iter().step_by(3).cloned().collect();
-    srt.sort_by(|a, b| a.partial_cmp(b).unwrap_or(core::cmp::Ordering::Equal));
-    let _ = &srt;
     // noise-only median and spread of the per-position statistic (measured, tests/thresholds.rs noise_consts): the window itself cannot be used when most of it is signal
     let med = T_MED;
     let sig = T_SIG;

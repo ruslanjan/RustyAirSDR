@@ -7,7 +7,7 @@
 //! from one station with a range prior.
 
 use super::{ang_diff, wrap180, wrap360};
-use crate::util::Rng;
+mod pairs;
 use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
 
@@ -408,21 +408,9 @@ pub fn fix_position_robust(
     if n < 2 || lines.iter().any(|l| !valid(l)) {
         return best;
     }
-    let mut pairs: Vec<(usize, usize)> = Vec::new();
-    for i in 0..n {
-        for j in i + 1..n {
-            pairs.push((i, j));
-        }
-    }
-    if pairs.len() > 400 {
-        let mut r = Rng::new(12345);
-        pairs = (0..400)
-            .map(|_| pairs[((r.u01() * pairs.len() as f64) as usize).min(pairs.len() - 1)])
-            .collect();
-    }
     let gate = |k: usize| (n_sig * lines[k].sigma_deg).max(min_gate);
     let (mut best_count, mut best_score, mut best_mask) = (0, f64::INFINITY, vec![false; n]);
-    for (i, j) in pairs {
+    for (i, j) in pairs::candidates(n) {
         let Some((lat, lon)) = intersect_pair(&lines[i], &lines[j]) else {
             continue;
         };
@@ -464,7 +452,10 @@ pub fn fix_position_robust(
         if use2.len() >= 2 && use2 != use_ {
             let mut f2 = fit_subset(lines, &use2, method);
             if f2.ok {
-                f2.inlier = (0..n).map(|k| use2.contains(&k)).collect();
+                f2.inlier = vec![false; n];
+                for &k in &use2 {
+                    f2.inlier[k] = true;
+                }
                 f2.inliers = use2.len();
                 best = f2;
             }

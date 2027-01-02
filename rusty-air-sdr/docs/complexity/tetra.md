@@ -48,8 +48,8 @@ Paths here start at [app/src](../../crates/rusty-air-sdr-app/src). Strings have 
 
 | Operation | Time | Peak M | Reason |
 |---|---|---|---|
-| `widgets/calls/tetra::tetra_call`, `widgets/calls/mod::trim` | R + Fₑ per merge, (D + 1) R per trim | R + retained text | Reverse search and repeated lookups in Fₑ event fields. D removals use a scan and deque removal each. The 2,000-row target can be exceeded if every remaining call is active or kept. |
-| `widgets/calls/desk::publish`, `Desk::row` | R + Y for publication, expected 1 + copied path or error bytes per row | R + Y + retained clips | Filter and compare complete rows under a mutex. Clone only changed or new rows. The ordinary unchanged pass uses constant scratch space. Expiry, deletion or reinsertion can move a suffix into a temporary vector of O(R) row headers. The destination keeps its high-water capacity. Recorder attachments and per-call audio availability govern the row action. |
+| `rusty-air-sdr-calls/src/tetra::tetra_call`, `rusty-air-sdr-calls/src/lib::trim` | R + Fₑ per merge, (D + 1) R per trim | R + retained text | Reverse search and repeated lookups in Fₑ event fields. D removals use a scan and deque removal each. The 2,000-row target can be exceeded if every remaining call is active or kept. |
+| `rusty-air-sdr-calls/src/desk::publish`, `Desk::row` | R + Y for publication, expected 1 + copied path or error bytes per row | R + Y + retained clips | Filter and compare complete rows under a mutex. Clone only changed or new rows. The ordinary unchanged pass uses constant scratch space. Expiry, deletion or reinsertion can move a suffix into a temporary vector of O(R) row headers. The destination keeps its high-water capacity. Recorder attachments and per-call audio availability govern the row action. |
 | `panels/audio/call_rec::tick`, `Tap::event` implementation | Expected R + X + Y + Dₘ + Aₙ Gₘ per tick, Z for each audio message | R + X + Y + Qₘ + retained clips | X sums relevant table capacities. Aₙ call names can each scan Gₘ registered modes. Copy route and tape metadata, drain Dₘ pending messages. Qₘ counts bytes held in queues. Add pending control-message cleanup if the worker disconnects. Call clips use shared PCM handles. Audio clones can be dropped on queue saturation. Disk and compression costs are separate. |
 
 ## Weighted experiments
@@ -103,3 +103,18 @@ Sorted row IDs survive expiry and clearing. Finding V rows for an export now tak
 The [cell table](../../modes/dmr/src/tetra/cell.rs) shows nonzero protocol counts for clear basic-link traffic. Protocol discriminators are counted before deciding whether to interpret the payload. CMCE includes call control and short data. The [short-data counters](../../modes/dmr/src/tetra/sds.rs) count recognised status, text, location and other short data after repeat suppression. The counters reset with the cell. Blank packet-data rows mean no basic-link packet units were counted. Advanced-link payloads remain outside this decoder. Reception errors can hide traffic.
 
 Updating the fixed eight protocol counters and classifying each decoded short-data event adds O(1) time and O(1) memory per receiver, including four additional 64-bit counters. This excludes existing parsing and repeat suppression. The cell view adds at most 13 rows per refresh. Counts can include repeated transmissions across frequencies. They cannot establish how many unique messages or people were present.
+
+## Call history measurement
+
+The [benchmark](../../crates/rusty-air-sdr-calls/src/desk_tests.rs) uses synthetic completed calls, checks the equality of published snapshots and looks up every visible ID. Each cell is p50 / p95 in microseconds per whole pass over 100 measurements after 10 warmups. This Windows release run measured the optimisation before moving the same code into the headless crate.
+
+| Rows | Rebuild snapshot | Reuse rows | Scan for each ID | Binary search each ID |
+|---:|---:|---:|---:|---:|
+| 100 | 86.2 / 127.9 | 7.4 / 7.5 | 2.6 / 2.8 | 1.0 / 1.5 |
+| 2,000 | 3,035.7 / 3,760.1 | 260.4 / 272.3 | 1,648.7 / 1,848.9 | 32.1 / 51.2 |
+
+At 2,000 rows the median time fell by a factor of 11.7 for unchanged publication and 51.4 for lookup. Changed rows, rendering, DSP load, end-to-end frame latency and replay stalls require separate measurements.
+
+```text
+cargo test --locked --release -p rusty-air-sdr-calls --lib -- time_call_history --ignored --nocapture --test-threads=1
+```

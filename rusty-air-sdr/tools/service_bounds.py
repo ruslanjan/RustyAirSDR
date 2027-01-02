@@ -1,0 +1,111 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+"""Manual local cost reviews. Dimensions and assumptions in service-bounds.md.
+
+Key by both name and token checksum. In particular, desk.rs has two
+functions named words. Never update a checksum without reviewing the source.
+"""
+CHECKED = {
+    "calls/src/desk.rs": {
+        ("same", 0x3ee4a9e1): ("1", "1"),
+        ("lock", 0x787bb6b1): ("1", "1"),
+        ("publish", 0x4f527268): ("1+R+Y+I", "1+R+Y+J"),
+        ("row", 0xb9500c5d): ("1+W", "1+W"),
+        ("words", 0x09d58b46): ("1+N", "1"),
+        ("words", 0x634ab228): ("1+N", "1"),
+    },
+    "calls/src/ingest.rs": {
+        ("push_one", 0x97ae744e): ("(1+R)*(1+F+W+D)+Y", "1+R+F"),
+    },
+    "calls/src/lib.rs": {
+        ("known", 0x77e7e57b): ("1+W", "1"),
+        ("flag", 0xe3083853): ("1+W", "1"),
+        ("field", 0x921ede22): ("1+K*(1+F)", "1"),
+        ("get", 0x09263d37): ("1+F", "1"),
+        ("has_audio_route", 0x400c4364): ("1", "1"),
+        ("name", 0x37aaf384): ("1+G+W", "1+W"),
+        ("idle_after", 0x2f97e913): ("1", "1"),
+        ("elsewhere", 0x584094b0): ("1", "1"),
+        ("state", 0xe14e58a0): ("1", "1"),
+        ("search_text", 0x73de76c5): ("1+G+W", "1+W"),
+        ("with_desk", 0xfe7c4e79): ("1", "1"),
+        ("is_empty", 0xfd3f126f): ("1", "1"),
+        ("len", 0x15bd4864): ("1", "1"),
+        ("calls", 0xe4287275): ("1", "1"),
+        ("clear_matching", 0xf8c012e4): ("1+R+Y", "1"),
+        ("push", 0x583d5acd): ("1+(1+R)*(A*(1+F+W)+D)+Y", "1+R+A*(1+F)"),
+        ("scope", 0xed74f29c): ("1+G+R", "1"),
+        ("publish", 0x82be3489): ("1+R+Y", "1+R+Y"),
+        ("annotations_mut", 0xc3cb1190): ("log(R+2)", "1"),
+    },
+    "calls/src/listen.rs": {
+        ("from_params", 0xc95567bb): ("1+P+W", "1+W"),
+        ("any", 0xe0eea02d): ("1", "1"),
+        ("mark_playing", 0x1e82ca15): ("1+F+R*(1+W)", "1"),
+        ("playing", 0xc6f9143d): ("1+R", "1"),
+        ("take_params", 0x0d31e429): ("1", "1"),
+        ("send", 0x3b5ea30b): ("1+Q+W", "1+Q+W"),
+        ("listen_to", 0x486fcabd): ("log(R+2)+Q+W", "1+Q+W"),
+        ("hold_slot", 0xe5afbc29): ("log(R+2)+Q+W", "1+Q+W"),
+        ("hold_group", 0x2958804e): ("log(R+2)+Q+W", "1+Q+W"),
+        ("listen_auto", 0xed7f704c): ("1+Q", "1+Q"),
+        ("held", 0xe2d013f9): ("1+W", "1+W"),
+        ("tick_listen", 0xe9cca473): ("(1+R)*(1+W)+Q", "1+Q+W"),
+    },
+    "calls/src/routes.rs": {
+        ("changes", 0x8ac2cd5f): ("1+R+U+H+I", "1+R+U+H+J"),
+    },
+    "calls/src/take.rs": {
+        ("length_s", 0xf2d8a3ec): ("1", "1"),
+        ("take", 0x61f0640d): ("1+G+R+(1+R)*(A*(1+F+W)+D)+Y+A*S*(1+W)", "1+R+A*(1+F)"),
+        ("tick", 0x8ec46f61): ("(1+R)*(1+W)+Q", "1+Q+W"),
+        ("goes_on", 0x73355dc8): ("1+F+W", "1"),
+        ("ends_before", 0xc94fb6d7): ("1+A*(1+F+S*(1+W))", "1+S"),
+        ("retune_hz", 0x8e1a07da): ("1+G", "1"),
+    },
+    "calls/src/tetra.rs": {
+        ("route", 0xff362c32): ("1+F+W", "1"),
+        ("tetra_call", 0xfa7fe294): ("1+F+R*(1+W)", "1"),
+    },
+    "calls/src/view.rs": {
+        ("in_view", 0xc5da3d2c): ("1", "1"),
+        ("count", 0x6d182e0d): ("1+R", "1"),
+        ("visible_ids", 0x33d7670f): ("1+Z+R*(1+G+W)*(1+Z)+V*log(V+2)", "1+Z+R+W"),
+    },
+    "ipc/src/lib.rs": {
+        ("configured_port", 0x8b02f003): ("1+E", "1+E"),
+        ("remaining", 0xf5a22aab): ("1", "1"),
+        ("fill", 0xc6939c6d): ("1+B", "1"),
+        ("read", 0x5205539b): ("1+B", "1+B"),
+        ("write", 0x8c9dcec8): ("1+B", "1"),
+        ("request", 0xaf0ba51f): ("1+B+L+I", "1+L+J"),
+        ("handle", 0xaf9642c6): ("1+B+L+I", "1+B+L+J"),
+        ("serve", 0x003efbf4): ("1+C+T", "1+M"),
+        ("run", 0x179c7a70): ("1+E+U+I", "1+E+J"),
+    },
+    "ipc/src/bin/rustyairsdr-stack.rs": {
+        ("drop", 0x2564d673): ("1", "1"),
+        ("address", 0x20eae6bf): ("1+I", "1+J"),
+        ("sibling", 0x637d24d1): ("1+E", "1+E"),
+        ("start", 0x87a6718f): ("1+E+I", "1+E+J"),
+        ("main", 0xa9be9584): ("1+E+I", "1+E+J"),
+    },
+    "reports/src/bin/rustyairsdr-reports.rs": {
+        ("main", 0xfb97bd8f): ("1+E+U+C+T", "1+E+M"),
+    },
+    "reports/src/lib.rs": {
+        ("cell", 0x06ca6b3b): ("1+O0+N", "1+O0+N"),
+        ("row", 0x6e5b2db0): ("1+O0+N", "1+O0+N"),
+        ("calls_csv", 0xf6ac6bcb): ("1+N", "1+N"),
+        ("table", 0x1ec0283b): ("1+O0+N", "1+O0+N"),
+        ("tables_csv", 0xff9264dd): ("1+N", "1+N"),
+        ("write", 0xc6e08419): ("1+O0+B", "1+O0+B"),
+        ("flush", 0xa4735794): ("1", "1"),
+        ("encode", 0xeb5c5800): ("1+B+I", "1+B+J"),
+        ("encode_tables", 0x0b5393bf): ("1+N", "1+B"),
+        ("export_calls", 0x0805ba76): ("1+E+N+L", "1+E+N+L"),
+        ("export_tables", 0xeeb784c5): ("1+E+N+L", "1+E+N+L"),
+        ("render", 0x13a8d32a): ("1+B", "1+B"),
+        ("serve", 0x930f6e19): ("1+C+T", "1+M"),
+    },
+}

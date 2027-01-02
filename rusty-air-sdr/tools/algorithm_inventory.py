@@ -9,9 +9,14 @@ ROOT = Path(__file__).resolve().parents[1]
 DOC = ROOT / "docs" / "complexity"
 REPORT = DOC / "packages.tsv"
 GROUPS = {
-    "radio": "ais-phy audio core dsp engine fec scan tools wide",
+    "radio": "ais-phy audio engine scan tools wide",
     "platform": "android app bladerf cli fobos hydrasdr libiio lime plugin remote rig sdr sdrplay soapy source store uhd vendor",
-    "services": "analysis ipc updates",
+    "services": "analysis updates",
+    "reports": "reports",
+    "service-bounds": "calls ipc",
+    "dsp-bounds": "dsp",
+    "core-bounds": "core",
+    "voice-bounds": "fec",
     "media": "ac4 codec-fake codecs geo ham prop tx videogen voice",
     "receiver-modes": "modes",
 }
@@ -37,7 +42,7 @@ def packages():
         for manifest in sorted((ROOT / parent).glob("*/Cargo.toml")):
             directory = manifest.parent
             name = directory.name.removeprefix(prefix)
-            doc = section or SECTIONS[name]
+            doc = "voice-bounds" if section == "protocols" and name == "tetra" else section or SECTIONS[name]
             yield parent + "/" + directory.name, directory, doc
 
 

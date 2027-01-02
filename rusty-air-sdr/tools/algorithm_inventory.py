@@ -10,18 +10,21 @@ DOC = ROOT / "docs" / "complexity"
 REPORT = DOC / "packages.tsv"
 GROUPS = {
     "radio": "ais-phy scan tools",
-    "platform": "android app bladerf cli fobos hydrasdr libiio lime plugin remote rig sdr sdrplay soapy source store uhd vendor",
+    "platform": "android app bladerf cli fobos hydrasdr libiio lime plugin remote rig sdr sdrplay soapy uhd vendor",
     "services": "analysis updates",
     "reports": "reports",
     "service-bounds": "calls ipc",
     "dsp-bounds": "dsp",
     "core-bounds": "core",
     "engine-bounds": "engine",
+    "store-bounds": "store",
+    "decode-bounds": "decodes",
+    "source-bounds": "source",
     "audio-bounds": "audio",
     "wide-bounds": "wide",
     "voice-bounds": "fec",
     "media": "ac4 codec-fake codecs geo ham prop tx videogen voice",
-    "receiver-modes": "modes",
+    "modes-bounds": "modes",
 }
 SECTIONS = {n: doc for doc, names in GROUPS.items() for n in names.split()}
 # A lexical index. Includes in-source tests, trait declarations and cfg branches.

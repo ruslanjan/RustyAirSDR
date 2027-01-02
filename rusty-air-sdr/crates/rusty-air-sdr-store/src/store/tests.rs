@@ -106,3 +106,26 @@ fn full_queue_drops_and_counts() {
     assert_eq!(s.enqueued + s.dropped, 20_000);
     assert_eq!(s.written, s.enqueued);
 }
+
+#[test]
+fn shutdown_survives_a_full_queue_and_slow_writer() {
+    let (tx, rx) = bounded(1);
+    tx.send(Msg::ClearAll).unwrap();
+    let (observed, result) = bounded(1);
+    let worker = std::thread::spawn(move || {
+        // Hold the queue full past the old two-second stop timeout.
+        std::thread::sleep(Duration::from_millis(2200));
+        assert!(matches!(rx.recv(), Ok(Msg::ClearAll)));
+        // Break a failed join instead of hanging the test suite.
+        observed.send(matches!(rx.recv_timeout(Duration::from_secs(2)), Ok(Msg::Stop))).unwrap();
+    });
+    let store = HistoryStore {
+        root: PathBuf::new(),
+        tx,
+        shared: Arc::new(Shared::default()),
+        thread: Some(worker),
+    };
+    let _live_feed = store.feed();
+    drop(store);
+    assert!(result.recv().unwrap(), "the writer never received Stop");
+}

@@ -4,7 +4,7 @@
 //! Tests of the decode list.
 
 use super::*;
-use rusty_air_sdr_core::ModeId;
+use rusty_air_sdr_core::{Decode, ModeId};
 use super::export::{to_json, write_json_lines};
 use serde_json::Value;
 use std::time::{Duration, UNIX_EPOCH};
@@ -13,37 +13,6 @@ fn dec(mode: ModeId, s: &str) -> Decode {
     let mut d = Decode::new(mode, s).field("mmsi", 244_123_456);
     d.time = UNIX_EPOCH + Duration::from_secs(1_796_652_187);
     d
-}
-
-#[test]
-fn ring_drops_oldest() {
-    let mut log = DecodeLog::new(3);
-    for i in 0..5 {
-        log.push(dec(ModeId("ais"), &format!("ship {i}")));
-    }
-    assert_eq!(log.len(), 3);
-    assert_eq!(log.dropped, 2);
-    assert_eq!(log.row(0).unwrap().decode.summary, "ship 2");
-    assert_eq!(log.row(2).unwrap().decode.summary, "ship 4");
-    assert_eq!(log.find(3).unwrap().decode.summary, "ship 2");
-    assert!(log.find(1).is_none());
-    log.clear();
-    assert_eq!(log.len(), 0);
-}
-
-#[test]
-fn cap_can_change() {
-    let mut log = DecodeLog::new(MAX_ROWS);
-    log.extend((0..5003).map(|i| dec(ModeId("adsb"), &i.to_string())));
-    assert_eq!(log.len(), 5003, "the default keeps more than 5000 rows");
-    assert_eq!(log.dropped, 0);
-    log.set_cap(5000);
-    assert_eq!((log.len(), log.dropped), (5000, 3));
-    assert_eq!(log.row(0).unwrap().decode.summary, "3");
-    assert_eq!(log.find(4).unwrap().decode.summary, "3");
-    log.set_cap(1_000_000);
-    log.push(dec(ModeId("adsb"), "next"));
-    assert_eq!(log.len(), 5001);
 }
 
 #[test]
@@ -74,17 +43,20 @@ fn matches_follow_new_and_dropped_rows() {
 
 #[test]
 fn filter() {
-    let mut log = DecodeLog::new(10);
+    let mut log = DecodeLog::new(10, rusty_air_sdr_modes::registry::name);
     log.push(dec(ModeId("ais"), "MMSI 244123456 TITANIC"));
     log.push(dec(ModeId("adsb"), "KLM123 FL350"));
     log.push(dec(ModeId("pocsag"), "Hello pager"));
-    assert_eq!(log.filtered(""), vec![0, 1, 2]);
-    assert_eq!(log.filtered("klm"), vec![1]);
-    assert_eq!(log.filtered("ADS-B fl350"), vec![1]);
-    assert_eq!(log.filtered("ais titanic"), vec![0]);
-    assert_eq!(log.filtered("mmsi=244"), vec![0, 1, 2]);
-    assert!(log.filtered("nothing").is_empty());
-    assert!(matches("abc", &[]));
+    let mut filtered = |filter| {
+        assert!(!log.search(filter, None, usize::MAX));
+        log.ids().iter().map(|&id| id - 1).collect::<Vec<_>>()
+    };
+    assert_eq!(filtered(""), vec![0, 1, 2]);
+    assert_eq!(filtered("klm"), vec![1]);
+    assert_eq!(filtered("ADS-B fl350"), vec![1]);
+    assert_eq!(filtered("ais titanic"), vec![0]);
+    assert_eq!(filtered("mmsi=244"), vec![0, 1, 2]);
+    assert!(filtered("nothing").is_empty());
 }
 
 #[test]
@@ -211,4 +183,46 @@ fn on_a_phone_a_message_opens_in_place_of_the_list() {
     h.get_by_label("Back to the messages").click();
     h.run();
     assert!(h.state().selected.is_none() && h.query_by_label("Filter decodes").is_some());
+}
+
+#[test]
+#[ignore = "manual timings"]
+fn measure_decode_frames() {
+    use std::hint::black_box;
+    use std::time::Instant;
+    let mut p = DecodePanel::default();
+    let mut frames = Vec::new();
+    let mut fill = Vec::new();
+    for batch in 0..100 {
+        let rows = (0..1000).map(|n| {
+            dec(ModeId("ais"), &format!("Ship {} heading 175 position report", batch * 1000 + n))
+                .field("name", "Sea Breeze").field("speed", 19).field("heading", 175)
+                .field("position", "54.59 20.10").field("status", "under way")
+        }).collect::<Vec<_>>();
+        let t = Instant::now();
+        p.log.extend(rows);
+        black_box(p.visible().len());
+        let cost = t.elapsed().as_micros();
+        if batch < 50 { fill.push(cost); } else { frames.push(cost); }
+    }
+    frames.sort();
+    fill.sort();
+    println!("ingest/show 1000 rows us fill med={} p95={} rolling med={} p95={}", fill[25], fill[47], frames[25], frames[47]);
+    for query in ["sea", "sea breeze", "sea breeze ship 93", "sea breeze ship 932"] {
+        p.filter = query.into();
+        let t = Instant::now();
+        let mut slices = Vec::new();
+        loop {
+            let frame = Instant::now();
+            let pending = p.log.search(&p.filter, None, 2048);
+            slices.push(frame.elapsed().as_micros());
+            if !pending { break; }
+        }
+        let total = t.elapsed().as_micros();
+        let n = p.log.ids().len();
+        println!("query {query} {n} rows {total} us first={} max={}", slices[0], slices.iter().max().unwrap());
+    }
+    let t = Instant::now();
+    for _ in 0..10_000 { black_box(p.visible().len()); }
+    println!("10k idle queries {} us", t.elapsed().as_micros());
 }

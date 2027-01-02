@@ -59,7 +59,7 @@ fn headless_frames() {
                 columns: vec!["PI".into(), "Name".into()],
                 rows: (0..300).map(|k| vec![format!("{k:04X}"), "RADIO".into()]).collect(),
             })]);
-            app.text.push(vec![TextOut { channel: "RT".into(), text: "radiotext\n".into() }]);
+            app.text.push(&[TextOut { channel: "RT".into(), text: "radiotext\n".into() }]);
         }
         match i {
             12 => app.tab = Tab::Params,

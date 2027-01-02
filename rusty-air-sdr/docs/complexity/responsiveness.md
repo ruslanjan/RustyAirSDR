@@ -1,6 +1,6 @@
 # Responsiveness measurements
 
-These measurements cover separate paths in an optimized Windows test environment. The comparison starts at a6bdc19c. They cannot establish a sustained frame rate on a particular GPU or hardware receiver. Other builds were active. Treat the smaller differences as noise and rerun on a quiet machine before tuning thresholds.
+These measurements cover separate paths in an optimized Windows test environment. The original comparisons start at a6bdc19c. Later checks identify their own baseline. They cannot establish a sustained frame rate on a particular GPU or hardware receiver. Other builds were active. Treat the smaller differences as noise and rerun on a quiet machine before tuning thresholds.
 
 ## Waterfall zoom
 
@@ -66,11 +66,29 @@ The [whole-span FSK classifier](wide-bounds.md) uses complementary alternating e
 
 An independent shutdown failure also reproduced with a saturated control queue. Ordinary controls still reject a full queue. Destruction now waits for delivery of the stop request or a disconnected reader before joining. The worker must still make progress, and a blocked driver or callback can delay teardown.
 
+## Live receiver output and recording library
+
+The [decode benchmark](../../crates/rusty-air-sdr-app/src/widgets/decodes/tests.rs) uses the same 100 batches of 1,000 synthetic AIS rows with six fields each. The first 50 batches fill the log, the next 50 evict old rows. The timer covers inserting prepared rows and updating the unfiltered result IDs. The baseline was the code at d381f81c with the same test driver and a single call to the original visible method per query. For an edited query the new driver runs consecutive 2,048-row slices until the results are complete. These measurements exclude egui rendering, panel copies, receiver work and the delay between repaints.
+
+| Work per batch | Before median / p95 ms | After median / p95 ms |
+|---|---|---|
+| Filling the log | 1.483 / 1.943 | 0.089 / 0.664 |
+| Rolling 50,000-row log | 2.334 / 2.816 | 0.659 / 0.756 |
+
+The tradeoff is the first search. The unfiltered log no longer builds search keys. The first query for “sea” took 21.898 ms of total processing across 25 slices, compared with 3.258 ms on previously built keys. Newest results arrived in the first 0.673 ms slice. The slowest slice was 1.127 ms cold and 0.400 ms across three subsequent query changes. The four result counts matched at 50,000, 50,000, 2,475 and 200. At one slice per repaint, full completion can take many frames. The [model](decode-bounds.md) bounds row visits, and export completes any pending search synchronously.
+
+The [text benchmark](../../crates/rusty-air-sdr-decodes/src/text/tests.rs) compares the former trim method and the new window on identical input. Median time over 25 batches of 2,000 three-byte pieces on a full 200 KiB channel without newlines fell from 29.949 ms to 0.547 ms. This stresses repeated searches and prefix movement. Ordinary short logs trigger neither. The active text label can still require laying out the complete visible channel.
+
+The [recording filter benchmark](../../crates/rusty-air-sdr-app/src/panels/audio/rec_library/catalog.rs) visits 500 matching synthetic recordings 200 times for the same “FM #port” query. Repeated filtering and cloning took 56.865 ms total. The cached index and borrowed iteration took 0.187 ms including the initial search. Directory I/O, note editing and row rendering are excluded.
+
+A separate history shutdown regression holds a full queue past the former two-second timeout. The original worker missed the stop message. A blocking final send now delivers it before join, assuming the writer progresses. Normal data submission remains nonblocking.
+
 ## Reproduce the focused checks
 
 Run from the Rust application workspace. Timing tests are opt-in. The standard suite tests behaviour without machine-specific time thresholds.
 
 ```text
+cargo test --config profile.test.package.rusty-air-sdr-app.opt-level=2 --config profile.test.package.rusty-air-sdr-app.debug=0 --config profile.test.package.rusty-air-sdr-decodes.opt-level=2 --locked -p rusty-air-sdr-app -p rusty-air-sdr-decodes --lib -- measure_library_filter measure_decode_frames measure_full_text_window --ignored --nocapture --test-threads=1
 cargo test --locked --config profile.test.package.rusty-air-sdr-app.opt-level=2 --config profile.test.package.rusty-air-sdr-app.debug=0 -p rusty-air-sdr-app --lib -- measure_spectrum_frames measure_setting_sync --ignored --nocapture --test-threads=1
 cargo test --locked --release -p rusty-air-sdr-dsp --lib -- time_crowded_spectrum --ignored --nocapture --test-threads=1
 cargo test --locked --config profile.test.package.rusty-air-sdr-audio.opt-level=2 -p rusty-air-sdr-audio --lib -- time_gate_batches --ignored --nocapture --test-threads=1

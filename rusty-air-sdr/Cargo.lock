@@ -3803,6 +3803,7 @@ dependencies = [
  "rusty-air-sdr-calls",
  "rusty-air-sdr-codecs",
  "rusty-air-sdr-core",
+ "rusty-air-sdr-decodes",
  "rusty-air-sdr-dsp",
  "rusty-air-sdr-engine",
  "rusty-air-sdr-geo",
@@ -3916,6 +3917,13 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "rusty-air-sdr-decodes"
+version = "0.2.0"
+dependencies = [
+ "rusty-air-sdr-core",
 ]
 
 [[package]]

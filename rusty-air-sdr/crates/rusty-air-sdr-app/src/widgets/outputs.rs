@@ -14,10 +14,9 @@ use std::collections::HashMap;
 use std::hash::Hash;
 use std::sync::Arc;
 
-/// Most text kept per channel (bytes); the oldest text goes first.
-pub const TEXT_CAP: usize = 200 * 1024;
-/// Most text channels kept; the oldest channel goes first.
-pub const MAX_CHANNELS: usize = 32;
+use rusty_air_sdr_decodes::text::TextLog;
+#[cfg(test)]
+use rusty_air_sdr_decodes::text::{TEXT_CAP, MAX_CHANNELS};
 
 // ---------------------------------------------------------------- settings
 
@@ -246,44 +245,30 @@ fn param_widget(ui: &mut Ui, id: impl Hash + Copy + std::fmt::Debug, (name, lbl)
 
 // ---------------------------------------------------------------- text
 
-/// Running text per channel, each capped at [`TEXT_CAP`] bytes.
+/// Selected channel and the running text shown in this panel.
 #[derive(Default)]
 pub struct TextPanel {
-    channels: Vec<(String, String)>,
+    log: TextLog,
     selected: Option<String>,
 }
 
 impl TextPanel {
-    pub fn push(&mut self, items: Vec<TextOut>) {
-        for t in items {
-            let i = match self.channels.iter().position(|c| c.0 == t.channel) {
-                Some(i) => i,
-                None => {
-                    if self.channels.len() >= MAX_CHANNELS {
-                        self.channels.remove(0);
-                    }
-                    self.channels.push((t.channel.clone(), String::new()));
-                    self.channels.len() - 1
-                }
-            };
-            let buf = &mut self.channels[i].1;
-            buf.push_str(&t.text);
-            cap_front(buf, TEXT_CAP);
-        }
+    pub fn push(&mut self, items: &[TextOut]) {
+        self.log.push(items);
     }
 
     pub fn is_empty(&self) -> bool {
-        self.channels.iter().all(|c| c.1.is_empty())
+        self.log.is_empty()
     }
 
     pub fn clear(&mut self) {
-        self.channels.clear();
+        self.log.clear();
         self.selected = None;
     }
 
     #[cfg(test)]
     pub fn text(&self, channel: &str) -> Option<&str> {
-        self.channels.iter().find(|c| c.0 == channel).map(|c| c.1.as_str())
+        self.log.text(channel)
     }
 
     pub fn ui(&mut self, ui: &mut Ui, empty: &Empty) {
@@ -292,49 +277,31 @@ impl TextPanel {
             return;
         }
         let sel = match &self.selected {
-            Some(s) if self.channels.iter().any(|c| &c.0 == s) => s.clone(),
-            _ => self.channels[0].0.clone(),
+            Some(s) if self.log.text(s).is_some() => s.clone(),
+            _ => self.log.names().next().unwrap_or_default().to_owned(),
         };
         ui.horizontal_wrapped(|ui| {
             // one page needs no row of pages
-            for (name, _) in self.channels.iter().filter(|_| self.channels.len() > 1) {
-                if ui.selectable_label(*name == sel, name).clicked() {
-                    self.selected = Some(name.clone());
+            for name in self.log.names().filter(|_| self.log.names().len() > 1) {
+                if ui.selectable_label(name == sel, name).clicked() {
+                    self.selected = Some(name.to_owned());
                 }
             }
             if ui.button("Clear").clicked() {
-                for c in &mut self.channels {
-                    c.1.clear();
-                }
+                self.log.clear_text();
             }
         });
         ui.separator();
-        let Some((_, text)) = self.channels.iter().find(|c| c.0 == sel) else {
+        let Some(text) = self.log.text(&sel) else {
             return;
         };
         egui::ScrollArea::vertical().id_salt(("text-scroll", sel.as_str())).auto_shrink([false, false]).stick_to_bottom(true).show(
             ui,
             |ui| {
-                ui.add(egui::Label::new(RichText::new(text.as_str()).monospace()).wrap());
+                ui.add(egui::Label::new(RichText::new(text).monospace()).wrap());
             },
         );
     }
-}
-
-/// Drop text from the front so that `s` is at most `cap` bytes, at a line
-/// start when there is one near.
-fn cap_front(s: &mut String, cap: usize) {
-    if s.len() <= cap {
-        return;
-    }
-    let mut cut = s.len() - cap;
-    while !s.is_char_boundary(cut) {
-        cut += 1;
-    }
-    if let Some(nl) = s[cut..].find('\n').filter(|n| *n < 4096) {
-        cut += nl + 1;
-    }
-    s.drain(..cut);
 }
 
 // ---------------------------------------------------------------- tables
@@ -421,15 +388,15 @@ mod tests {
         let mut t = TextPanel::default();
         let piece = "é".repeat(5000) + "\n"; // 10 001 bytes
         for _ in 0..50 {
-            t.push(vec![TextOut { channel: "rx".into(), text: piece.clone() }]);
+            t.push(&[TextOut { channel: "rx".into(), text: piece.clone() }]);
         }
         let s = t.text("rx").unwrap();
         assert!(s.len() <= TEXT_CAP, "{}", s.len());
         assert!(s.starts_with('é'));
         for i in 0..40 {
-            t.push(vec![TextOut { channel: format!("c{i}"), text: "x".into() }]);
+            t.push(&[TextOut { channel: format!("c{i}"), text: "x".into() }]);
         }
-        assert!(t.channels.len() <= MAX_CHANNELS);
+        assert!(t.log.names().len() <= MAX_CHANNELS);
         assert!(t.text("rx").is_none(), "the oldest channel went first");
     }
 }

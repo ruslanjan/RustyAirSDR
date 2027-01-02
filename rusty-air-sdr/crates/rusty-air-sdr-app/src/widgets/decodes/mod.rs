@@ -12,8 +12,8 @@ use crate::format::{iso_utc, time_of_day_utc};
 use egui::{Align2, Color32, FontId, Rect, Sense, TextStyle, Ui, pos2, vec2};
 use crate::widgets::empty::Empty;
 use crate::widgets::phone_bar::is_touch;
-use rusty_air_sdr_core::{Decode, ModeId};
-use std::collections::{HashMap, VecDeque};
+use rusty_air_sdr_core::ModeId;
+use std::collections::VecDeque;
 
 mod colors;
 mod export;
@@ -22,201 +22,13 @@ mod tests;
 
 pub use colors::{group_color, mode_color};
 
-/// Rows the table keeps by default (Settings > Decoding sets it).
-pub const MAX_ROWS: usize = 50_000;
-
-/// The choices of the row limit. A row takes roughly 1 kB of memory.
-pub const ROW_CHOICES: [usize; 4] = [5_000, 50_000, 200_000, 1_000_000];
-
-/// One row of the table. `id` stays the same while the row lives, so the
-/// selection survives rows dropping off the front.
-#[derive(Debug, Clone)]
-pub struct DecodeRow {
-    pub id: u64,
-    pub decode: Decode,
-    pub time: String,
-    /// The mode the receiver was in when the decode came: a decode of another mode belongs to it too (the second
-    /// mode, Monitor all, a mode that runs several receivers).
-    pub heard_in: ModeId,
-    /// Lower-case text that the filter searches.
-    search: String,
-}
-
-#[derive(Debug)]
-pub struct DecodeLog {
-    rows: VecDeque<DecodeRow>,
-    cap: usize,
-    next_id: u64,
-    /// Rows dropped because the log was full.
-    pub dropped: u64,
-    /// Rows per `heard_in`.
-    counts: HashMap<&'static str, usize>,
-}
-
-impl DecodeLog {
-    pub fn new(cap: usize) -> Self {
-        DecodeLog {
-            rows: VecDeque::new(),
-            cap: cap.max(1),
-            next_id: 1,
-            dropped: 0,
-            counts: HashMap::new(),
-        }
-    }
-
-    pub fn cap(&self) -> usize {
-        self.cap
-    }
-
-    /// A new row limit; the oldest rows go when there are more.
-    pub fn set_cap(&mut self, cap: usize) {
-        self.cap = cap.max(1);
-        if self.rows.len() > self.cap {
-            let extra = self.rows.len() - self.cap;
-            (0..extra).for_each(|_| self.pop());
-        }
-    }
-
-    /// The oldest row goes.
-    fn pop(&mut self) {
-        if let Some(r) = self.rows.pop_front() {
-            self.dropped += 1;
-            if let Some(n) = self.counts.get_mut(r.heard_in.0) {
-                *n -= 1;
-            }
-        }
-    }
-
-    /// The rows that came while the receiver was in `mode`.
-    pub fn count_in(&self, mode: ModeId) -> usize {
-        self.counts.get(mode.0).copied().unwrap_or(0)
-    }
-
-    #[cfg(test)]
-    pub fn push(&mut self, decode: Decode) {
-        let mode = decode.mode;
-        self.push_in(decode, mode);
-    }
-
-    /// Add a decode that came while the receiver was in `heard_in`.
-    pub fn push_in(&mut self, decode: Decode, heard_in: ModeId) {
-        if self.rows.len() >= self.cap {
-            self.pop();
-        }
-        *self.counts.entry(heard_in.0).or_default() += 1;
-        let mut search = format!(
-            "{} {}",
-            rusty_air_sdr_modes::registry::name(decode.mode),
-            decode.summary
-        );
-        for (k, v) in &decode.fields {
-            search.push(' ');
-            search.push_str(k);
-            search.push('=');
-            search.push_str(v);
-        }
-        let row = DecodeRow {
-            id: self.next_id,
-            time: time_of_day_utc(decode.time),
-            heard_in,
-            search: search.to_lowercase(),
-            decode,
-        };
-        self.next_id += 1;
-        self.rows.push_back(row);
-    }
-
-    #[cfg(test)]
-    pub fn extend(&mut self, decodes: impl IntoIterator<Item = Decode>) {
-        for d in decodes {
-            self.push(d);
-        }
-    }
-
-    pub fn clear(&mut self) {
-        self.rows.clear();
-        self.counts.clear();
-        self.dropped = 0;
-    }
-
-    fn clear_mode(&mut self, mode: ModeId) {
-        self.rows.retain(|r| r.heard_in != mode);
-        self.counts.remove(mode.0);
-    }
-
-    pub fn len(&self) -> usize {
-        self.rows.len()
-    }
-
-    #[cfg(test)]
-    pub fn row(&self, index: usize) -> Option<&DecodeRow> {
-        self.rows.get(index)
-    }
-
-    pub fn find(&self, id: u64) -> Option<&DecodeRow> {
-        // the ids grow, with gaps where the rows of a mode were cleared
-        self.rows.get(self.rows.binary_search_by_key(&id, |r| r.id).ok()?)
-    }
-
-    /// Indices of the rows that match `filter`, oldest first.
-    #[cfg(test)]
-    pub fn filtered(&self, filter: &str) -> Vec<usize> {
-        let tokens = filter_tokens(filter);
-        (0..self.rows.len())
-            .filter(|&i| matches(&self.rows[i].search, &tokens))
-            .collect()
-    }
-}
-
-/// Split a filter into lower-case words; every word must match.
-pub fn filter_tokens(filter: &str) -> Vec<String> {
-    filter.split_whitespace().map(str::to_lowercase).collect()
-}
-
-pub fn matches(search: &str, tokens: &[String]) -> bool {
-    tokens.iter().all(|t| search.contains(t.as_str()))
-}
-
-/// The ids of the rows that match a filter and a mode, kept up to date one new row at
-/// a time (a full scan only when the filter changes or the log is cleared).
-#[derive(Debug, Default)]
-struct Matches {
-    filter: String,
-    mode: Option<ModeId>,
-    /// The id of the next row to look at.
-    next: u64,
-    ids: VecDeque<u64>,
-}
-
-impl Matches {
-    fn update(&mut self, log: &DecodeLog, filter: &str, mode: Option<ModeId>) {
-        // ids only grow (also over a clear): rows that left are at the front
-        if self.filter != filter || self.mode != mode {
-            self.filter = filter.to_owned();
-            self.mode = mode;
-            self.next = 0;
-            self.ids.clear();
-        }
-        let first = log.rows.front().map_or(log.next_id, |r| r.id);
-        while self.ids.front().is_some_and(|&id| id < first) {
-            self.ids.pop_front();
-        }
-        let tokens = filter_tokens(filter);
-        for r in log.rows.range(log.rows.partition_point(|r| r.id < self.next)..) {
-            if mode.is_none_or(|m| r.heard_in == m) && matches(&r.search, &tokens) {
-                self.ids.push_back(r.id);
-            }
-        }
-        self.next = log.next_id;
-    }
-}
+pub use rusty_air_sdr_decodes::{DecodeLog, DecodeRow, MAX_ROWS, ROW_CHOICES};
 
 /// The panel state: the log, the filter and the selection.
 pub struct DecodePanel {
     pub log: DecodeLog,
     pub filter: String,
     pub selected: Option<u64>,
-    cache: Matches,
     /// Last export result, shown under the buttons.
     pub message: Option<(String, bool)>,
     /// Set when the user asks to open the decode history (the app opens it).
@@ -230,10 +42,9 @@ pub struct DecodePanel {
 impl Default for DecodePanel {
     fn default() -> Self {
         DecodePanel {
-            log: DecodeLog::new(MAX_ROWS),
+            log: DecodeLog::new(MAX_ROWS, rusty_air_sdr_modes::registry::name),
             filter: String::new(),
             selected: None,
-            cache: Matches::default(),
             message: None,
             open_history: false,
             mode: None,
@@ -243,11 +54,11 @@ impl Default for DecodePanel {
 }
 
 impl DecodePanel {
-    /// The ids of the rows that the filter shows, oldest first.
+    /// Complete the search for export, even while earlier rows are still loading.
     fn visible(&mut self) -> &VecDeque<u64> {
         let mode = self.mode.filter(|_| !self.all_modes);
-        self.cache.update(&self.log, &self.filter, mode);
-        &self.cache.ids
+        self.log.search(&self.filter, mode, usize::MAX);
+        self.log.ids()
     }
 
     /// The list is that of `mode` from now on. A row of another mode does not stay open beside it.
@@ -280,8 +91,6 @@ impl DecodePanel {
             Some(m) => self.log.clear_mode(m),
             None => self.log.clear(),
         }
-        // rows may have left from the middle
-        self.cache = Matches::default();
         self.selected = None;
         self.message = None;
     }
@@ -309,7 +118,7 @@ impl DecodePanel {
             }
             ui.add_enabled_ui(rows > 0, |ui| {
                 ui.menu_button("Export…", |ui| {
-                    ui.weak("The rows shown, as JSON lines");
+                    ui.weak("All matching rows, as JSON lines");
                     for (text, raw) in [("Decodes", false), ("Decodes with their raw bytes (hex)", true)] {
                         if ui.button(text).clicked() {
                             ui.close();
@@ -354,10 +163,21 @@ impl DecodePanel {
         let (selected, modes) = (self.selected, self.all_modes);
         let mut clicked = None;
         {
-            self.visible();
-            let (log, ids) = (&self.log, &self.cache.ids);
+            let mode = self.mode.filter(|_| !self.all_modes);
+            // Leave room for live arrivals during a search (1,000 per frame).
+            let budget = if self.filter.is_empty() { 32_768 } else { 2048 };
+            let pending = self.log.search(&self.filter, mode, budget);
+            if pending {
+                ui.ctx().request_repaint();
+            }
             ui.allocate_ui(vec2(ui.available_width(), table_h), |ui| {
-                table(ui, log, ids, modes, selected, &mut clicked)
+                if pending {
+                    ui.weak("Searching older messages…");
+                    if self.log.ids().is_empty() {
+                        return;
+                    }
+                }
+                table(ui, &self.log, self.log.ids(), modes, selected, &mut clicked)
             });
         }
         if let Some(id) = clicked {
@@ -429,9 +249,10 @@ fn table(ui: &mut Ui, log: &DecodeLog, idx: &VecDeque<u64>, modes: bool, selecte
             } else if k % 2 == 1 {
                 p.rect_filled(rect, 0.0, ui.visuals().faint_bg_color);
             }
-            let mode = rusty_air_sdr_modes::registry::name(row.decode.mode);
+            let mode = row.mode_name;
             // without the hundredths, which the details show
-            let time = row.time.split('.').next().unwrap_or(&row.time);
+            let stamp = time_of_day_utc(row.decode.time);
+            let time = stamp.split('.').next().unwrap_or(&stamp);
             let (first, second) = if two { rect.split_top_bottom_at_fraction(0.5) } else { (rect, rect) };
             // on two lines a long message goes on in the second one, beside the time
             let fits = if two { ((rect.width() - 8.0) / char_w) as usize } else { usize::MAX };
@@ -456,6 +277,9 @@ fn table(ui: &mut Ui, log: &DecodeLog, idx: &VecDeque<u64>, modes: bool, selecte
 /// The start of `t` that fits in `columns`, cut at a space when there is one, and the rest. A Chinese, Japanese or
 /// Korean sign takes two columns.
 fn split_line(t: &str, columns: usize) -> (&str, &str) {
+    if columns == usize::MAX {
+        return (t, "");
+    }
     let mut used = 0;
     let cut = t.char_indices().find(|(_, c)| {
         used += if *c >= '\u{1100}' { 2 } else { 1 };

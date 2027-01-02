@@ -60,7 +60,7 @@ impl DecodePanel {
             return;
         };
         self.visible();
-        let (log, ids) = (&self.log, &self.cache.ids);
+        let (log, ids) = (&self.log, self.log.ids());
         let result = std::fs::File::create(&path).and_then(|f| {
             let mut w = std::io::BufWriter::new(f);
             let n = write_json_lines(

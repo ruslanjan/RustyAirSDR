@@ -113,7 +113,7 @@ fn a_tab_holds_only_its_mode() {
     in_mode(&mut h, "ais");
     let app = &mut h.state_mut().0;
     app.decodes.log.push(Decode::new(ModeId("ais"), "ship one"));
-    app.text.push(vec![TextOut { channel: "rx".into(), text: "old".into() }]);
+    app.text.push(&[TextOut { channel: "rx".into(), text: "old".into() }]);
     h.run();
     assert!(has(&h, "Decodes (1)"));
     // another mode: its list is empty and says why; the switch shows the rows of before

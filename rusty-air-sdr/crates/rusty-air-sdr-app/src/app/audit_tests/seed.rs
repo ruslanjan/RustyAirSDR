@@ -37,7 +37,7 @@ pub(super) fn fill(app: &mut RustyAirSdrApp) {
     let d = decodes();
     app.calls.push(&d);
     app.decodes.log.extend(d);
-    app.text.push(vec![
+    app.text.push(&[
         TextOut { channel: "rx".into(), text: "CQ CQ DE TEST\n".into() },
         TextOut { channel: "page 100".into(), text: "seeded page\n".into() },
     ]);

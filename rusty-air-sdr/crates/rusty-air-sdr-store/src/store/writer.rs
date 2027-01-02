@@ -197,7 +197,9 @@ impl HistoryStore {
 
 impl Drop for HistoryStore {
     fn drop(&mut self) {
-        let _ = self.tx.send_timeout(Msg::Stop, Duration::from_secs(2));
+        // A full queue can outlast any timeout. Losing Stop leaves join
+        // waiting forever because the store still owns a live sender.
+        let _ = self.tx.send(Msg::Stop);
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }

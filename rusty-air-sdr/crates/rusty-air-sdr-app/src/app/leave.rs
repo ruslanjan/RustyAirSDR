@@ -96,6 +96,14 @@ mod tests {
         crate::panels::iq_request::post(Some(true));
         until(&mut rx, "it records", |r| r.work().recording);
         assert_eq!(rx.work().title(), "Receiving and recording");
+        // The recorder advertises "active" before its worker receives the
+        // first sample. Exercise Stop with actual IQ in the file.
+        until(&mut rx, "first recorded samples", |_| {
+            std::fs::read_dir(&dir).unwrap().flatten().any(|entry| {
+                entry.path().extension().is_some_and(|ext| ext == "sigmf-data")
+                    && entry.path().metadata().is_ok_and(|m| m.len() > 0)
+            })
+        });
         // the Stop button of the notification
         rx.stop_all();
         assert!(!rx.work().recording, "the recording ends at once");

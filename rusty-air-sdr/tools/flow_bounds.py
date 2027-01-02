@@ -56,7 +56,7 @@ CHECKED = {
         ("stop", 0x809fce20): ("1+I", "1+J"),
         ("follow_test_signal", 0x06741585): ("SourceT+I", "SourceM+J"),
         ("sync", 0x0a28d6ee): ("SyncT+I", "SyncM+J"),
-        ("poll", 0x61f105f1): ("PollT+I", "PollM+J"),
+        ("poll", 0x1440713f): ("PollT+I", "PollM+J"),
         ("follow_amp", 0x72d1ab37): ("1", "1"),
         ("keep_channel_in_band", 0xbb96da72): ("1+G", "1"),
         ("recenter_for_rate", 0x6a6db83b): ("1", "1"),

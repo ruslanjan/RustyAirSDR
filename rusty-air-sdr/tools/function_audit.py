@@ -14,6 +14,11 @@ from worker_bounds import CHECKED as WORKER_CHECKED
 from dsp_bounds import CHECKED as DSP_CHECKED
 from core_bounds import CHECKED as CORE_CHECKED
 from engine_bounds import CHECKED as ENGINE_CHECKED
+from decode_bounds import CHECKED as DECODE_CHECKED
+from library_bounds import CHECKED as LIBRARY_CHECKED
+from modes_bounds import CHECKED as MODES_CHECKED
+from store_bounds import CHECKED as STORE_CHECKED
+from source_bounds import CHECKED as SOURCE_CHECKED
 from audio_bounds import CHECKED as AUDIO_CHECKED
 from wide_bounds import CHECKED as WIDE_CHECKED
 from display_bounds import CHECKED as DISPLAY_CHECKED
@@ -25,6 +30,11 @@ MANUAL = {path: (doc, entries)
                               (WORKER_CHECKED, "services.md"),
                               (CORE_CHECKED, "core-bounds.md"),
                               (ENGINE_CHECKED, "engine-bounds.md"),
+                              (DECODE_CHECKED, "decode-bounds.md"),
+                              (LIBRARY_CHECKED, "library-bounds.md"),
+                              (MODES_CHECKED, "modes-bounds.md"),
+                              (STORE_CHECKED, "store-bounds.md"),
+                              (SOURCE_CHECKED, "source-bounds.md"),
                               (AUDIO_CHECKED, "audio-bounds.md"),
                               (WIDE_CHECKED, "wide-bounds.md"),
                               (DISPLAY_CHECKED, "display-bounds.md"),
@@ -363,18 +373,21 @@ def package_rows(prefix, root, doc):
 
 
 def display_path(path):
+    if path.startswith("crates/rusty-air-sdr-app/src/panels/audio/rec_library/"):
+        return True
     prefix = "crates/rusty-air-sdr-app/src/widgets/"
     if not path.startswith(prefix):
         return False
     widget = path.removeprefix(prefix)
-    return (widget.startswith(("spectrum", "waterfall")) or
+    return (widget.startswith(("spectrum", "waterfall", "decodes/")) or
             widget in {"view.rs", "auto_levels.rs", "band_edges.rs"})
 
 
 def audit(out, coverage=None, check=False):
-    required = {"analysis", "audio", "calls", "core", "dsp", "engine", "fec", "../rust/rusty_air_sdr_tetra", "ipc", "reports", "updates", "wide"}
+    required = {"analysis", "audio", "calls", "core", "dsp", "engine", "fec", "../rust/rusty_air_sdr_tetra", "ipc", "modes", "reports", "source", "store", "decodes", "updates", "wide"}
     gaps = set()
-    missing = set(DISPLAY_CHECKED) | set(FLOW_CHECKED)
+    tracked = set(FLOW_CHECKED) | set(LIBRARY_CHECKED) | {k for k in DECODE_CHECKED if k.startswith("app/")}
+    missing = set(DISPLAY_CHECKED) | tracked
     if coverage:
         coverage.write("package\tproduction_candidates\tmanual\tprimitive_rule\topen\tdeclarations\ttests\n")
     counts, categories = Counter(), Counter()
@@ -386,7 +399,7 @@ def audit(out, coverage=None, check=False):
         local = Counter()
         for item in package_rows(prefix, root, doc):
             key = item[0].removeprefix("crates/rusty-air-sdr-")
-            if item[5] != "test" and (display_path(item[0]) or key in FLOW_CHECKED):
+            if item[5] != "test" and (display_path(item[0]) or key in tracked):
                 if item[9] == "manual-local":
                     missing.discard(key)
                 elif item[9] != "declaration":
@@ -421,7 +434,7 @@ if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, help="write detailed TSV, preferably outside the checkout")
     parser.add_argument("--coverage", type=Path, help="write per-package coverage as TSV")
-    parser.add_argument("--check", action="store_true", help="require manual bounds in reviewed packages, app flow and display modules")
+    parser.add_argument("--check", action="store_true", help="require manual bounds in reviewed packages, app flow, recording library and display modules")
     args = parser.parse_args()
     from contextlib import ExitStack
     with ExitStack() as files:

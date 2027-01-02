@@ -33,6 +33,8 @@ mod scan;
 
 #[path = "mobile_switch_tests.rs"]
 mod switch_tests;
+#[path = "mobile_decode_tests.rs"]
+mod decode_tests;
 #[path = "mobile_list_tests.rs"]
 mod list_tests;
 #[path = "mobile_width_tests.rs"]

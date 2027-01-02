@@ -7,89 +7,12 @@
 //! reads only names and headers, never the samples; it deletes nothing.
 
 use super::*;
-use rusty_air_sdr_source::{FileOptions, probe};
 use std::sync::Mutex;
 
+mod catalog;
+use catalog::{Catalog, RecRow, list_recordings};
+
 pub(super) const LIBRARY_PANEL: &str = "rec_library";
-
-/// Most files the list shows (the newest first).
-const MAX_ROWS: usize = 500;
-
-#[derive(Debug, Clone, PartialEq)]
-pub(super) struct RecRow {
-    pub name: String,
-    pub path: PathBuf,
-    pub modified: i64,
-    /// False: an audio file (it cannot be a source).
-    pub iq: bool,
-    pub seconds: f64,
-    pub rate: f64,
-    pub center: f64,
-    /// The mode id of the file name ("rusty_air_sdr_<mode>_..."), or empty.
-    pub mode: String,
-}
-
-/// The mode id that a RustyAirSDR file name holds.
-pub(super) fn mode_of(name: &str) -> String {
-    let rest = name.strip_prefix("rusty_air_sdr_audio_").or_else(|| name.strip_prefix("rusty_air_sdr_")).unwrap_or("");
-    rest.split('_').next().filter(|m| !m.is_empty() && !m.contains('.')).unwrap_or("").to_owned()
-}
-
-fn row_of(path: &Path) -> Option<RecRow> {
-    let name = path.file_name()?.to_str()?.to_owned();
-    let lower = name.to_ascii_lowercase();
-    let ext = lower.rsplit('.').next().unwrap_or("");
-    let md = std::fs::metadata(path).ok()?;
-    let modified = md.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() as i64);
-    let mut r = RecRow { mode: mode_of(&name), name, path: path.to_path_buf(), modified, iq: false, seconds: 0.0, rate: 0.0, center: 0.0 };
-    let audio = crate::filedlg::is_audio_recording(&lower);
-    match ext {
-        "mp3" => {
-            r.seconds = md.len() as f64 * 8.0 / (f64::from(rusty_air_sdr_audio::MP3_KBPS) * 1000.0);
-        }
-        "wav" if audio => {
-            if let Ok(h) = rusty_air_sdr_audio::wav::wav_info(path) {
-                r.seconds = h.seconds();
-                r.rate = f64::from(h.rate);
-            }
-        }
-        // the data file of a SigMF pair: listed by its .sigmf-meta (alone when that is missing or empty)
-        _ if ext != "sigmf-meta" && rusty_air_sdr_source::sigmf::has_meta(path) => return None,
-        _ if ext == "wav" || ext.starts_with("sigmf-") || IqFormat::from_extension(ext).is_some() => {
-            let info = probe(path, &FileOptions::default()).ok()?;
-            r.iq = true;
-            r.rate = info.rate;
-            r.center = info.center;
-            if let Some(n) = info.total_samples().filter(|_| info.rate > 0.0) {
-                r.seconds = n as f64 / info.rate;
-            }
-        }
-        _ => return None,
-    }
-    Some(r)
-}
-
-/// The recordings of `dir`, the newest first.
-pub(super) fn list_recordings(dir: &Path) -> Vec<RecRow> {
-    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
-    let mut rows: Vec<RecRow> = rd.flatten().filter_map(|e| row_of(&e.path())).collect();
-    rows.sort_by(|a, b| b.modified.cmp(&a.modified).then_with(|| a.name.cmp(&b.name)));
-    rows.truncate(MAX_ROWS);
-    rows
-}
-
-/// Older versions listed a Rewind clip under the name of its data file until it was complete: a note that was typed
-/// then goes to the `.sigmf-meta` that the list shows, when that has none.
-fn take_old_names(rows: &[RecRow], notes: &mut std::collections::BTreeMap<String, String>) {
-    for r in rows {
-        if let Some(stem) = r.name.strip_suffix(".sigmf-meta")
-            && notes.get(&r.name).is_none_or(|n| n.trim().is_empty())
-            && let Some(old) = notes.remove(&format!("{stem}.cs8"))
-        {
-            notes.insert(r.name.clone(), old);
-        }
-    }
-}
 
 pub(super) fn length_text(sec: f64) -> String {
     if sec <= 0.0 {
@@ -126,7 +49,7 @@ struct Act {
 pub(super) struct LibraryPanel {
     dir: Arc<Mutex<String>>,
     shown_dir: String,
-    rows: Vec<RecRow>,
+    catalog: Catalog,
     search: String,
     loaded: bool,
     /// The tags of the saved notes.
@@ -165,18 +88,21 @@ fn note_id(name: &str) -> egui::Id {
 
 impl LibraryPanel {
     pub(super) fn new(dir: Arc<Mutex<String>>) -> LibraryPanel {
-        LibraryPanel { dir, shown_dir: String::new(), rows: Vec::new(), search: String::new(), loaded: false, tags: Vec::new(), selected: None, opened: false, typing: false, notes: Default::default(), error: String::new(), seen: (0, false), closed: false, drawn: 0.0, looked: 0.0, files: (None, false) }
+        LibraryPanel { dir, shown_dir: String::new(), catalog: Catalog::default(), search: String::new(), loaded: false, tags: Vec::new(), selected: None, opened: false, typing: false, notes: Default::default(), error: String::new(), seen: (0, false), closed: false, drawn: 0.0, looked: 0.0, files: (None, false) }
     }
 
-    fn reload(&mut self) {
+    fn reload(&mut self, now: f64) {
+        self.drawn = now;
+        self.looked = now;
         self.shown_dir = self.dir.lock().map(|d| d.clone()).unwrap_or_default();
-        self.rows = list_recordings(Path::new(&self.shown_dir));
+        // Events during header reads must still trigger a subsequent refresh.
         self.seen = now_seen();
         self.files = files_now(&self.shown_dir);
+        let rows = list_recordings(Path::new(&self.shown_dir));
         self.closed = self.seen.1 && std::fs::read_dir(&self.shown_dir).is_err();
         // a file that cannot be read now would be closed to the notes until the next start
         self.notes = if self.closed { Default::default() } else { rec_notes::load(Path::new(&self.shown_dir)) };
-        take_old_names(&self.rows, &mut self.notes);
+        self.catalog.replace(rows, &mut self.notes);
         self.loaded = true;
         self.read_tags();
     }
@@ -193,8 +119,8 @@ impl LibraryPanel {
         let files = files_now(&self.shown_dir);
         if again || files != self.files {
             self.files = files;
-            self.rows = list_recordings(Path::new(&self.shown_dir));
-            take_old_names(&self.rows, &mut self.notes);
+            let rows = list_recordings(Path::new(&self.shown_dir));
+            self.catalog.replace(rows, &mut self.notes);
         }
     }
 
@@ -205,14 +131,9 @@ impl LibraryPanel {
         self.tags.dedup();
     }
 
-    fn matches(&self, r: &RecRow, words: &[String]) -> bool {
-        let lower = format!("{} {}", r.name, self.notes.get(&r.name).map_or("", String::as_str)).to_lowercase();
-        words.iter().all(|w| lower.contains(w))
-    }
-
     /// The note of a recording; `act` says when it has to be saved.
-    fn note_field(&mut self, ui: &mut Ui, r: &RecRow, width: f32, act: &mut Act) {
-        let note = self.notes.entry(r.name.clone()).or_default();
+    fn note_field(notes: &mut std::collections::BTreeMap<String, String>, ui: &mut Ui, r: &RecRow, width: f32, act: &mut Act) {
+        let note = notes.entry(r.name.clone()).or_default();
         // the file name, not the place in the list: what comes above it must not take the focus away
         let id = note_id(&r.name);
         let e = ui.add(egui::TextEdit::singleline(note).id(id).desired_width(width).hint_text("note #tag"));
@@ -221,7 +142,7 @@ impl LibraryPanel {
         act.typed |= e.changed();
     }
 
-    fn table(&mut self, ui: &mut Ui, shown: &[RecRow]) -> Act {
+    fn table(&mut self, ui: &mut Ui) -> Act {
         let mut act = Act::default();
         // a bar with its own place: the floating one lies over the last row and does not show that there is more
         ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
@@ -231,7 +152,7 @@ impl LibraryPanel {
                     ui.strong(h);
                 }
                 ui.end_row();
-                for r in shown {
+                for r in self.catalog.shown() {
                     // first, so that a narrow window does not hide them
                     ui.horizontal(|ui| {
                         if r.iq {
@@ -251,7 +172,7 @@ impl LibraryPanel {
                     ui.label(rate_text(r));
                     ui.label(center_text(r));
                     ui.label(&r.mode);
-                    self.note_field(ui, r, 160.0, &mut act);
+                    Self::note_field(&mut self.notes, ui, r, 160.0, &mut act);
                     ui.end_row();
                 }
             });
@@ -260,10 +181,10 @@ impl LibraryPanel {
     }
 
     /// The phone: two lines for each recording; a tap opens its buttons and its note below it.
-    fn phone_rows(&mut self, ui: &mut Ui, shown: &[RecRow]) -> Act {
+    fn phone_rows(&mut self, ui: &mut Ui) -> Act {
         let mut act = Act::default();
         let (mut pick, mut typing) = (None, false);
-        for r in shown {
+        for r in self.catalog.shown() {
             let on = self.selected.as_ref() == Some(&r.path);
             let date = if r.modified > 0 { format!("{} UTC", Utc::from_unix(r.modified).text()) } else { String::new() };
             let kind = if r.iq { "IQ" } else { "audio" };
@@ -287,7 +208,7 @@ impl LibraryPanel {
                     ui.weak("Audio: play it with a music app.");
                 }
             });
-            self.note_field(ui, r, ui.available_width(), &mut act);
+            Self::note_field(&mut self.notes, ui, r, ui.available_width(), &mut act);
             // the last recording: what the tap opened is not left below the screen
             if std::mem::take(&mut self.opened) {
                 ui.scroll_to_rect(egui::Rect::from_min_max(egui::pos2(row.rect.left(), top), ui.min_rect().max), None);
@@ -333,19 +254,20 @@ impl Panel for LibraryPanel {
         [1120.0, 460.0]
     }
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
+        let now = ui.input(|i| i.time);
         let dir_now = self.dir.lock().map(|d| d.clone()).unwrap_or_default();
         if !self.loaded || dir_now != self.shown_dir || self.seen != now_seen() {
-            self.reload();
+            self.reload(now);
         }
-        self.look_for_files(ui.input(|i| i.time));
+        self.look_for_files(now);
         let phone = crate::widgets::sheet::phone(ui);
         if !phone {
             ui.set_min_width(640.0);
         }
         ui.horizontal_wrapped(|ui| {
             if ui.button("Refresh").clicked() {
-                self.reload();
-                crate::notice::show(ui.ctx(), format!("{} recordings in the folder", self.rows.len()));
+                self.reload(now);
+                crate::notice::show(ui.ctx(), format!("{} recordings in the folder", self.catalog.len()));
             }
             if ui.button("Open folder").on_hover_text("Open the recordings folder in the file manager").clicked() {
                 crate::widgets::codecs::reveal(ui.ctx(), Path::new(&self.shown_dir));
@@ -363,7 +285,7 @@ impl Panel for LibraryPanel {
         if self.closed {
             return;
         }
-        if self.rows.is_empty() {
+        if self.catalog.len() == 0 {
             ui.weak(if crate::filedlg::own_files_only() {
                 "No recordings since the app was installed. Use Record IQ or Record audio."
             } else {
@@ -371,7 +293,6 @@ impl Panel for LibraryPanel {
             });
             return;
         }
-        let words: Vec<String> = self.search.to_lowercase().split_whitespace().map(str::to_owned).collect();
         if !self.tags.is_empty() {
             ui.horizontal_wrapped(|ui| {
                 ui.weak("Tags:");
@@ -385,17 +306,20 @@ impl Panel for LibraryPanel {
         if !self.error.is_empty() {
             ui.colored_label(ui.visuals().error_fg_color, &self.error);
         }
-        let shown: Vec<RecRow> = self.rows.iter().filter(|r| self.matches(r, &words)).cloned().collect();
-        if shown.is_empty() {
+        self.catalog.filter(&self.search, &self.notes);
+        if self.catalog.shown().len() == 0 {
             ui.horizontal_wrapped(|ui| {
-                ui.weak(format!("No recording matches the search. {} are hidden.", self.rows.len()));
+                ui.weak(format!("No recording matches the search. {} are hidden.", self.catalog.len()));
                 if ui.button("Clear search").clicked() {
                     self.search.clear();
                 }
             });
             return;
         }
-        let act = if phone { self.phone_rows(ui, &shown) } else { self.table(ui, &shown) };
+        let act = if phone { self.phone_rows(ui) } else { self.table(ui) };
+        if act.typed || act.save {
+            self.catalog.notes_changed();
+        }
         if act.save {
             // the start of the app is just adding the notes of the old folder to this file
             if crate::filedlg::moving().is_some() {
@@ -416,6 +340,7 @@ impl Panel for LibraryPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use catalog::{mode_of, take_old_names};
 
     #[test]
     fn the_library_lists_iq_and_audio_files() {

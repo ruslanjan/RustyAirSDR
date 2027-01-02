@@ -1,13 +1,16 @@
 # RustyAirSDR service and algorithm review
 
-**Run the desktop app normally for the lowest overhead.** The optional [local services](services.md) isolate release lookup, transponder detection and CSV generation. Run **rustyairsdr-stack.exe** with all five binaries together for managed startup and shutdown on a trusted single-user machine. These endpoints use unauthenticated loopback. Exported text can include private identifiers and notes. The default desktop app runs the same workers in process. The [call history model](../../crates/rusty-air-sdr-calls/src/lib.rs) is independent of egui. Live samples stay local to the engine. There is no change to the remote radio server's wire protocol.
+**Run the desktop app normally for the lowest overhead.** The optional [local services](services.md) isolate release lookup, transponder detection and CSV generation. Run **rustyairsdr-stack.exe** with all five binaries together for managed startup and shutdown on a trusted single-user machine. These endpoints use unauthenticated loopback. Exported text can include private identifiers and notes. The default desktop app runs the same workers in process. The [call history model](../../crates/rusty-air-sdr-calls/src/lib.rs) and [live decode and text model](../../crates/rusty-air-sdr-decodes/src/lib.rs) are independent of egui. Live samples stay local to the engine. There is no change to the remote radio server's wire protocol.
 
 ## What was examined
 
 | Review | Scope |
 |---|---|
 | [Function register](function-audit.md) and [coverage](coverage.tsv) | Manual bounds, conditional rules, unresolved dependencies and counts by package |
-| [Lag measurements](responsiveness.md) | Detector, zoom, audio batches and whole-span shutdown with test commands |
+| [Lag measurements](responsiveness.md) | Decode search, live text, recording filters, detector, zoom, audio batches and shutdown |
+| [Live decodes and text](decode-bounds.md) | Headless history, bounded incremental filter, output widgets, export and parameter handling |
+| [Recording library](library-bounds.md) | Catalog, note changes, file discovery and desktop and phone rendering |
+| [Input sources](source-bounds.md) and [storage](store-bounds.md) | File and network inputs, simulated sources, sessions, queries, background writes and shutdown |
 | [Application flow](flow-bounds.md) | Desktop, phone, engine settings synchronization and RF geometry |
 | [Engine](engine-bounds.md) and [audio](audio-bounds.md) | Source and receiver work, audio callbacks, storage, recording and queues |
 | [Spectrum display](display-bounds.md) and [whole-span receivers](wide-bounds.md) | Resolution policy, histories, classifiers, channels and automatic scanning |
@@ -16,16 +19,16 @@
 | [Call history and IPC](service-bounds.md) and [reports](reports.md) | History, routes, CSV processing, launcher and transport |
 | [Tuning and bandwidth](channel.md) | Core tuning, drag bounds, sidebands, filter settings and registry costs |
 | [Radio processing](radio.md) | Signal chain, audio, FEC, scans, channelization and bearing estimates |
-| [Receiver stages](receiver-modes.md) | 67 mode packages, two named source anchors per package, plus built-ins and registry operations |
+| [Built-in receivers](modes-bounds.md) and [ported stages](receiver-modes.md) | 67 mode packages, two named source anchors per package, plus built-ins and registry operations |
 | [TETRA call audio](tetra.md) | Voice selection, codec output, whole-span routing, replay limits and verification |
 | [Platform](platform.md) | Rendering, hardware adapters, network data paths, storage, plugins and CLI |
 | [Media](media.md) | Codecs, voice, video generation, transmit, geography, propagation and amateur radio |
 | [Protocol helpers](protocols.md) | 29 sibling packages, including four absent from the app lockfile |
 | [Service contracts and measurements](services.md) | Framing, costs, limits, deployment, smoke timings and rollback |
 
-The [package index](packages.tsv) covers all 42 main crates, 67 ported packages and 29 helper packages. The [mode index](modes.tsv) accounts for all 409 catalog IDs. There are 4,161 Rust files under package source directories, with 40,072 source lines matching function declarations. Those counts include tests and conditional code. A package link points to a review of selected algorithms within it. It does **not** certify every function, branch, generated mode, optional plugin or third-party library. The legacy C++ tree is outside the active application. A complete per-algorithm audit remains open.
+The [package index](packages.tsv) covers all 43 main crates, 67 ported packages and 29 helper packages. The [mode index](modes.tsv) accounts for all 409 catalog IDs. There are 4,167 Rust files under package source directories, with 40,102 source lines matching function declarations. Those counts include tests and conditional code. A package link points to a review of selected algorithms within it. It does **not** certify every function, branch, generated mode, optional plugin or third-party library. The legacy C++ tree is outside the active application. A complete per-algorithm audit remains open.
 
-The token-based register finds 40,093 sites, including multiple declarations on one line. Of 32,363 production candidates, 255 are declarations without a body. The remaining 32,108 comprise 1,774 individually reviewed bodies, 189 conditional primitive cases and 30,145 open bodies. Reviews of algorithm families above can cover a subset of paths through those open bodies. Test code accounts for another 7,730 sites.
+The token-based register finds 40,123 sites, including multiple declarations on one line. Of 32,381 production candidates, 255 are declarations without a body. The remaining 32,126 comprise 2,978 individually reviewed bodies, 189 conditional primitive cases and 28,959 open bodies. Reviews of algorithm families above can cover a subset of paths through those open bodies. Test code accounts for another 7,742 sites.
 
 Here **Big O** bounds work per operation. **Big M** means an asymptotic bound on peak live memory, also expressed using O notation. Each section defines its own input dimensions. Variable names are local to the table. Bounds count fixed-size elements unless bytes are specified. Include the maximum simultaneous capacity of buffers and queues when sizing a deployment. Constant-time operations on fixed-width fields can still have large constants. Bounds alone cannot diagnose the observed lag.
 
@@ -59,6 +62,10 @@ Weights for these changes reflect the reported lag and the need for independent 
 | Wait for the whole-span stop request to enter a busy queue | 4 | 5 | 4 | 4 | 4.20 | Normal commands remain nonblocking. Shutdown waits for the worker to make progress. |
 | Synchronize active engine settings and compare the current parameter map by reference | 5 | 5 | 4 | 4 | 4.55 | Unchanged frames avoid a deep copy of every saved mode. Changed parameters still require an owned update. |
 | Separate RF view calculations, startup options and identifier tap handling | 3 | 4 | 5 | 5 | 4.10 | Keeps command-line, sample geometry and worker plumbing outside the rendering methods. No IPC or extra runtime buffers. |
+| Move live decode history to a headless crate and scan newest rows first | 5 | 4 | 5 | 4 | 4.60 | Less work per arrival. A first text search builds keys on demand and older results arrive over multiple repaints. |
+| Retain a sliding UTF-8 text window and move text to panels | 5 | 4 | 5 | 4 | 4.60 | Bounds repeated scans and avoids a copy per message. Holds up to 64 KiB of expired text per channel before compaction. |
+| Cache recording matches and probe candidates newest first | 4 | 4 | 4 | 4 | 4.00 | Removes repeated row clones. The directory scan and note loading can still block. |
+| Deliver the history stop request before joining | 4 | 5 | 4 | 4 | 4.20 | Avoids losing Stop during a slow write. Still waits for the writer to progress. |
 | Split the live DSP chain into network services per stage, deferred | 1 | 1 | 5 | 1 | 2.00 | Adds queue jitter and copies at every stage. At 1.475 MS/s each f32 complex stream alone is 11.8 MB/s. No measured benefit to justify deployment. |
 
 ## Independent review
@@ -84,6 +91,11 @@ Weights for these changes reflect the reported lag and the need for independent 
 | Display costs | waterfall_bounds | display_supervisor | Checked whole-band and finer history storage and per-frame costs. |
 | Whole-span costs | wide_bounds | wide_supervisor | Reviewed automatic identification, dispatch and worker shutdown. |
 | Application flow | app_flow | app_flow_supervisor | Investigated per-frame settings clones and checked dispatch and geometry. |
+| Live output model | integration | decode_supervisor | Verified search state, 32-bit ID gaps, text retention and 62 cost entries. |
+| Recording library | recordings | recordings_supervisor | Checked directory timestamps, filter invalidation, row ordering and 30 costs. |
+| Source costs | source_costs | source_supervisor | Checked 249 bodies, callback work and stalls on input changes. |
+| Storage costs | store_costs | store_supervisor | Checked 403 bodies, the full-queue shutdown case and storage waits. |
+| Built-in receivers | modes_costs | modes_supervisor | Checked registry and built-in receiver work, including multiple passes over retained messages and signals. |
 
 **Standards review.** The receiver supervisor reviewed changes against the repository rules and UI guidance. Analysis and updates expose attribution through help. The transponder action explains disabled state, keeps errors local and uses a compact phone result. Service startup parsing is shared. A Windows phone test scrolls to the plugin checkbox before clicking it.
 
@@ -105,6 +117,7 @@ python -B tools/cost_dashboard.py ../../RustyAirSDR-functions.tsv ../../RustyAir
 Default checks the catalog and package index. Optional symbol output lists file, line and function name. Use --write to update the package index. The final two commands rebuild function coverage and a self-contained, searchable HTML report. Select the document beside a bound for the definitions and assumptions behind it. Columns count lines containing selected ordering, container movement, buffer growth and blocking calls. These are search aids. The lexical scan does not follow calls, expand macros, resolve traits, distinguish test configuration or infer runtime costs. Identical counts can conceal behavior changes. Check diffs alongside the index.
 
 ```text
+cargo test --locked -p rusty-air-sdr-decodes -p rusty-air-sdr-source -p rusty-air-sdr-store --lib
 cargo test --locked -p rusty-air-sdr-core -p rusty-air-sdr-calls -p rusty-air-sdr-reports -p rusty-air-sdr-analysis -p rusty-air-sdr-ipc -p rusty-air-sdr-updates
 cargo test --locked -p rusty-air-sdr-modes -p rusty-air-sdr-sdr --lib -- channel_width:: channel_edges:: spyserver::
 cargo test --locked -p rusty-air-sdr-tools --no-default-features --lib -- df::position

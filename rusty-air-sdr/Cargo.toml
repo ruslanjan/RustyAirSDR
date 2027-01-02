@@ -11,6 +11,7 @@ license = "GPL-3.0-or-later"
 authors = ["OnAir contributors"]
 
 [workspace.dependencies]
+rusty-air-sdr-decodes = { path = "crates/rusty-air-sdr-decodes" }
 rusty-air-sdr-calls = { path = "crates/rusty-air-sdr-calls" }
 rusty-air-sdr-reports = { path = "crates/rusty-air-sdr-reports" }
 rusty-air-sdr-ipc = { path = "crates/rusty-air-sdr-ipc" }

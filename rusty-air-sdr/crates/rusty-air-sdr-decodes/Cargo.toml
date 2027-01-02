@@ -1,0 +1,14 @@
+[package]
+name = "rusty-air-sdr-decodes"
+description = "Bounded live decode history and incremental search"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+rusty-air-sdr-core.workspace = true
+
+[lints]
+workspace = true

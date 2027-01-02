@@ -10,6 +10,7 @@ license.workspace = true
 [dependencies]
 rusty-air-sdr-calls.workspace = true
 rusty-air-sdr-reports.workspace = true
+rusty-air-sdr-decodes.workspace = true
 rusty-air-sdr-core.workspace = true
 rusty-air-sdr-engine.workspace = true
 rusty-air-sdr-modes.workspace = true

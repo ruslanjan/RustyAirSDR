@@ -413,13 +413,11 @@ impl RustyAirSdrApp {
             let d = self.engine.take_decodes(max_d);
             let t = self.engine.take_text(max_t);
             self.frame_decodes.clear();
-            self.frame_text.clear();
             if !self.panels.is_empty() {
                 self.frame_decodes.extend_from_slice(&d);
-                self.frame_text.extend_from_slice(&t);
             }
             // at a change of mode, what came in the old one (also from its second receiver) stays with it
-            let (before, d): (Vec<_>, Vec<_>) = d.into_iter().partition(|d| switched && d.mode != mode);
+            let (before, d): (Vec<_>, Vec<_>) = if switched { d.into_iter().partition(|d| d.mode != mode) } else { (Vec::new(), d) };
             self.calls.push(&before);
             // a stop, another mode or another frequency: the calls of before are over
             self.calls.take(&d, self.snap.running, self.snap.mode, self.snap.center + self.snap.offset);
@@ -443,8 +441,9 @@ impl RustyAirSdrApp {
             if switched {
                 self.text.clear();
             } else {
-                self.text.push(t);
+                self.text.push(&t);
             }
+            self.frame_text = if self.panels.is_empty() { Vec::new() } else { t };
         } else if had_engine {
             // the engine failed just now: show it as stopped
             self.snap = Arc::new(Snapshot::default());

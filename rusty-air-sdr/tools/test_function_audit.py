@@ -104,12 +104,23 @@ class AuditTests(unittest.TestCase):
         self.assertEqual(parse(src, path)[0]["status"], "manual-local")
         self.assertEqual(parse(src.replace("row_index", "other"), path)[0]["status"], "open")
 
+    def test_duplicate_method_names_have_independent_costs(self):
+        path = "crates/rusty-air-sdr-decodes/src/text.rs"
+        src = (Path(__file__).resolve().parents[1] / path).read_text(encoding="utf8")
+        def text_methods(source):
+            return [r["status"] for r in parse(source, path) if r["name"] == "text"]
+        self.assertEqual(text_methods(src), ["manual-local", "manual-local"])
+        changed = src.replace("&self.data[self.start..]", "&self.data[..]")
+        self.assertEqual(text_methods(changed), ["open", "manual-local"])
+
     def test_display_review_scope(self):
         from function_audit import display_path
         root = "crates/rusty-air-sdr-app/src/widgets/"
         for suffix in ["waterfall.rs", "spectrum/axis.rs", "spectrum_avg.rs",
                        "waterfall/columns.rs", "view.rs", "auto_levels.rs", "band_edges.rs"]:
             self.assertTrue(display_path(root + suffix))
+        self.assertTrue(display_path(root + "decodes/another.rs"))
+        self.assertTrue(display_path("crates/rusty-air-sdr-app/src/panels/audio/rec_library/another.rs"))
         self.assertFalse(display_path(root + "calls/view.rs"))
         self.assertFalse(display_path("crates/rusty-air-sdr-dsp/src/spectrum.rs"))
 

@@ -19,6 +19,9 @@ of this folder means `legacy/core/src/x.cpp`.
 
 ![The DMR test signal: spectrum, waterfall and the call list](docs/screenshot-dmr.png)
 
+[Local services](docs/complexity/services.md) explains how to run the optional analysis and release processes.
+The [algorithm review](docs/complexity/README.md) maps time and memory costs, coverage and deployment tradeoffs.
+
 ## Build and run
 
 Rust 1.95 or later. On Linux you also need the ALSA, xkbcommon and GL development packages (`libasound2-dev libxkbcommon-dev libgl-dev` on Debian / Ubuntu).

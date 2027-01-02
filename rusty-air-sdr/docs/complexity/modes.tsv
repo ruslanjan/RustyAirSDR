@@ -1,0 +1,69 @@
+owner	output_catalog_ids
+airband	airband vor ils ndb selcal tones dme eloran
+atsc	atsc
+atsc3	atsc_3_0
+atv	analog_tv fpv_video_analog mac muse
+bgan	inmarsat_bgan
+cell	lbj ebicab umts gsmr nr lte nbiot
+chanvoice	cb_radio frs_gmrs pmr446_analog mdc_1200 wireless_mic_finder kenwood_fleetsync ham_fm_repeaters hfgcs_hf_voice nxdn dpmr_pmr446 edacs_trunking motorola_type_ii tetrapol p25_phase_2
+cishf	cis_bee cis_14 cis_12_ms5 cis_36_mfsk cis_ofdm_hdr cis_128 cis_3000 stanag_4481_fsk
+cmmb	cmmb
+cubesat	cubesat_telemetry ax100_mode_5 ax100_mode_6 usp ngham u482c beesat_mobitex
+cw	cw psk31 js8call sitor fsq ros_hf mt63 ardop cp16
+dab	dab
+dect	dect_cordless_phones
+dgps	dgps_beacon sbas
+dji	pilotaware_p3i flarm drone_remote_id dji_drones
+dmr	dmr digital_voice_auto tetra p25
+drm	drm
+dtmb	dtmb
+dvbc	dvb_c dvb_c2
+dvbs	dvbs dvbnip satbeacon
+dvbsh	dvb_sh
+dvbt	dvb tv_auto
+fldigi	rtty olivia contestia mfsk thor dominoex hellschreiber sstv hamdrm freedv
+fy3	fy_3_ahrpt fy_3_mpt hrpt_ahrpt
+fygeo	fy_4_lrit fy_4a_hrit_ii_iii fy_2_s_vissr elektro_l gk_2a_lrit gk_2a_hrit
+general	simplex_fm m17 d_star yaesu_fusion cats
+globalstar	globalstar
+gnss	gnss
+halow	lorawan_all_channels wi_fi_halow_802_11ah reticulum_rnode mavlink_sik_radio frsky_rc_d8_d16 flysky_rc_afhds_2a futaba_rc_s_fhss spektrum_rc_dsm2_dsmx wfb_ng_openhd mioty dect_nr new_packet_radio_npr_70 winmor expresslrs
+hamsci	schumann_resonance_monitor whistler_and_tweek_detector radio_jove e_callisto_solar_bursts supersid_vlf riometer pulsar_folding qrss_grabber dfcw_grabber fsk441 jt6m moon_echo_eme_test aurora_es_tep_beacons iscat pi4 throb
+hdr	hd_radio cdr cquam
+hfbeacon	hf_beacons datawell_buoy_hf_link hf_waveform_id shortwave
+hfdl	hfdl ldacs aeromacs gbas_vdb marine_radar weather_radar fanet ogn_tracker eot ermes dsrc_toll its_g5 cv2x uat
+hfutil	mil_std_188_110_serial stanag_4285 arq_e arq_n autospec spread g_tor efr_teleswitch piccolo_mk_vi coquelet_8 hf_ale pactor_ii pactor_iii pactor_iv
+ifkp	ifkp
+iridium	iridium inmarsat_aero inmarsat_c inmarsat_all_carriers
+isdbt	isdb_t isdb_tsb isdb_s_bs
+ism	ism_sensors sub_ghz_sensors z_wave wireless_m_bus_meters ant_sensors nfc_rfid_13_56_mhz
+kaal	kaal kaft kavb kait
+kaws	kaws kapp
+marine	navtex dsc weather_fax marine_vhf vdes atis_inland_waterways
+mesh	lorawan meshtastic meshcore lora_aprs meshcom
+modebuilder	mode_builder
+mpt1327	mpt1327_trunking ltr_trunking tetra_dmo opensky_identifier
+nrf24	nrf24 tbs_crossfire
+pactor	pactor_i link_11_clew rpr 3g_ale stanag_4539
+pager	flex multitone_paging mobitex
+plugins	plugins
+sarsat	cospas_sarsat_406_mhz argos goes_dcs meteosat_hrdcp elt_121_5_mhz voice_inversion_scrambler hf_packet_300_bd
+satmisc	zombie_satellites what_satellite_is_this uhf_satcom_skimmer thuraya_gmr_1_channels starlink_detector oneweb_detector tdrs_carriers tiangong_shenzhou_carriers tsikada_parus gonets tiantong_signalling space_station orbcomm fleet_broadcast_uhf_satcom
+sd3	geoscan lucky_7 spino erminaz goes_gvar goes_cda goes_mdl gk_2a_cdas s_band_ccsds lora_satellites goes_grb gk_2a_uhrit qo_100 psk_demodulator_experimental
+sferics	sferics_lightning lightning_position_network ionospheric_sounders radio_astronomy meteor_scatter
+sonde	radiosonde time_signals horus_balloons
+ssdv	ssdv_pictures noaa_weather_radio_same e_czas_225_khz_poland
+tdscdma	klw tdcs td_scdma_cells cdma2000_cells
+tvcore	iptv
+uplink	mode_s_uplink codar_hf_ocean_radar
+vdl2	vdl2 mode_a_c ads_l asterix vdl4 vdl3
+wb	spectrum_explorer spectrum_analyser signal_workbench
+wifi	bluetooth_le ble_tracker_detector wi_fi_networks esp_now bluetooth_classic auracast
+wsjt	ft8 ft4 ft2 wspr jt65 jt9 q65 fst4 msk144 jt4
+wxsat	noaa_apt noaa_dsb elektro_l_rdas arktika_m_rdas arktika_m_ggak noaa_hrpt noaa_gac meteor_hrpt aws_l_band msg_raw_data himawaricast geonetcast goes_hrit meteor_m_lrpt
+x40a	fmmon stl darc ammon ils_marker graves radar_pulse ssr_int gnss_jam rtk doppler_log jove_bursts beacon_prop fading dcr gsc em4100 uhf_rfid qi
+x40b	ook_pulse scada rc_ppm passband fsk_modem xpa xpa2 crowd36 fsk200_500 fsk200_1000 gw_fsk uvb76 vlf_msk mer freq_acc ptt_log input_health phase_noise ssb_test
+x40c	sinad fsk_analyser yfactor cw_keying noise_floor nfm_dev afsk_tuner tx_stability papr occ_bw glitch plnoise occupancy intermod spur_finder hop_analyser birdie burst_finder spec_kurt
+xband	jpss_hrd_npp_noaa_20 jpss_hrd_noaa_21 eos_db_aqua_aura eos_db_terra metop_x_band_dump metop_sg_ddb landsat_8_9_x_band landsat_8_9_s_band proba_s_band_dump proba_v_x_band_dump gcom_w1 gcom_c1 stereo_high_rate oceansat_2_db oceansat_3_l_band saral_l_band oceansat_3_x_band_dump saral_x_band_dump kanopus_v dmsp_rtd
+zigbee	zigbee thread whart sigfox sidewalk flipper_chat lora_raw lr_fhss wisun
+rusty-air-sdr-modes	acars adsb ais am aprs fm lsb nfm pocsag usb

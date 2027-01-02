@@ -302,43 +302,73 @@ const SPUR_MIN_TEETH: usize = 4;
 /// two found ones. Radios make such combs from their clocks; stations do
 /// not line up like that.
 fn mark_spurs(finds: &mut [Faint], n: usize) {
-    let narrow: Vec<(usize, f64)> = finds
-        .iter()
-        .enumerate()
+    // detect has merged touching boxes. Centres are therefore at least
+    // three bins apart, so each integer bin can identify at most one line.
+    let narrow: Vec<_> = finds.iter().enumerate()
         .filter(|(_, f)| f.bins() <= SPUR_MAX_BINS)
-        .map(|(k, f)| (k, (f.lo + f.hi) as f64 / 2.0))
+        .map(|(i, f)| (i, (f.lo + f.hi) as f64 / 2.0))
         .collect();
     if narrow.len() < SPUR_MIN_TEETH {
         return;
     }
-    let mut spur = vec![false; finds.len()];
-    for a in 0..narrow.len() {
-        for b in a + 1..narrow.len() {
-            let step = narrow[b].1 - narrow[a].1;
-            if step < 8.0 || step > n as f64 / 3.0 {
-                continue;
+    let mut bins = vec![usize::MAX; n];
+    for (i, &(_, c)) in narrow.iter().enumerate() {
+        bins[c as usize] = i;
+    }
+    let mut remaining = narrow.len();
+    let mut on = Vec::with_capacity(remaining);
+    for (a, &(_, base)) in narrow.iter().enumerate() {
+        for &(_, end) in &narrow[a + 1..] {
+            let distance = end - base;
+            if distance > n as f64 / 3.0 {
+                break;
             }
-            for div in [1.0, 2.0] {
-                let step = step / div;
+            for step in [distance, distance * 0.5] {
                 if step < 8.0 {
                     continue;
                 }
-                let on: Vec<usize> = narrow
-                    .iter()
-                    .filter(|(_, c)| {
-                        let k = (c - narrow[a].1) / step;
-                        (k - k.round()).abs() * step <= 1.0
-                    })
-                    .map(|&(k, _)| k)
-                    .collect();
+                on.clear();
+                // Sparse peaks can be cheaper to scan than the empty teeth.
+                if n as f64 / step > narrow.len() as f64 {
+                    for &(index, centre) in &narrow {
+                        let k = (centre - base) / step;
+                        if (k - k.round()).abs() * step <= 1.0 {
+                            on.push(index);
+                        }
+                    }
+                } else {
+                    // Visit the possible teeth, including just outside the
+                    // first and last bins. Centres and pitches are multiples
+                    // of a quarter bin. Keep the original floating point test
+                    // for a line lying exactly one bin away.
+                    let mut tooth = base - ((base + 1.0) / step).floor() * step;
+                    while tooth <= n as f64 + 1.0 {
+                        let bin = tooth as usize;
+                        for &i in &bins[bin.saturating_sub(1)..(bin + 2).min(n)] {
+                            if i != usize::MAX {
+                                let (index, centre) = narrow[i];
+                                let k = (centre - base) / step;
+                                if (k - k.round()).abs() * step <= 1.0 {
+                                    on.push(index);
+                                }
+                            }
+                        }
+                        tooth += step;
+                    }
+                }
                 if on.len() >= SPUR_MIN_TEETH {
-                    on.iter().for_each(|&k| spur[k] = true);
+                    for &index in &on {
+                        if !finds[index].spur {
+                            finds[index].spur = true;
+                            remaining -= 1;
+                        }
+                    }
+                    if remaining == 0 {
+                        return;
+                    }
                 }
             }
         }
-    }
-    for (f, s) in finds.iter_mut().zip(spur) {
-        f.spur = s;
     }
 }
 
@@ -389,5 +419,7 @@ fn median(v: &mut [f64]) -> f64 {
     *x
 }
 
+#[cfg(test)]
+mod comb_tests;
 #[cfg(test)]
 mod tests;

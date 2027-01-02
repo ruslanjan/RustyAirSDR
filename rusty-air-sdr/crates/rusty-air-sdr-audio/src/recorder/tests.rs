@@ -219,3 +219,60 @@ fn mp3_recording_makes_an_mp3_file() {
     assert_eq!(w.stats().bytes, data.len() as u64);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn full_wav_rolls_over_once_then_keeps_recording() {
+    let dir = tmp("rollover");
+    let path = dir.join("voice.wav");
+    let mut w = RecWriter::new(path.clone(), AudioRecOptions::default());
+    w.push(8000, &tone(4000, 0.5));
+    let Some(Sink::Wav(file)) = &mut w.file else { panic!("expected a WAV file") };
+    file.simulate_full();
+    w.push(8000, &tone(160, 0.5));
+    assert!(w.file.is_none());
+    assert_eq!(w.files, 1);
+    w.push(8000, &tone(4000, 0.5));
+    w.close();
+    assert!(!w.failed(), "{}", w.error);
+    assert_eq!(w.files, 2);
+    assert_eq!(read_wav(nth_path(&path, 2)).unwrap().frames(), 4000);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn recording_a_batch_matches_uneven_chunks_including_partial_frames() {
+    let dir = tmp("chunks");
+    let data = tone(16000, 0.5);
+    let record = |name: &str, size: usize| {
+        let path = dir.join(name);
+        let mut w = RecWriter::new(path.clone(), AudioRecOptions::default());
+        for chunk in data.chunks(size) {
+            w.push(8000, chunk);
+        }
+        w.close();
+        assert!(w.acc.is_empty());
+        std::fs::read(path).unwrap()
+    };
+    assert_eq!(record("batch.wav", data.len()), record("chunks.wav", 217));
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+#[ignore = "manual recorder queue timing"]
+fn time_gate_batches() {
+    for seconds in [1, 10, 30] {
+        let samples = vec![0.0; 2 * 8000 * seconds];
+        let mut us = Vec::new();
+        for _ in 0..11 {
+            let o = AudioRecOptions { gated: true, ..Default::default() };
+            let mut w = RecWriter::new(PathBuf::new(), o);
+            let start = Instant::now();
+            w.push(8000, &samples);
+            us.push(start.elapsed().as_micros());
+            assert!(w.file.is_none() && w.acc.is_empty());
+            std::hint::black_box(&w);
+        }
+        us.sort_unstable();
+        println!("silent input {seconds}s, median {} us", us[5]);
+    }
+}

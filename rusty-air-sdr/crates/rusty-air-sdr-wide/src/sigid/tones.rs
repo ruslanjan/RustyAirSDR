@@ -433,10 +433,40 @@ fn steady_sum(a: &[f64], b: &[f64]) -> bool {
         (v.iter().map(|x| (x - m).powi(2)).sum::<f64>() / n).sqrt() / m.max(1e-30)
     };
     let s: Vec<f64> = a.iter().zip(b).map(|(p, q)| p + q).collect();
-    let on: Vec<f64> = s
-        .iter()
-        .copied()
-        .filter(|&v| v > 0.3 * quantile(&s, 0.9))
-        .collect();
+    let threshold = 0.3 * quantile(&s, 0.9);
+    let on: Vec<f64> = s.iter().copied().filter(|&v| v > threshold).collect();
     on.len() as f64 >= 0.6 * s.len() as f64 && cv(&on) < 0.4 && cv(a) > 0.5 && cv(b) > 0.5
+}
+
+#[cfg(test)]
+mod steady_tests {
+    use super::*;
+
+    #[test]
+    fn only_complementary_levels_make_a_steady_pair() {
+        assert!(!steady_sum(&[], &[]));
+        let a = [0.0, 1.0, 0.0, 1.0];
+        let b = [1.0, 0.0, 1.0, 0.0];
+        assert!(steady_sum(&a, &b));
+        assert!(!steady_sum(&a, &a));
+        assert!(!steady_sum(&a, &[0.0; 4]));
+        assert!(!steady_sum(&[f64::NAN], &[1.0]));
+    }
+
+    #[test]
+    #[ignore = "manual FSK level timings"]
+    fn time_steady_sum() {
+        for n in [200, 1000, 4000] {
+            let a: Vec<_> = (0..n).map(|i| (i % 2) as f64).collect();
+            let b: Vec<_> = a.iter().map(|x| 1.0 - x).collect();
+            let mut times = Vec::new();
+            for _ in 0..11 {
+                let start = std::time::Instant::now();
+                assert!(steady_sum(std::hint::black_box(&a), &b));
+                times.push(start.elapsed().as_nanos());
+            }
+            times.sort_unstable();
+            println!("{n} windows, median {} ns", times[5]);
+        }
+    }
 }

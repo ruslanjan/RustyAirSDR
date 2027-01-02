@@ -346,7 +346,10 @@ impl Wide {
 
 impl Drop for Wide {
     fn drop(&mut self) {
-        let _ = self.ctl.try_send(Control::Shutdown);
+        // Unlike ordinary requests this one must reach a busy queue.
+        // We still own the sender while joining, so losing the message
+        // would leave the worker waiting indefinitely after it drains.
+        let _ = self.ctl.send(Control::Shutdown);
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
@@ -490,3 +493,7 @@ impl Worker {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "shutdown_tests.rs"]
+mod shutdown_tests;

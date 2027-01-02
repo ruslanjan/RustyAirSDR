@@ -301,16 +301,24 @@ impl RecWriter {
         };
         self.acc.extend_from_slice(data);
         let bs = 2 * (self.rate as usize / 50).max(1);
-        while self.acc.len() >= bs {
-            let blk: Vec<f32> = self.acc.drain(..bs).collect();
+        if self.acc.len() < bs {
+            return;
+        }
+        // Borrow each complete block in place. Compact the partial tail
+        // once per batch and reuse this allocation on the next push.
+        let mut acc = std::mem::take(&mut self.acc);
+        let used = acc.len() / bs * bs;
+        for blk in acc[..used].chunks_exact(bs) {
             self.block(blk);
         }
+        acc.drain(..used);
+        self.acc = acc;
     }
 
-    fn block(&mut self, blk: Vec<f32>) {
+    fn block(&mut self, blk: &[f32]) {
         let dur = (blk.len() / 2) as f64 / f64::from(self.rate);
         if !self.o.gated {
-            self.emit(&blk);
+            self.emit(blk);
             return;
         }
         let pow = blk
@@ -327,18 +335,18 @@ impl RecWriter {
                 }
             }
             self.closed_for = 0.0;
-            self.emit(&blk);
+            self.emit(blk);
             return;
         }
         self.closed_for += dur;
         if self.gate_open {
-            self.emit(&blk); // the hang
+            self.emit(blk); // the hang
             if self.closed_for > self.o.hang_sec {
                 self.gate_open = false;
             }
             return;
         }
-        self.pre.push_back(blk);
+        self.pre.push_back(blk.to_vec());
         while self.pre.len() as f64 * dur > self.o.pre_roll_sec {
             self.pre.pop_front();
         }
@@ -413,9 +421,9 @@ impl RecWriter {
             return;
         }
         self.frames += n;
-        // WAV ends at 4 GB: go on in a new file
+        // Leave headroom below the WAV size limit and continue in a new file.
         if f.full() {
-            self.close();
+            self.finish_file();
         }
     }
 
@@ -425,6 +433,12 @@ impl RecWriter {
             self.open();
         }
         self.flush_pend();
+        self.finish_file();
+    }
+
+    // A rollover has already written the pending audio. Never re-enter
+    // flush_pend on a full file, even when the buffer is now empty.
+    fn finish_file(&mut self) {
         if storage::LATE_ERRORS {
             self.sync_file();
         }

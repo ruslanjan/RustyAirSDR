@@ -55,6 +55,12 @@ pub struct WavWriter<W: Write + Seek = BufWriter<File>> {
 }
 
 impl WavWriter<BufWriter<File>> {
+    /// Exercise recorder rollover without allocating a multi-gigabyte file.
+    #[cfg(test)]
+    pub(crate) fn simulate_full(&mut self) {
+        self.frames = WAV_MAX_DATA / (2 * u64::from(self.channels));
+    }
+
     /// Creates (or truncates) a file; the folder is made when missing.
     pub fn create(path: impl AsRef<Path>, rate: u32, channels: u16) -> Result<Self> {
         let path = path.as_ref();

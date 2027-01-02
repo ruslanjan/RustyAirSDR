@@ -3800,6 +3800,7 @@ dependencies = [
  "rfd",
  "ron",
  "rusty-air-sdr-audio",
+ "rusty-air-sdr-calls",
  "rusty-air-sdr-codecs",
  "rusty-air-sdr-core",
  "rusty-air-sdr-dsp",
@@ -3813,6 +3814,7 @@ dependencies = [
  "rusty-air-sdr-plugin",
  "rusty-air-sdr-prop",
  "rusty-air-sdr-remote",
+ "rusty-air-sdr-reports",
  "rusty-air-sdr-rig",
  "rusty-air-sdr-scan",
  "rusty-air-sdr-sdr",
@@ -3858,6 +3860,16 @@ dependencies = [
  "log",
  "rusty-air-sdr-core",
  "rusty-air-sdr-source",
+]
+
+[[package]]
+name = "rusty-air-sdr-calls"
+version = "0.2.0"
+dependencies = [
+ "rusty-air-sdr-core",
+ "rusty-air-sdr-engine",
+ "rusty-air-sdr-modes",
+ "rusty-air-sdr-wide",
 ]
 
 [[package]]
@@ -4981,6 +4993,16 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "socket2",
+]
+
+[[package]]
+name = "rusty-air-sdr-reports"
+version = "0.2.0"
+dependencies = [
+ "rusty-air-sdr-core",
+ "rusty-air-sdr-ipc",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

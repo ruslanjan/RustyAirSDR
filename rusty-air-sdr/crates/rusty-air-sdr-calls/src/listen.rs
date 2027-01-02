@@ -4,7 +4,7 @@
 //! What the receiver plays: the call it says it plays (`audio`), and the user's Listen / Hold picks, which become the
 //! receiver's `timeslot` and `talkgroup` settings (see the module above).
 
-use super::{Call, CallsPanel, LISTEN_LINGER, SLOT_KEYS, field, get, known};
+use super::{Call, CallHistory, LISTEN_LINGER, SLOT_KEYS, field, get, known};
 use rusty_air_sdr_core::{Decode, ModeId};
 use std::time::SystemTime;
 
@@ -51,7 +51,7 @@ impl ListenCaps {
     }
 }
 
-impl CallsPanel {
+impl CallHistory {
     /// A receiver said which call it plays (`audio` "start") or that it stopped (`audio` "end"): the call of the
     /// decode's call identifier, else the newest active call on its slot.
     pub(super) fn mark_playing(&mut self, d: &Decode, start: bool) {

@@ -4,7 +4,7 @@
 //! Which decodes of a frame are of the calls before a stop or a retune, and which of the calls after it; the time that
 //! passes for a call on the air; and which grants are of one call.
 
-use super::{CHANNEL_KEYS, Call, CallsPanel, End, REJOIN, REJOIN_NO_ID, RETUNE_HZ, SLOT_KEYS, field, get, known};
+use super::{CHANNEL_KEYS, Call, CallHistory, End, REJOIN, REJOIN_NO_ID, RETUNE_HZ, SLOT_KEYS, field, get, known};
 use rusty_air_sdr_core::{Decode, ModeId};
 use std::time::{Duration, SystemTime};
 
@@ -22,7 +22,7 @@ impl Call {
     }
 }
 
-impl CallsPanel {
+impl CallHistory {
     /// The decodes of a frame, and what the receiver listens to at its end. What came at a stop, and the ends of calls
     /// that came with a new frequency (the receiver gives them before it leaves), are of the calls of before.
     pub fn take(&mut self, d: &[Decode], running: bool, mode: Option<ModeId>, tuned_hz: f64) {

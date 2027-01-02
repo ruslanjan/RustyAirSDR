@@ -158,28 +158,8 @@ fn slider_span(min: f64, max: f64) -> bool {
     min.is_finite() && max.is_finite() && max > min && max - min <= 1e6
 }
 
-/// The tables as CSV text: one block per table, the title first.
-pub fn tables_csv(tables: &[Arc<TableOut>]) -> String {
-    fn cell(t: &str) -> String {
-        if t.contains([',', '"', '\n', '\r']) { format!("\"{}\"", t.replace('"', "\"\"")) } else { t.to_owned() }
-    }
-    let mut out = String::new();
-    for t in tables {
-        if !out.is_empty() {
-            out.push('\n');
-        }
-        out.push_str(&cell(&t.title));
-        out.push('\n');
-        let row = |r: &[String]| r.iter().map(|c| cell(c)).collect::<Vec<_>>().join(",");
-        out.push_str(&row(&t.columns));
-        out.push('\n');
-        for r in &t.rows {
-            out.push_str(&row(r));
-            out.push('\n');
-        }
-    }
-    out
-}
+#[cfg(test)]
+use rusty_air_sdr_reports::tables_csv;
 
 /// One typed widget. `live`: a typed number counts when it is complete (Enter, or a click elsewhere), so that the "1" of
 /// "12" does not reach the receiver.
@@ -362,6 +342,7 @@ fn cap_front(s: &mut String, cap: usize) {
 /// The latest table of each key; one shown at a time.
 #[derive(Default)]
 pub struct TablesPanel {
+    pub(crate) export_job: super::csv_job::CsvJob,
     selected: Option<String>,
 }
 
@@ -385,7 +366,8 @@ impl TablesPanel {
                     self.selected = Some(t.key.clone());
                 }
             }
-            export = ui.button("Export…").on_hover_text("Save all the tables as a CSV file").clicked();
+            export = ui.add_enabled(!self.export_job.busy(), egui::Button::new("Export…"))
+                .on_hover_text("Save all the tables as a CSV file").on_disabled_hover_text(self.export_job.hint()).clicked();
         });
         ui.separator();
         let Some(t) = tables.iter().find(|t| t.key == sel) else {

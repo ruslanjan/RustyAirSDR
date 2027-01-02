@@ -13,22 +13,17 @@
 use rusty_air_sdr_audio::recorder::Mp3Writer;
 use rusty_air_sdr_audio::wav::{pcm16_header, to_i16};
 use rusty_air_sdr_core::AudioBlock;
-use crate::widgets::calls::desk::{Clip, Tape};
+use rusty_air_sdr_calls::desk::{Clip, Tape, LOUD, words};
 use std::sync::Arc;
 use std::collections::{HashMap, VecDeque};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// A sample above this (about -50 dBFS) is sound, not the silence of a decoder between frames.
-const LOUD: u16 = 100;
 /// Sound kept from before the call was known (its first decode comes a little after its first word), seconds.
 const PRE_ROLL_S: f64 = 1.0;
 /// The pre-roll is used only when its last sound came this recently: older sound is the end of the call before.
 const PRE_FRESH: Duration = Duration::from_millis(1000);
-/// Kept before the first and after the last loud sample, seconds.
-const LEAD_S: f64 = 0.2;
-const TAIL_S: f64 = 0.3;
 /// The most sound held of one call, and of all, in samples (16 bits each): 64 MB in all.
 const MAX_CALL: usize = 16 << 20;
 const MAX_ALL: usize = 32 << 20;
@@ -36,7 +31,7 @@ const MAX_ALL: usize = 32 << 20;
 const STREAMS_FRESH: Duration = Duration::from_millis(1000);
 
 /// The name of the receiver's one sound among the streams.
-pub(super) const MAIN: &str = "";
+pub(super) use rusty_air_sdr_calls::routes::MAIN;
 
 /// The sound of one call.
 #[derive(Default)]
@@ -219,21 +214,6 @@ impl Tapes {
     pub(super) fn save(&mut self, id: u64, path: &Path, json: &str, mp3: bool) -> std::io::Result<Done> {
         let Some(b) = self.bufs.get(&id) else { return Ok(Done::Silent) };
         save_pcm(&b.pcm, b.rate, path, json, mp3)
-    }
-}
-
-/// The sound between the first and the last word (with a lead and a tail), or nothing.
-fn words(pcm: &[i16], rate: u32) -> &[i16] {
-    let is_loud = |s: &i16| s.unsigned_abs() > LOUD;
-    let (Some(first), Some(last)) = (pcm.iter().position(is_loud), pcm.iter().rposition(is_loud)) else { return &[] };
-    let from = first.saturating_sub((LEAD_S * f64::from(rate)) as usize);
-    let to = (last + 1 + (TAIL_S * f64::from(rate)) as usize).min(pcm.len());
-    &pcm[from..to]
-}
-
-impl Clip {
-    pub(crate) fn words(&self) -> &[i16] {
-        words(&self.pcm, self.rate)
     }
 }
 

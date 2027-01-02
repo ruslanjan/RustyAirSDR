@@ -6,7 +6,7 @@
 
 use super::desk::RowAudio;
 use super::ui::{length_of, start_text, state_color};
-use super::{CallsPanel, ListenCaps, listen::Listen};
+use super::{CallsPanel, ListenCaps, Listen};
 use crate::widgets::empty::Empty;
 use egui::{Align2, Rect, Sense, TextStyle, Ui, vec2};
 

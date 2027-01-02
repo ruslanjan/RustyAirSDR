@@ -120,6 +120,7 @@ impl Protocol {
     ) -> io::Result<()> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
         println!("{}", listener.local_addr()?);
+        io::stdout().flush()?;
         for stream in listener.incoming() {
             let stream = match stream {
                 Err(e)
@@ -142,21 +143,34 @@ impl Protocol {
     }
 }
 
-/// Command-line entry point shared by the two standalone services.
+/// Command-line entry point shared by the standalone services.
 pub fn run(name: &str, serve: fn(u16) -> io::Result<()>) -> io::Result<()> {
     let mut args = std::env::args().skip(1);
     let arg = args.next();
-    let usage = format!("Usage: {name} PORT (0 selects a free loopback port)");
+    let usage = format!("Usage: {name} PORT [--managed] (0 selects a free loopback port)");
     if matches!(arg.as_deref(), Some("-h" | "--help")) {
         println!("{usage}");
+        println!("With --managed, the service exits when the launcher closes its stdin pipe.");
         println!("Based on OnAir by Kristijonas Adomaitis - https://on-air.dev");
         println!("OnAir contributors: https://github.com/adswill/OnAir/blob/main/CONTRIBUTORS.md");
         return Ok(());
     }
+    let managed = args.next();
     let port = arg
         .and_then(|s| s.parse().ok())
+        .filter(|_| matches!(managed.as_deref(), None | Some("--managed")))
         .filter(|_| args.next().is_none())
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, usage))?;
+    if managed.is_some() {
+        // Only the launcher has the write end. EOF also covers a launcher
+        // crash, including while the server is blocked in accept().
+        std::thread::Builder::new()
+            .name("service-owner".into())
+            .spawn(|| {
+                let _ = io::copy(&mut io::stdin().lock(), &mut io::sink());
+                std::process::exit(0);
+            })?;
+    }
     serve(port)
 }
 

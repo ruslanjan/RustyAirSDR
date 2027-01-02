@@ -11,7 +11,7 @@
 //! sound. A call is saved when it ends if "Record each call" is on or the user pressed Record on its row; an ended call
 //! whose sound is still held is saved when the user presses Save. Encrypted calls are never decoded, so never saved.
 //!
-//! The calls are the app's list ([`crate::widgets::calls::desk`]). An engine tap copies the sound to a worker
+//! The calls are the app's list ([`rusty_air_sdr_calls::desk`]). An engine tap copies the sound to a worker
 //! thread, which holds it and writes the files ([`super::call_file`]); this side says which call each sound belongs
 //! to and when a call is to be saved. The window never waits for the worker: what it has to say waits in a queue
 //! while the worker is busy (a slow disk), and the worker picks a free file name when it writes.
@@ -20,9 +20,9 @@
 //! receiver or the app closes, the calls on the air that are to be saved are saved with the sound they have so far.
 
 use super::call_file::{Done, MAIN, Tapes, json_str};
-use super::call_routes;
-use crate::widgets::calls::desk::{CallDesk, Tape};
-use crate::widgets::calls::{Call, End};
+use rusty_air_sdr_calls::routes as call_routes;
+use rusty_air_sdr_calls::desk::{CallDesk, Tape};
+use rusty_air_sdr_calls::{Call, End};
 use rusty_air_sdr_audio::timefmt::Utc;
 use rusty_air_sdr_core::AudioBlock;
 use rusty_air_sdr_engine::{Tap, TapCtx, TapEvent, TapMask};

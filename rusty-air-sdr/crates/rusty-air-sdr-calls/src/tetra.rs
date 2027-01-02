@@ -4,7 +4,7 @@
 //! A network can carry the same TETRA call on several frequencies, each with its
 //! own timeslot. Whole-span receivers see those copies a little out of order.
 
-use super::{CallsPanel, Decode, End, IDLE, REJOIN, RELEASE_TAIL, VOICE_MAX, get, known};
+use super::{CallHistory, Decode, End, IDLE, REJOIN, RELEASE_TAIL, VOICE_MAX, get, known};
 use std::time::Duration;
 
 /// A wide event must never claim a tuned slot or another slot's sound.
@@ -26,7 +26,7 @@ pub(super) enum Join {
     Ignore,
 }
 
-impl CallsPanel {
+impl CallHistory {
     /// Check only the most recent use of this identifier. Looking through an
     /// ended call for an older open one can attach the next speaker to a stale row.
     pub(super) fn tetra_call(&self, d: &Decode, id: &str, network: &str, to: &str, wide: Option<f64>) -> Join {

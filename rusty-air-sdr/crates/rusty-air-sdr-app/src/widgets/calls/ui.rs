@@ -4,7 +4,7 @@
 //! The Calls tab: the tool row, the list and the details pane.
 
 use super::desk::RowAudio;
-use super::{Call, CallsPanel, Listen, ListenCaps, Sort, known};
+use super::{Call, CallHistory, CallsPanel, Listen, ListenCaps, Sort, known};
 use crate::format::iso_utc;
 use crate::widgets::empty::Empty;
 use crate::widgets::phone_bar::{is_touch, small_button};
@@ -50,21 +50,26 @@ pub(super) fn state_color(ui: &Ui, c: &Call) -> Color32 {
 }
 
 impl CallsPanel {
-    fn export(&mut self) {
+    fn export(&mut self, ctx: &egui::Context) {
+        let rows = self.report_rows();
+        if rows.is_empty() {
+            self.message = Some(("No calls match these filters.".into(), false));
+            return;
+        }
         let Some(path) =
             crate::filedlg::FileDialog::new().set_title("Export the calls").set_file_name("rusty-air-sdr-calls.csv").add_filter("CSV", &["csv"]).save_file()
         else {
             return;
         };
-        let n = self.visible().len();
-        self.message = Some(match crate::filedlg::written(&path, std::fs::write(&path, self.csv())) {
-            Ok(()) => (format!("Exported {n} calls to {}", path.display()), false),
-            Err(e) => (format!("Export failed: {e}"), true),
-        });
+        self.message = self.export_job.start(ctx, path, format!("Exported {} calls", rows.len()),
+            move || rusty_air_sdr_reports::export_calls(&rows));
     }
 
     /// Show the tab. `caps`: the listen settings of the running receiver; the picks go out through `take_params`.
     pub fn ui(&mut self, ui: &mut Ui, caps: &ListenCaps, empty: &Empty) {
+        if let Some(result) = self.export_job.poll() {
+            self.message = Some(result);
+        }
         self.tick(SystemTime::now());
         self.replay_status(ui);
         if is_touch(ui) {
@@ -204,8 +209,9 @@ impl CallsPanel {
         });
         // the box has no label of its own: name it for screen readers
         sort.response.on_hover_text("Order of the calls").widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Sort"));
-        if ui.add_enabled(count > 0, egui::Button::new("Export…")).on_hover_text("Save the shown calls as CSV").clicked() {
-            self.export();
+        if ui.add_enabled(count > 0 && !self.export_job.busy(), egui::Button::new("Export…"))
+            .on_hover_text("Save the shown calls as CSV").on_disabled_hover_text(self.export_job.hint()).clicked() {
+            self.export(ui.ctx());
         }
         if ui.add_enabled(count > 0, egui::Button::new("Clear")).on_hover_text("Remove the calls shown that are not marked Keep. The calls of other modes stay.").clicked() {
             self.clear();
@@ -333,19 +339,17 @@ impl CallsPanel {
 
     pub(super) fn details(&mut self, ui: &mut Ui, id: u64, caps: &ListenCaps) {
         let held = self.held(caps);
-        let mut pick: Option<fn(&mut CallsPanel, u64, &ListenCaps)> = None;
+        let mut pick: Option<fn(&mut CallHistory, u64, &ListenCaps)> = None;
         let desk = self.desk.clone();
         let playable = self.find(id).and_then(|c| self.clip(c));
-        let Some(c) = self.find_mut(id) else {
-            return;
-        };
         egui::ScrollArea::vertical().id_salt("call-details").auto_shrink([false, false]).show(ui, |ui| {
+            let Some(c) = self.find(id) else { return };
             if caps.mode == Some(c.mode) && caps.any() && c.wide_freq_hz.is_none() {
                 ui.horizontal_wrapped(|ui| {
                     let slot_ok = caps.slot.is_some() && c.slot.parse::<u32>().is_ok();
                     let ok = slot_ok && listenable(c, caps);
                     if c.active && ui.add_enabled(ok, egui::Button::new("Listen")).on_hover_text(LISTEN_TIP).clicked() {
-                        pick = Some(CallsPanel::listen_to);
+                        pick = Some(CallHistory::listen_to);
                     }
                     let slot_held = held == Listen::Slot(c.slot.clone());
                     if ui
@@ -353,7 +357,7 @@ impl CallsPanel {
                         .on_hover_text("Play only this slot, call after call, until you press Automatic")
                         .clicked()
                     {
-                        pick = Some(CallsPanel::hold_slot);
+                        pick = Some(CallHistory::hold_slot);
                     }
                     let tg_ok = caps.group.is_some() && c.group && c.to.parse::<u32>().is_ok();
                     let tg_held = held == Listen::Group(c.to.clone());
@@ -366,7 +370,7 @@ impl CallsPanel {
                         })
                         .clicked()
                     {
-                        pick = Some(CallsPanel::hold_group);
+                        pick = Some(CallHistory::hold_group);
                     }
                 });
             }
@@ -383,7 +387,8 @@ impl CallsPanel {
                 ui.weak("No audio available for replay.");
             }
             ui.weak(format!("{} UTC  -  {}{}", start_text(c.start), length_of(c), if c.active { "  (on the air)" } else { "" }));
-            ui.checkbox(&mut c.keep, "Keep (never delete)").on_hover_text("A kept call stays when the list is full and when you press Clear");
+            let mut keep = c.keep;
+            ui.checkbox(&mut keep, "Keep (never delete)").on_hover_text("A kept call stays when the list is full and when you press Clear");
             let to = match (c.group, known(&c.to)) {
                 (true, true) => format!("TG {}", c.to),
                 (false, true) => c.to.clone(),
@@ -420,9 +425,11 @@ impl CallsPanel {
             if c.encrypted {
                 ui.colored_label(Color32::from_rgb(230, 170, 60), "Encrypted: the call is listed but never decoded.");
             }
-            ui.add(egui::TextEdit::singleline(&mut c.note).id_salt(("call-note", id)).hint_text("Note").desired_width(f32::INFINITY));
-            ui.add(egui::TextEdit::singleline(&mut c.tags).id_salt(("call-tags", id)).hint_text("Tags").desired_width(f32::INFINITY));
-            if !c.details.is_empty() {
+            let Some((saved_keep, note, tags)) = self.annotations_mut(id) else { return };
+            *saved_keep = keep;
+            ui.add(egui::TextEdit::singleline(note).id_salt(("call-note", id)).hint_text("Note").desired_width(f32::INFINITY));
+            ui.add(egui::TextEdit::singleline(tags).id_salt(("call-tags", id)).hint_text("Tags").desired_width(f32::INFINITY));
+            if let Some(c) = self.find(id) && !c.details.is_empty() {
                 egui::Grid::new(("call-fields", id)).num_columns(2).show(ui, |ui| {
                     for (k, v) in &c.details {
                         ui.weak(k);

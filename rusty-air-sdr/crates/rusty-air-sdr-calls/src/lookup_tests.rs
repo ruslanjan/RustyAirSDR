@@ -11,12 +11,12 @@ fn ended(group: u64) -> Decode {
 
 #[test]
 fn row_lookup_survives_clear_and_new_calls_after_gaps() {
-    let mut panel = CallsPanel::default();
+    let mut panel = CallHistory::default();
     assert!(panel.find(1).is_none());
     panel.push(&[ended(90), ended(20), ended(70), ended(40)]);
     panel.find_mut(2).unwrap().keep = true;
     panel.find_mut(4).unwrap().keep = true;
-    panel.clear();
+    panel.clear_matching(false);
     panel.push(&[ended(5)]);
 
     for id in [0, 1, 3, 6, u64::MAX] {
@@ -31,7 +31,7 @@ fn row_lookup_survives_clear_and_new_calls_after_gaps() {
 
 #[test]
 fn row_lookup_survives_eviction_behind_a_kept_call() {
-    let mut panel = CallsPanel::default();
+    let mut panel = CallHistory::default();
     panel.push(&[ended(1)]);
     panel.find_mut(1).unwrap().keep = true;
     let last = MAX_CALLS as u64 + 2;

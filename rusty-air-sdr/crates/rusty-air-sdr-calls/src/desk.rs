@@ -19,7 +19,7 @@ pub const HOLD: Duration = Duration::from_secs(30 * 60);
 
 /// Mono sound shared with the player only once the recorder has stopped appending.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Clip {
+pub struct Clip {
     pub rate: u32,
     pub pcm: Arc<Vec<i16>>,
 }
@@ -27,7 +27,7 @@ pub(crate) struct Clip {
 /// What the recorder has of one call.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Tape {
-    pub(crate) clip: Option<Clip>,
+    pub clip: Option<Clip>,
     /// Seconds of sound held in memory.
     pub secs: f64,
     /// The saved file and the length of its sound after trimming, in seconds.
@@ -60,7 +60,6 @@ pub struct CallDesk(Arc<Mutex<Desk>>);
 
 impl CallDesk {
     /// The same desk (a clone of it) (tests).
-    #[cfg(test)]
     pub fn same(&self, other: &CallDesk) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
@@ -154,5 +153,25 @@ impl Desk {
             return if secs > 0.0 { RowAudio::Recording } else { RowAudio::None };
         }
         if secs > 0.0 { RowAudio::Save(secs) } else { RowAudio::None }
+    }
+}
+
+/// A sample above this (about -50 dBFS) is sound, not the silence of a decoder between frames.
+pub const LOUD: u16 = 100;
+/// Kept before the first and after the last loud sample, seconds.
+const LEAD_S: f64 = 0.2;
+const TAIL_S: f64 = 0.3;
+/// The sound between the first and the last word (with a lead and a tail), or nothing.
+pub fn words(pcm: &[i16], rate: u32) -> &[i16] {
+    let is_loud = |s: &i16| s.unsigned_abs() > LOUD;
+    let (Some(first), Some(last)) = (pcm.iter().position(is_loud), pcm.iter().rposition(is_loud)) else { return &[] };
+    let from = first.saturating_sub((LEAD_S * f64::from(rate)) as usize);
+    let to = (last + 1 + (TAIL_S * f64::from(rate)) as usize).min(pcm.len());
+    &pcm[from..to]
+}
+
+impl Clip {
+    pub fn words(&self) -> &[i16] {
+        words(&self.pcm, self.rate)
     }
 }

@@ -5,14 +5,15 @@
 //! timing decisions and handles delivery. This pass borrows stream names
 //! until there is an actual change to send to the audio worker.
 
-use super::call_file::MAIN;
-use crate::widgets::calls::Call;
+/// The combined audio channel of the tuned receiver.
+pub const MAIN: &str = "";
+use crate::Call;
 use std::collections::HashMap;
 use std::time::SystemTime;
 
 /// Keep the first tuned frequency for each main call. A background call
 /// supplies its own carrier, even if start and end arrived in one frame.
-pub(super) fn changes(
+pub fn changes(
     calls: &[Call],
     previous: &HashMap<String, u64>,
     frequencies: &mut HashMap<u64, f64>,
@@ -67,13 +68,13 @@ pub(super) fn changes(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::widgets::calls::CallsPanel;
+    use crate::CallHistory;
     use rusty_air_sdr_core::{Decode, ModeId};
     use std::time::Duration;
 
     #[test]
     fn main_and_slot_owners_change_only_when_their_calls_change() {
-        let mut panel = CallsPanel::default();
+        let mut panel = CallHistory::default();
         for (id, slot) in [(1, 1), (2, 2), (3, 1)] {
             let mut d = Decode::new(ModeId("dmr"), "voice")
                 .field("call_id", id)

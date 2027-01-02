@@ -9,6 +9,7 @@ pub mod auto_levels;
 pub mod band_edges;
 pub mod band_scan;
 pub mod calls;
+pub(crate) mod csv_job;
 pub mod receiver;
 pub mod rx_state;
 pub mod cleanup_popup;

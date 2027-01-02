@@ -2,12 +2,12 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 use super::*;
-use crate::widgets::calls::CallsPanel;
+use crate::CallHistory;
 use rusty_air_sdr_core::{Decode, ModeId};
 use std::time::Instant;
 
-fn history(n: usize) -> CallsPanel {
-    let mut panel = CallsPanel::with_desk(CallDesk::default());
+fn history(n: usize) -> CallHistory {
+    let mut panel = CallHistory::with_desk(CallDesk::default());
     for id in 1..=n {
         panel.push(&[Decode::new(ModeId("tetra"), "call")
             .field("call_id", id)
@@ -46,7 +46,7 @@ fn stable_and_shifted_rows_reuse_owned_fields_and_publish_edits() {
     panel.find_mut(3).unwrap().keep = true;
     panel.publish(now);
     let kept = desk.lock().calls[2].details.as_ptr();
-    panel.clear();
+    panel.clear_matching(false);
     panel.publish(now);
     let d = desk.lock();
     assert_eq!(d.calls.len(), 1);
@@ -82,7 +82,7 @@ fn publication_tracks_tape_lifetime_and_clock_changes_without_new_events() {
     assert_eq!(ids(), [1, 5]);
     panel.publish(now - Duration::from_secs(2));
     assert_eq!(ids(), [1, 2, 3, 4, 5, 6]);
-    panel.clear();
+    panel.clear_matching(false);
     panel.publish(now);
     assert!(ids().is_empty());
 }
@@ -129,7 +129,7 @@ fn time_call_history() {
             baseline.lock().calls,
             panel.desk.as_ref().unwrap().lock().calls
         );
-        let ids = panel.visible();
+        let ids = panel.visible_ids(false);
         let scan = measure(|| {
             for &id in &ids {
                 black_box(panel.calls().find(|c| c.id == id));

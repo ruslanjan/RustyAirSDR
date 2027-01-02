@@ -9,7 +9,6 @@ use crate::widgets::rx_state::RxState;
 use super::RustyAirSdrApp;
 use crate::widgets::band_scan::{self, Action, Input, UiAction};
 use crate::widgets::images::finished;
-use crate::widgets::outputs::tables_csv;
 use crate::widgets::receiver::{self, ReceiverCtx};
 use rusty_air_sdr_core::TableOut;
 use rusty_air_sdr_core::quality::QUALITY_KEY;
@@ -102,7 +101,7 @@ impl RustyAirSdrApp {
     }
 
     /// Save the tables (CSV) to a file.
-    fn save_tables(&mut self) {
+    fn save_tables(&mut self, ctx: &egui::Context) {
         let tables: Vec<Arc<TableOut>> = self.snap.tables.iter().filter(|t| t.key != QUALITY_KEY).cloned().collect();
         let Some(path) = crate::filedlg::FileDialog::new()
             .set_title("Save the tables")
@@ -112,10 +111,8 @@ impl RustyAirSdrApp {
         else {
             return;
         };
-        self.save_message = Some(match crate::filedlg::written(&path, std::fs::write(&path, tables_csv(&tables))) {
-            Ok(()) => (format!("Saved {} tables to {}", tables.len(), path.display()), false),
-            Err(e) => (format!("Save failed: {e}"), true),
-        });
+        self.save_message = self.tables.export_job.start(ctx, path, format!("Saved {} tables", tables.len()),
+            move || rusty_air_sdr_reports::export_tables(&tables));
     }
 
     /// The Aircraft tab in a window of its own ("Own window").
@@ -215,6 +212,9 @@ impl RustyAirSdrApp {
                 self.empty_text(tab, mode).show_old_short(ui);
             }
         });
+        if tab == Tab::Tables && let Some(result) = self.tables.export_job.poll() {
+            self.save_message = Some(result);
+        }
         if tab == Tab::Tables
             && let Some((m, err)) = &self.save_message
         {
@@ -313,7 +313,7 @@ impl RustyAirSdrApp {
             }
             Tab::Tables => {
                 if self.tables.ui(ui, if here { &tables } else { &[] }, &empty) {
-                    self.save_tables();
+                    self.save_tables(ui.ctx());
                 }
             }
             Tab::Aircraft => {

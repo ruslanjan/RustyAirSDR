@@ -5,7 +5,7 @@
 
 use super::*;
 
-impl CallsPanel {
+impl CallHistory {
     pub(super) fn push_one(&mut self, d: &Decode) {
         let from = field(d, &FROM_KEYS);
         let to = field(d, &TO_KEYS);

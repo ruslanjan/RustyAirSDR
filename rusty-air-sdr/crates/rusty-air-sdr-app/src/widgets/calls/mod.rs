@@ -41,6 +41,8 @@ mod view;
 use take::goes_on;
 
 #[cfg(test)]
+mod lookup_tests;
+#[cfg(test)]
 mod take_tests;
 #[cfg(test)]
 mod tests;
@@ -341,11 +343,18 @@ impl CallsPanel {
         }
     }
 
+    // Ingestion appends increasing row IDs. Clearing and eviction leave gaps
+    // but preserve their order, and sorting only changes the view.
+    fn row_index(&self, id: u64) -> Option<usize> {
+        self.calls.binary_search_by_key(&id, |c| c.id).ok()
+    }
+
     pub fn find(&self, id: u64) -> Option<&Call> {
-        self.calls.iter().find(|c| c.id == id)
+        self.calls.get(self.row_index(id)?)
     }
 
     fn find_mut(&mut self, id: u64) -> Option<&mut Call> {
-        self.calls.iter_mut().find(|c| c.id == id)
+        let i = self.row_index(id)?;
+        self.calls.get_mut(i)
     }
 }

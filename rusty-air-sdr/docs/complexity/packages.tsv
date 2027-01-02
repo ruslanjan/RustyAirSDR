@@ -3,7 +3,7 @@ crates/rusty-air-sdr-ac4	63	19995	418	2	8	159	0	media.md
 crates/rusty-air-sdr-ais-phy	1	469	14	1	0	23	0	radio.md
 crates/rusty-air-sdr-analysis	3	577	20	4	0	24	0	services.md
 crates/rusty-air-sdr-android	1	15	1	0	0	0	0	platform.md
-crates/rusty-air-sdr-app	435	98535	4623	62	220	2468	616	platform.md
+crates/rusty-air-sdr-app	438	98890	4637	63	220	2482	627	platform.md
 crates/rusty-air-sdr-audio	28	6098	338	1	19	149	139	radio.md
 crates/rusty-air-sdr-bladerf	4	1066	43	0	0	31	10	platform.md
 crates/rusty-air-sdr-cli	6	757	24	0	1	14	12	platform.md

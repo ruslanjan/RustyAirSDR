@@ -72,12 +72,47 @@ impl CallDesk {
     /// The app's calls of now (see [`Desk::calls`]).
     pub fn publish<'a>(&self, calls: impl Iterator<Item = &'a Call>, now: SystemTime) {
         let mut d = self.lock();
-        let held = |c: &Call| d.tapes.get(&c.id).is_some_and(|t| t.secs > 0.0);
-        let v: Vec<Call> =
-            calls.filter(|c| c.active || now.duration_since(c.last).is_ok_and(|t| t <= HOLD) || c.last > now || held(c)).cloned().collect();
-        d.calls = v;
+        let Desk { calls: rows, tapes, .. } = &mut *d;
+        let recent = calls.filter(|c| {
+            c.active || now.duration_since(c.last).is_ok_and(|t| t <= HOLD) || c.last > now
+                || tapes.get(&c.id).is_some_and(|t| t.secs > 0.0)
+        });
+        update_rows(rows, recent);
     }
 }
+
+/// Most frames keep the same IDs in the same positions. Reuse their strings
+/// and event fields, checking the complete row for changes including UI edits.
+fn update_rows<'a>(rows: &mut Vec<Call>, mut recent: impl Iterator<Item = &'a Call>) {
+    let mut i = 0;
+    while let Some(c) = recent.next() {
+        match rows.get_mut(i) {
+            None => rows.push(c.clone()),
+            Some(old) if old.id == c.id => {
+                if old != c {
+                    old.clone_from(c);
+                }
+            }
+            Some(_) => {
+                // Clear, trim or expiry shifted the suffix. Both sets of IDs
+                // increase, so move surviving rows in one forward pass.
+                let mut prior = rows.split_off(i).into_iter().peekable();
+                for current in std::iter::once(c).chain(recent) {
+                    while prior.next_if(|old| old.id < current.id).is_some() {}
+                    let row = prior.next_if(|old| old == current).unwrap_or_else(|| current.clone());
+                    rows.push(row);
+                }
+                return;
+            }
+        }
+        i += 1;
+    }
+    rows.truncate(i);
+}
+
+#[cfg(test)]
+#[path = "desk_tests.rs"]
+mod tests;
 
 /// What the row of a call offers.
 #[derive(Debug, Clone, PartialEq)]

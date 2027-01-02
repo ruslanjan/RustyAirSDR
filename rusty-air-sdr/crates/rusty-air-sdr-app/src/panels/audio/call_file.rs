@@ -69,6 +69,8 @@ pub(super) enum Done {
 #[derive(Default)]
 pub(super) struct Tapes {
     bufs: HashMap<u64, Buf>,
+    /// Sum of the PCM lengths in `bufs`. Pre-roll counts only once a call claims it.
+    retained_samples: usize,
     /// The calls in the order their sound started (the oldest goes first when memory is full).
     order: VecDeque<u64>,
     /// The call of each stream ([`MAIN`] or a slot).
@@ -161,28 +163,35 @@ impl Tapes {
         }
         let room = MAX_CALL.saturating_sub(buf.pcm.len());
         let part = &pcm[..pcm.len().min(room)];
+        if part.is_empty() {
+            return; // Do not copy a shared clip just to append nothing.
+        }
         let n = loud(part);
         buf.loud += n;
         if n > 0 {
             buf.heard = Some(now);
         }
         Arc::make_mut(&mut buf.pcm).extend_from_slice(part);
+        self.retained_samples += part.len();
+    }
+
+    fn remove_buf(&mut self, id: u64) {
+        if let Some(b) = self.bufs.remove(&id) {
+            self.retained_samples -= b.pcm.len();
+        }
     }
 
     /// Frees the oldest calls that no stream feeds when all the sound held is over [`MAX_ALL`].
     fn trim(&mut self) {
-        let mut all: usize = self.bufs.values().map(|b| b.pcm.len()).sum();
         let mut i = 0;
-        while all > MAX_ALL && i < self.order.len() {
+        while self.retained_samples > MAX_ALL && i < self.order.len() {
             let id = self.order[i];
             if self.route.values().any(|r| *r == id) {
                 i += 1;
                 continue;
             }
             self.order.remove(i);
-            if let Some(b) = self.bufs.remove(&id) {
-                all -= b.pcm.len();
-            }
+            self.remove_buf(id);
         }
     }
 
@@ -201,7 +210,7 @@ impl Tapes {
 
     /// The sound of a call is not wanted (it turned out encrypted).
     pub(super) fn drop_call(&mut self, id: u64) {
-        self.bufs.remove(&id);
+        self.remove_buf(id);
         self.order.retain(|x| *x != id);
     }
 
@@ -341,6 +350,7 @@ mod tests {
         // silence, then the first word before the call is known
         t.audio(MAIN, &quiet(8000), now);
         t.audio(MAIN, &tone(800), now);
+        assert_eq!(t.retained_samples, 0);
         t.set_route(route(&[(MAIN, 1)]));
         t.audio(MAIN, &tone(8000), now);
         // three seconds of silence after the last word
@@ -350,6 +360,7 @@ mod tests {
         t.set_route(HashMap::new());
         let json = "{\n  \"audio_s\": 0,\n  \"file\": \"\"\n}\n";
         let Done::Saved(path, secs) = t.save(1, &p, json, false).unwrap() else { panic!("no file") };
+        assert_eq!(t.retained_samples, 8000 + 8000 + 24000, "save keeps the entire replay buffer");
         // 0.2 s lead (the pre-roll is silent before the word) + 0.1 + 1 s of words + 0.3 s tail
         let want = (1600 + 800 + 8000 + 2400) as f64 / 8000.0;
         assert!((secs - want).abs() < 0.01, "{secs} s");
@@ -408,16 +419,42 @@ mod tests {
     }
 
     #[test]
+    fn dropping_a_call_releases_its_samples_only_once() {
+        let mut t = Tapes::default();
+        let now = Instant::now();
+        t.audio("wide:tetra:1:3:7", &tone(800), now);
+        assert_eq!(t.retained_samples, 0);
+        t.set_route(route(&[("wide:tetra:1:3:7", 1), (MAIN, 2)]));
+        t.audio(MAIN, &quiet(400), now);
+        t.append(2, 16000, &[10; 5], now);
+        assert_eq!(t.retained_samples, 1200, "count silence but ignore wrong-rate blocks");
+        t.drop_call(1);
+        t.drop_call(1);
+        assert_eq!(t.retained_samples, 400);
+        t.drop_call(2);
+        assert_eq!(t.retained_samples, 0);
+    }
+
+    #[test]
     fn memory_is_kept_for_the_calls_on_the_air() {
         let mut t = Tapes::default();
         let now = Instant::now();
-        let big = block(vec![0.5; MAX_ALL / 3]);
-        for id in 1..=4 {
-            t.set_route(route(&[(MAIN, id)]));
-            t.audio(MAIN, &big, now);
-        }
-        let held = t.held();
-        assert!(!held.contains_key(&1) && held.contains_key(&4), "{held:?}");
-        assert!(t.bufs.values().map(|b| b.pcm.len()).sum::<usize>() <= MAX_ALL);
+        let big = vec![500; MAX_CALL];
+        t.set_route(route(&[("1", 1), ("2", 2), ("3", 3)]));
+        t.append(1, 8000, &[500], now);
+        t.append(1, 8000, &big, now);
+        assert_eq!(t.retained_samples, MAX_CALL, "only the part that fits counts");
+        let full = t.bufs[&1].pcm.clone();
+        t.append(1, 8000, &[500], now);
+        assert!(Arc::ptr_eq(&full, &t.bufs[&1].pcm));
+        t.append(2, 8000, &big, now);
+        t.audio("3", &tone(80), now);
+        assert_eq!(t.retained_samples, MAX_ALL + 80, "all calls are still active");
+
+        // Release two calls. Keep the oldest active call and evict only the oldest released one.
+        t.set_route(route(&[("1", 1)]));
+        assert_eq!(t.retained_samples, MAX_CALL + 80);
+        assert_eq!(t.retained_samples, t.bufs.values().map(|b| b.pcm.len()).sum::<usize>());
+        assert!(t.bufs.contains_key(&1) && !t.bufs.contains_key(&2) && t.bufs.contains_key(&3));
     }
 }

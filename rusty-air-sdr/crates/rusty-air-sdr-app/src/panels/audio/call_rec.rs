@@ -20,6 +20,7 @@
 //! receiver or the app closes, the calls on the air that are to be saved are saved with the sound they have so far.
 
 use super::call_file::{Done, MAIN, Tapes, json_str};
+use super::call_routes;
 use crate::widgets::calls::desk::{CallDesk, Tape};
 use crate::widgets::calls::{Call, End};
 use rusty_air_sdr_audio::timefmt::Utc;
@@ -411,38 +412,8 @@ impl CallRecorder {
             let heard = lock(&self.shared.heard).clone();
             let sounding = |c: &Call| heard.get(&c.id).is_some_and(|t| now.saturating_duration_since(*t) < QUIET);
             let live = |c: &Call| c.has_audio_route() && on_air(c, wall, sounding(c));
-            // the call of each stream: the newest call on the air of each slot, and the newest of all for the one sound
-            let mut route: HashMap<String, (u64, SystemTime)> = HashMap::new();
-            for c in &d.calls {
-                if let Some(hz) = c.wide_freq_hz {
-                    // One wide stream belongs only to this transmission. Allow queued audio
-                    // to arrive after release, even if start and end came in the same frame.
-                    if let Some(key) = &c.wide_stream
-                        && !c.encrypted && !c.elsewhere()
-                        && (live(c) || self.ending.get(&c.id).is_none_or(|t| now.duration_since(*t) < END_TAIL))
-                    {
-                        self.freq.insert(c.id, hz);
-                        route.insert(key.clone(), (c.id, c.last));
-                    }
-                    continue;
-                }
-                if !live(c) { continue; }
-                self.freq.entry(c.id).or_insert(freq_hz);
-                // A TETRA setup or grant alone doesn't own the slot. Wait for
-                // its voice start, with the first samples kept in pre-roll.
-                if c.mode.0 == "tetra" && !c.voice {
-                    continue;
-                }
-                let keys = if c.slot.is_empty() { vec![MAIN.to_owned()] } else { vec![MAIN.to_owned(), c.slot.clone()] };
-                for k in keys {
-                    let e = route.entry(k).or_insert((c.id, c.last));
-                    if c.last > e.1 {
-                        *e = (c.id, c.last);
-                    }
-                }
-            }
-            let route: HashMap<String, u64> = route.into_iter().map(|(k, v)| (k, v.0)).collect();
-            if route != self.route {
+            let in_tail = |id: u64| self.ending.get(&id).is_none_or(|t| now.duration_since(*t) < END_TAIL);
+            if let Some(route) = call_routes::changes(&d.calls, &self.route, &mut self.freq, freq_hz, live, in_tail) {
                 self.route.clone_from(&route);
                 msgs.push(Msg::Route(route));
             }

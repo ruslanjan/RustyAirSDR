@@ -41,6 +41,7 @@ impl CallsPanel {
                 if ui.add(egui::Button::new("Filter").selected(self.phone_tools)).on_hover_text("Search, order, export and clear the calls").clicked() {
                     self.phone_tools = !self.phone_tools;
                 }
+                self.timeline_button(ui);
                 if filtered && !self.phone_tools {
                     ui.weak("on");
                 }
@@ -56,6 +57,10 @@ impl CallsPanel {
             self.list_note(ui, shown.len());
             if self.count() == 0 {
                 empty.show(ui);
+                return;
+            }
+            if self.show_timeline() {
+                self.draw_timeline(ui, &shown, true);
                 return;
             }
             // only the rows on the screen are drawn: the list can hold thousands

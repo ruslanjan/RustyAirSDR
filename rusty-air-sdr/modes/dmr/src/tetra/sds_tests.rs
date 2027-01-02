@@ -7,7 +7,7 @@
 use super::lip::build::{self, put};
 use super::rx::TetraReceiver;
 use super::sds::{Sds, SdsSeen, parse};
-use rusty_air_sdr_core::Decode;
+use rusty_air_sdr_core::{Decode, Receiver, RxOutput};
 
 const DEST: u64 = 0x00_2710; // the dispatcher (MAC address)
 const RADIO: u64 = 1_234_567;
@@ -79,6 +79,37 @@ fn run(rx: &mut TetraReceiver, b: &[u8], now: f64) -> Vec<Decode> {
 }
 
 #[test]
+fn signalling_counts_refresh_without_fabricating_a_data_decode() {
+    let mut rx = TetraReceiver::new();
+    let mut out = RxOutput::default();
+    let mut blk = rusty_air_sdr_tetra::abi::MacBlock::default();
+    blk.by_pd = [0, 1, 0, 0, 2, 3, 0, 1];
+    rx.apply_block(&blk, &[], &[], 1.0);
+    rx.process(&[], &mut out);
+    assert!(out.decodes.is_empty());
+    let table = &out.tables[0];
+    for (name, value) in [
+        ("Mobility (MM) PDUs", "1"),
+        ("Packet data (SNDCP) PDUs", "2"),
+        ("Network (MLE) PDUs", "3"),
+        ("PD 7 PDUs", "1"),
+        ("Short data decodes", "0 total"),
+    ] {
+        assert!(
+            table
+                .rows
+                .iter()
+                .any(|row| row[0] == name && row[1] == value)
+        );
+    }
+    out.clear();
+    rx.process(&[], &mut out);
+    assert!(out.tables.is_empty());
+    rx.reset();
+    assert_eq!(rx.cell.by_pd, [0; 8]);
+}
+
+#[test]
 fn a_short_location_report_goes_on_the_map() {
     let mut rx = TetraReceiver::new();
     let pdu = sds_data(RADIO, 0x0A, &build::short(54.68916, 25.2798, 1, 20, 8, 3));
@@ -117,6 +148,17 @@ fn a_short_location_report_goes_on_the_map() {
     // the network sends it again on another slot: not shown twice; the same report a minute later is news
     assert!(run(&mut rx, &block(&pdu, 0, false), 3.0).is_empty());
     assert_eq!(run(&mut rx, &block(&pdu, 0, false), 63.0).len(), 1);
+    assert_eq!(rx.cell.by_pd[2], 3);
+    assert_eq!(rx.cell.short_data, [0, 0, 2, 0]);
+    let table = rx.cell_table();
+    assert!(
+        table
+            .rows
+            .iter()
+            .any(|r| r[0] == "Location reports" && r[1] == "2")
+    );
+    rx.reset();
+    assert_eq!(rx.cell.short_data, [0; 4]);
 }
 
 #[test]
@@ -126,6 +168,8 @@ fn encrypted_signalling_gives_nothing() {
     for enc in 1..4 {
         assert!(run(&mut rx, &block(&pdu, enc, false), 1.0).is_empty());
     }
+    assert_eq!(rx.cell.by_pd, [0; 8]);
+    assert_eq!(rx.cell.short_data, [0; 4]);
 }
 
 #[test]
@@ -231,6 +275,9 @@ fn text_status_and_other_data() {
     // a LIP PDU that is not a report, or a cut one: data, no position
     let (_, s) = parse(&sds_data(RADIO, 0x0A, &[1, 0, 0, 0, 0, 0])).unwrap();
     assert!(matches!(s, Sds::Data { pid: Some(10), .. }));
+    let other = sds_data(RADIO, 0x0A, &[1, 0, 0, 0, 0, 0]);
+    assert_eq!(run(&mut rx, &block(&other, 0, false), 3.0).len(), 1);
+    assert_eq!(rx.cell.short_data, [1, 1, 0, 1]);
     assert!(parse(&sds_data(RADIO, 0x0A, &build::short(1.0, 1.0, 0, 0, 0, 0))[..100]).is_none());
 }
 

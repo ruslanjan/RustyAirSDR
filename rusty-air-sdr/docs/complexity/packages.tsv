@@ -3,7 +3,7 @@ crates/rusty-air-sdr-ac4	63	19995	418	2	8	159	0	media.md
 crates/rusty-air-sdr-ais-phy	1	469	14	1	0	23	0	radio.md
 crates/rusty-air-sdr-analysis	3	577	20	4	0	24	0	services.md
 crates/rusty-air-sdr-android	1	15	1	0	0	0	0	platform.md
-crates/rusty-air-sdr-app	431	97766	4600	62	215	2448	607	platform.md
+crates/rusty-air-sdr-app	435	98535	4623	62	220	2468	616	platform.md
 crates/rusty-air-sdr-audio	28	6098	338	1	19	149	139	radio.md
 crates/rusty-air-sdr-bladerf	4	1066	43	0	0	31	10	platform.md
 crates/rusty-air-sdr-cli	6	757	24	0	1	14	12	platform.md
@@ -11,7 +11,7 @@ crates/rusty-air-sdr-codec-fake	1	130	6	0	0	1	0	media.md
 crates/rusty-air-sdr-codecs	11	2399	110	0	2	58	43	media.md
 crates/rusty-air-sdr-core	16	3320	229	1	1	78	36	radio.md
 crates/rusty-air-sdr-dsp	36	8486	482	9	9	248	0	radio.md
-crates/rusty-air-sdr-engine	61	13865	755	4	16	309	148	radio.md
+crates/rusty-air-sdr-engine	61	13918	758	4	16	314	148	radio.md
 crates/rusty-air-sdr-fec	6	871	42	0	0	28	0	radio.md
 crates/rusty-air-sdr-fobos	2	526	26	1	0	14	5	platform.md
 crates/rusty-air-sdr-geo	21	5410	261	11	3	83	21	media.md
@@ -38,7 +38,7 @@ crates/rusty-air-sdr-updates	3	453	24	0	0	11	9	services.md
 crates/rusty-air-sdr-vendor	13	4002	223	4	0	87	30	platform.md
 crates/rusty-air-sdr-videogen	25	5681	202	3	5	109	13	media.md
 crates/rusty-air-sdr-voice	35	9054	437	14	44	264	137	media.md
-crates/rusty-air-sdr-wide	52	13079	444	20	26	290	30	radio.md
+crates/rusty-air-sdr-wide	53	13273	459	20	28	301	30	radio.md
 modes/airband	33	9143	305	12	8	272	9	receiver-modes.md
 modes/atsc	13	3765	125	4	8	116	0	receiver-modes.md
 modes/atsc3	49	12458	361	5	29	572	9	receiver-modes.md
@@ -54,7 +54,7 @@ modes/dab	16	4554	151	4	11	193	0	receiver-modes.md
 modes/dect	7	1782	64	2	4	38	1	receiver-modes.md
 modes/dgps	24	5170	181	0	6	133	0	receiver-modes.md
 modes/dji	34	8131	287	14	9	280	2	receiver-modes.md
-modes/dmr	53	14893	588	5	23	418	3	receiver-modes.md
+modes/dmr	53	14981	589	5	23	418	3	receiver-modes.md
 modes/drm	38	11300	320	5	14	324	1	receiver-modes.md
 modes/dtmb	22	6425	223	3	16	217	0	receiver-modes.md
 modes/dvbc	31	7366	265	6	14	273	7	receiver-modes.md

@@ -117,6 +117,7 @@ impl TetraReceiver {
             self.raw.clear();
         }
         for (a, b) in self.cell.by_pd.iter_mut().zip(blk.by_pd) {
+            self.dirty |= b > 0;
             *a += b.max(0) as u64;
         }
         if blk.sysinfo != 0 {
@@ -381,6 +382,38 @@ impl TetraReceiver {
             );
         }
         kv("Encrypted signalling PDUs", self.cell.encrypted.to_string());
+        // Clear basic-link protocol discriminators (tetra_pdu.h, byPd).
+        // Counts include repeats, even when a payload is not interpreted.
+        let labels = [
+            "PD 0",
+            "Mobility (MM)",
+            "Call and short data (CMCE)",
+            "PD 3",
+            "Packet data (SNDCP)",
+            "Network (MLE)",
+            "Management",
+            "PD 7",
+        ];
+        for (label, count) in labels.into_iter().zip(self.cell.by_pd) {
+            if count > 0 {
+                kv(&format!("{label} PDUs"), count.to_string());
+            }
+        }
+        let [status, text, location, other] = self.cell.short_data;
+        kv(
+            "Short data decodes",
+            format!("{} total", status + text + location + other),
+        );
+        for (label, count) in [
+            ("Status reports", status),
+            ("Text messages", text),
+            ("Location reports", location),
+            ("Other short data", other),
+        ] {
+            if count > 0 {
+                kv(label, count.to_string());
+            }
+        }
         kv(
             "Blocks good / bad",
             format!("{} / {}", self.cell.blocks_ok, self.cell.blocks_bad),

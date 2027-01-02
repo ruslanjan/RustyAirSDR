@@ -8,6 +8,30 @@
 use super::*;
 
 impl Worker {
+    /// Service the decode queue first. A wideband receiver can still be
+    /// flushing its last audio after the source has reached EOF.
+    pub(super) fn take_injected(&mut self) {
+        // Freeze the audio budget before taking decodes. A new stream
+        // arriving during dispatch cannot overtake its announcement.
+        let pending = self.q.stream_rx.len().min(64);
+        let backlog = self.q.inject_rx.len() > INJECT_PER_LOOP;
+        for _ in 0..INJECT_PER_LOOP {
+            let Ok(d) = self.q.inject_rx.try_recv() else { break };
+            self.injected += 1;
+            self.deliver_decode(d);
+        }
+        if backlog {
+            return;
+        }
+        for _ in 0..pending {
+            let Ok(a) = self.q.stream_rx.try_recv() else { break };
+            if self.tap_mask.contains(TapMask::STREAMS) {
+                let err = dispatch(&mut self.taps, &TapEvent::StreamAudio(&a), &mut self.tap_commands);
+                self.after_dispatch(err);
+            }
+        }
+    }
+
     /// Tell the taps what changed, and the new taps what is. The loop calls this between two blocks, and
     /// `step` when an opened source gives its first samples: `Started` comes before that block. A source that is
     /// open but gave nothing yet is not told: it can fail at its first read, again and again.

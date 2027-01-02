@@ -372,3 +372,76 @@ fn a_guided_tour_goes_through_the_tabs_of_the_phone() {
     h.run();
     assert_eq!((h.state().0.tour_state(), h.state().0.mobile.tab), (None, PhoneTab::More));
 }
+
+#[test]
+fn whole_span_tetra_call_has_touch_sized_replay() {
+    use crate::widgets::calls::desk::{Clip, Tape};
+    use rusty_air_sdr_core::Decode;
+    let mut app = new_app();
+    app.show_tab(Some("calls:tetra"));
+    app.panels.retain(|p| p.id() != "audio_recorder");
+    let wide = || Decode::new(ModeId("tetra"), "wide").field("call_id", 7)
+        .field("timeslot", 3).field("wide_freq_hz", 393127000);
+    app.calls.push(&[
+        wide().field("voice", "on").field("wide_stream", "wide:tetra:4:3:2"),
+        wide().field("duration_s", "3.0"),
+    ]);
+    let desk = app.calls.desk.clone().unwrap();
+    desk.lock().attached = true;
+    let clip = Clip { rate: 8000, pcm: Arc::new(vec![800; 24000]) };
+    desk.lock().tapes.insert(1, Tape { clip: Some(clip), secs: 3.0, ..Default::default() });
+    let mut h = harness(app, PHONE);
+    h.run_steps(5);
+    let play = h.get_by_label("Play");
+    assert!(play.rect().height() >= 44.0 && play.rect().right() <= PHONE.x);
+    let graph = h.get_by_label("Timeline");
+    assert!(graph.rect().height() >= 44.0);
+    graph.click();
+    h.run_steps(4);
+    let lane = h.get_by_label_contains("Timeline call");
+    assert!(lane.rect().height() >= 44.0 && lane.rect().right() <= PHONE.x);
+    lane.click();
+    h.run_steps(4);
+    h.get_by_label("Play");
+    h.get_by_label("Back to the calls").click();
+    h.run_steps(4);
+    h.get_by_label_contains("Timeline call");
+    h.get_by_label("Timeline").click();
+    h.run_steps(4);
+    h.get_by_label("Play");
+}
+
+#[test]
+fn tetra_timeline_on_desktop_selects_replay_and_pages() {
+    use crate::widgets::calls::desk::{Clip, Tape};
+    use rusty_air_sdr_core::Decode;
+    for size in [vec2(1024.,700.),vec2(1400.,860.)] {
+        let mut app = new_app();
+        app.show_tab(Some("calls:tetra"));
+        app.panels.retain(|p| p.id() != "audio_recorder");
+        if size.x == 1024. { app.s.theme = Theme::Light; }
+        let desk = app.calls.desk.clone().unwrap();
+        desk.lock().attached = true;
+        for i in 1..=9 {
+            let mut d = Decode::new(ModeId("tetra"), "end").field("call_id", i)
+                .field("timeslot", 3).field("duration_s", "3.0");
+            d.time -= std::time::Duration::from_secs(10-i);
+            app.calls.push(&[d]);
+        }
+        let clip = Clip { rate: 8000, pcm: Arc::new(vec![800; 24000]) };
+        desk.lock().tapes.insert(9, Tape { clip: Some(clip), secs: 3.0, ..Default::default() });
+        let mut h = harness(app, size);
+        h.run_steps(5);
+        h.get_by_label("Timeline").click();
+        h.run_steps(4);
+        let lane = h.get_by_label_contains("TS 3  ·  Replay");
+        assert!(lane.rect().right() <= size.x);
+        lane.click();
+        h.run_steps(4);
+        assert_eq!(h.state().0.calls.selected, Some(9));
+        h.get_by_label("Play");
+        h.get_by_label("Next").click();
+        h.run_steps(4);
+        assert_eq!(h.state().0.calls.selected, Some(1));
+    }
+}

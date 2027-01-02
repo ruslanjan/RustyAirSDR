@@ -99,7 +99,7 @@ pub enum RowAudio {
 impl Desk {
     /// What the row of `c` offers.
     pub fn row(&self, c: &Call) -> RowAudio {
-        if !self.attached || c.encrypted || c.elsewhere() || c.wide_freq_hz.is_some() {
+        if !self.attached || c.encrypted || c.elsewhere() || !c.has_audio_route() {
             return RowAudio::None;
         }
         let t = self.tapes.get(&c.id);

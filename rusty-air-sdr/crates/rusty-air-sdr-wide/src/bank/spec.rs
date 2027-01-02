@@ -41,6 +41,9 @@ impl DecodeOut for rusty_air_sdr_engine::DecodeInjector {
     fn send(&self, d: Decode) -> bool {
         rusty_air_sdr_engine::DecodeInjector::send(self, d)
     }
+    fn stream(&self, audio: rusty_air_sdr_core::codec::StreamAudio) {
+        self.send_stream(audio);
+    }
     fn report(&self, s: Option<rusty_air_sdr_engine::SpanStatus>) {
         rusty_air_sdr_engine::DecodeInjector::report(self, s);
     }

@@ -400,6 +400,12 @@ impl TetraReceiver {
             if !self.sds_seen.fresh(pdu, to, now) {
                 continue;
             }
+            self.cell.short_data[match &s {
+                Sds::Status(_) => 0,
+                Sds::Text { .. } => 1,
+                Sds::Location(_) => 2,
+                Sds::Data { .. } => 3,
+            }] += 1;
             let d = self
                 .with_network(decode(calling, to, &s))
                 .with_raw(rusty_air_sdr_core::rawhex::pack_bits(pdu));

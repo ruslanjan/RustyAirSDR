@@ -12,6 +12,7 @@ use std::time::Duration;
 mod auto_wide;
 mod beside;
 mod worker;
+mod streams;
 
 const CENTER: f64 = 100.0e6;
 

@@ -301,12 +301,23 @@ pub(crate) type SpanSlot =
 pub struct DecodeInjector {
     pub(crate) tx: crossbeam_channel::Sender<Decode>,
     pub(crate) span: SpanSlot,
+    pub(crate) stream_tx: crossbeam_channel::Sender<StreamAudio>,
 }
 
 impl DecodeInjector {
     /// False when the queue is full or the engine has ended (the decode is lost).
     pub fn send(&self, d: Decode) -> bool {
         self.tx.try_send(d).is_ok()
+    }
+
+    /// Audio in the wide: namespace for recording taps only. A separate queue
+    /// admits up to four seconds of 8 kHz mono per block (a receiver's
+    /// end-of-input tail). A full queue or an invalid block returns false.
+    pub fn send_stream(&self, a: StreamAudio) -> bool {
+        a.stream.starts_with("wide:") && a.stream.len() <= 128
+            && (1..=32_000).contains(&a.block.samples.len())
+            && a.block.channels == 1 && a.block.rate == 8_000
+            && self.stream_tx.try_send(a).is_ok()
     }
 
     /// The status of the sender's best locked channel (None: no channel is
@@ -320,7 +331,27 @@ impl DecodeInjector {
 
 #[cfg(test)]
 mod span_tests {
-    use super::valid_span;
+    use super::*;
+
+    #[test]
+    fn injected_audio_cannot_fill_the_decode_queue_or_replace_a_local_stream() {
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        let (stream_tx, stream_rx) = crossbeam_channel::bounded(1);
+        let input = DecodeInjector { tx, stream_tx, span: Default::default() };
+        let mut a = StreamAudio {
+            stream: "3".into(),
+            block: AudioBlock { channels: 1, rate: 8_000, samples: vec![0.25; 32_000] },
+        };
+        assert!(!input.send_stream(a.clone()));
+        a.stream = "wide:tetra:1:3:4".into();
+        assert!(input.send_stream(a.clone()));
+        assert!(!input.send_stream(a.clone()));
+        assert!(input.send(Decode::new(ModeId("tetra"), "continued")));
+        assert_eq!(rx.try_recv().unwrap().summary, "continued");
+        assert_eq!(stream_rx.try_recv().unwrap().block.samples.len(), 32_000);
+        a.block.samples.push(0.0);
+        assert!(!input.send_stream(a));
+    }
 
     #[test]
     fn the_wrapped_edge_is_not_valid() {

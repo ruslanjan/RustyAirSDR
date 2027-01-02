@@ -89,7 +89,18 @@ fn loud(pcm: &[i16]) -> usize {
 impl Tapes {
     /// The calls of the streams, from the recorder. A stream with no call keeps its last second as the pre-roll.
     pub(super) fn set_route(&mut self, route: HashMap<String, u64>) {
+        // A short transmission can finish before the UI first publishes its row.
+        // Its unique key lets us claim that pre-roll without a later audio block.
+        let now = Instant::now();
+        for (key, &id) in &route {
+            if key.starts_with("wide:") && let Some(mut pre) = self.pre.remove(key)
+                && pre.at.is_some_and(|at| now.saturating_duration_since(at) <= PRE_FRESH)
+            {
+                self.append(id, pre.rate, pre.pcm.make_contiguous(), now);
+            }
+        }
         self.route = route;
+        self.trim();
     }
 
     /// A block of sound of a stream ([`MAIN`]: the receiver's one sound).
@@ -100,6 +111,19 @@ impl Tapes {
         if stream == MAIN {
             if self.streams_at.is_some_and(|t| now.duration_since(t) < STREAMS_FRESH) {
                 return;
+            }
+        } else if stream.starts_with("wide:") {
+            // Background calls never displace the main receiver or own a bare slot.
+            if let Some(&id) = self.route.get(stream) {
+                self.append(id, b.rate, &mono(b), now);
+                self.trim();
+                return;
+            }
+            if !self.pre.contains_key(stream) {
+                self.pre.retain(|key, p| !key.starts_with("wide:")
+                    || p.at.is_some_and(|at| now.saturating_duration_since(at) <= PRE_FRESH));
+                // At 8 kHz mono cap orphan pre-roll at 128 seconds of samples.
+                if self.pre.len() >= 128 { return; }
             }
         } else {
             self.streams_at = Some(now);
@@ -117,27 +141,32 @@ impl Tapes {
             pre.pcm.drain(..extra);
             return;
         };
-        let held: Vec<i16> = pre.pcm.drain(..).collect();
+        if !pre.pcm.is_empty() {
+            let held: Vec<_> = pre.pcm.drain(..).collect();
+            self.append(id, b.rate, &held, now);
+        }
+        self.append(id, b.rate, &pcm, now);
+        self.trim();
+    }
+
+    fn append(&mut self, id: u64, rate: u32, pcm: &[i16], now: Instant) {
         if !self.bufs.contains_key(&id) {
             self.order.push_back(id);
-            self.bufs.insert(id, Buf { rate: b.rate, ..Default::default() });
+            self.bufs.insert(id, Buf { rate, ..Default::default() });
         }
         let buf = self.bufs.get_mut(&id).expect("just made");
         // the rate of a call does not change; a stray block of another rate is dropped
-        if buf.rate != b.rate {
+        if buf.rate != rate {
             return;
         }
-        for part in [held, pcm] {
-            let room = MAX_CALL.saturating_sub(buf.pcm.len());
-            let part = &part[..part.len().min(room)];
-            let n = loud(part);
-            buf.loud += n;
-            if n > 0 {
-                buf.heard = Some(now);
-            }
-            Arc::make_mut(&mut buf.pcm).extend_from_slice(part);
+        let room = MAX_CALL.saturating_sub(buf.pcm.len());
+        let part = &pcm[..pcm.len().min(room)];
+        let n = loud(part);
+        buf.loud += n;
+        if n > 0 {
+            buf.heard = Some(now);
         }
-        self.trim();
+        Arc::make_mut(&mut buf.pcm).extend_from_slice(part);
     }
 
     /// Frees the oldest calls that no stream feeds when all the sound held is over [`MAX_ALL`].

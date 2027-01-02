@@ -27,6 +27,9 @@ impl Bank {
     pub fn set_output(&mut self, out: Option<Box<dyn DecodeOut>>) {
         self.out = out;
         self.last_report = None;
+        for c in &mut self.chans {
+            c.streams = Default::default();
+        }
     }
 
     pub fn set_station(&mut self, st: &Station) {
@@ -100,6 +103,7 @@ impl Bank {
             level: -200.0,
             status: RxStatus::default(),
             voice: false,
+            streams: Default::default(),
             decodes: 0,
             recent: VecDeque::new(),
             text: String::new(),
@@ -160,6 +164,9 @@ impl Bank {
             }
         }
         c.note = bad.join("; ");
+        if !spec.enabled || (c.spec.freq_hz - spec.freq_hz).abs() > rusty_air_sdr_engine::same_signal_hz(c.info) {
+            c.streams = Default::default();
+        }
         if c.spec.freq_hz != spec.freq_hz || c.spec.enabled != spec.enabled {
             self.replan = true;
         }
@@ -187,6 +194,7 @@ impl Bank {
                 p.reset();
             }
             let rx = &mut c.rx;
+            c.streams = Default::default();
             let _ = catch_unwind(AssertUnwindSafe(|| rx.reset()));
         }
     }
@@ -242,6 +250,7 @@ impl Bank {
             };
             if c.state != ChannelState::Running {
                 c.path = None;
+                c.streams = Default::default();
                 continue;
             }
             let fits = bins_for(rate, c.info.sample_rate, need_bw(c.info)).is_some();
@@ -392,6 +401,7 @@ impl Bank {
                 Ok(mut o) => take_output(c, &mut o, self.out.as_deref(), &mut self.dropped_decodes),
                 Err(_) => failed.push(i),
             }
+            c.streams = Default::default();
         }
         self.drop_failed(failed);
     }

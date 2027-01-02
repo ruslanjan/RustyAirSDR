@@ -345,6 +345,7 @@ pub struct Engine {
     text_rx: crossbeam_channel::Receiver<TextOut>,
     tap_tx: crossbeam_channel::Sender<TapMsg>,
     inject_tx: crossbeam_channel::Sender<Decode>,
+    stream_tx: crossbeam_channel::Sender<rusty_air_sdr_core::codec::StreamAudio>,
     next_tap: std::sync::atomic::AtomicU64,
     shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
@@ -363,6 +364,8 @@ impl Engine {
         let (text_tx, text_rx) = crossbeam_channel::bounded(TEXT_QUEUE);
         let (tap_tx, tap_rx) = crossbeam_channel::bounded(MAX_TAPS * 2);
         let (inject_tx, inject_rx) = crossbeam_channel::bounded(INJECT_QUEUE);
+        // A busy receiver bank cannot fill the decode queue with audio.
+        let (stream_tx, stream_rx) = crossbeam_channel::bounded(128);
         let shared = Arc::new(Shared::new(&cfg, start_now));
         let w = worker::Worker::new(
             cfg,
@@ -376,6 +379,7 @@ impl Engine {
                 text_rx: text_rx.clone(),
                 tap_rx,
                 inject_rx,
+                stream_rx,
             },
             shared.clone(),
         );
@@ -395,6 +399,7 @@ impl Engine {
             text_rx,
             tap_tx,
             inject_tx,
+            stream_tx,
             next_tap: std::sync::atomic::AtomicU64::new(1),
             shared,
             thread,
@@ -421,6 +426,7 @@ impl Engine {
     pub fn decode_injector(&self) -> DecodeInjector {
         DecodeInjector {
             tx: self.inject_tx.clone(),
+            stream_tx: self.stream_tx.clone(),
             span: self.shared.span.clone(),
         }
     }

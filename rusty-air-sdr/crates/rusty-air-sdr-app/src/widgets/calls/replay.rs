@@ -103,7 +103,7 @@ impl Replay {
 
 impl CallsPanel {
     pub(super) fn clip(&self, c: &Call) -> Option<Clip> {
-        if c.active || c.encrypted || c.elsewhere() || c.wide_freq_hz.is_some() {
+        if c.active || c.encrypted || c.elsewhere() || !c.has_audio_route() {
             return None;
         }
         self.desk.as_ref()?.lock().tapes.get(&c.id)?.clip.clone()

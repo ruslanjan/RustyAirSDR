@@ -363,7 +363,7 @@ impl CallRecorder {
             let mut checked = self.checked.clone();
             for c in &d.calls {
                 let wanted = (auto && !c.elsewhere()) || d.save.contains(&c.id);
-                if !wanted || c.encrypted || c.elsewhere() || c.wide_freq_hz.is_some() || self.done.contains(&c.id) {
+                if !wanted || c.encrypted || c.elsewhere() || !c.has_audio_route() || self.done.contains(&c.id) {
                     continue;
                 }
                 ready(&mut dir, &mut checked, &self.shared);
@@ -410,11 +410,23 @@ impl CallRecorder {
             d.dir.clone_from(dir);
             let heard = lock(&self.shared.heard).clone();
             let sounding = |c: &Call| heard.get(&c.id).is_some_and(|t| now.saturating_duration_since(*t) < QUIET);
-            // Whole span sends decodes, not the samples of the other carriers.
-            let live = |c: &Call| c.wide_freq_hz.is_none() && on_air(c, wall, sounding(c));
+            let live = |c: &Call| c.has_audio_route() && on_air(c, wall, sounding(c));
             // the call of each stream: the newest call on the air of each slot, and the newest of all for the one sound
             let mut route: HashMap<String, (u64, SystemTime)> = HashMap::new();
-            for c in d.calls.iter().filter(|c| live(c)) {
+            for c in &d.calls {
+                if let Some(hz) = c.wide_freq_hz {
+                    // One wide stream belongs only to this transmission. Allow queued audio
+                    // to arrive after release, even if start and end came in the same frame.
+                    if let Some(key) = &c.wide_stream
+                        && !c.encrypted && !c.elsewhere()
+                        && (live(c) || self.ending.get(&c.id).is_none_or(|t| now.duration_since(*t) < END_TAIL))
+                    {
+                        self.freq.insert(c.id, hz);
+                        route.insert(key.clone(), (c.id, c.last));
+                    }
+                    continue;
+                }
+                if !live(c) { continue; }
                 self.freq.entry(c.id).or_insert(freq_hz);
                 // A TETRA setup or grant alone doesn't own the slot. Wait for
                 // its voice start, with the first samples kept in pre-roll.
@@ -438,7 +450,7 @@ impl CallRecorder {
             let ids: HashSet<u64> = d.calls.iter().map(|c| c.id).collect();
             for c in &d.calls {
                 let id = c.id;
-                let wanted = c.wide_freq_hz.is_none() && ((auto && !c.elsewhere()) || d.save.contains(&id));
+                let wanted = c.has_audio_route() && ((auto && !c.elsewhere()) || d.save.contains(&id));
                 if self.done.contains(&id) {
                     continue;
                 }

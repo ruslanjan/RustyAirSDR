@@ -437,3 +437,6 @@ fn a_save_that_waits_is_handed_over_after_the_deadline() {
         std::thread::sleep(Duration::from_millis(5));
     }
 }
+
+#[path = "wide_call_tests.rs"]
+mod wide;

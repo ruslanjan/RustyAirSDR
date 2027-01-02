@@ -368,16 +368,7 @@ impl Worker {
         if let Some(r) = self.retune.take() {
             self.apply_retune(r);
         }
-        for d in self
-            .q
-            .inject_rx
-            .try_iter()
-            .take(INJECT_PER_LOOP)
-            .collect::<Vec<_>>()
-        {
-            self.injected += 1;
-            self.deliver_decode(d);
-        }
+        self.take_injected();
         self.tell_state();
         Flow::Go
     }

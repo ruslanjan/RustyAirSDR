@@ -9,12 +9,13 @@
 | [Tuning and bandwidth](channel.md) | Core tuning, drag bounds, sidebands, filter settings and registry costs |
 | [Radio processing](radio.md) | Signal chain, audio, FEC, scans, channelization and bearing estimates |
 | [Receiver stages](receiver-modes.md) | 67 mode packages, two named source anchors per package, plus built-ins and registry operations |
+| [TETRA call audio](tetra.md) | Voice selection, codec output, whole-span routing, replay limits and verification |
 | [Platform](platform.md) | Rendering, hardware adapters, network data paths, storage, plugins and CLI |
 | [Media](media.md) | Codecs, voice, video generation, transmit, geography, propagation and amateur radio |
 | [Protocol helpers](protocols.md) | 29 sibling packages, including four absent from the app lockfile |
 | [Service contracts and measurements](services.md) | Framing, costs, limits, deployment, smoke timings and rollback |
 
-The [package index](packages.tsv) covers all 40 main crates, 67 ported packages and 29 helper packages. The [mode index](modes.tsv) accounts for all 409 catalog IDs. There are 4,136 Rust files under package source directories, with 39,962 source lines matching function declarations. Those counts include tests and conditional code. A package link points to a review of selected algorithms within it. It does **not** certify every function, branch, generated mode, optional plugin or third-party library. The legacy C++ tree is outside the active application. A complete per-algorithm audit remains open.
+The [package index](packages.tsv) covers all 40 main crates, 67 ported packages and 29 helper packages. The [mode index](modes.tsv) accounts for all 409 catalog IDs. There are 4,141 Rust files under package source directories, with 40,004 source lines matching function declarations. Those counts include tests and conditional code. A package link points to a review of selected algorithms within it. It does **not** certify every function, branch, generated mode, optional plugin or third-party library. The legacy C++ tree is outside the active application. A complete per-algorithm audit remains open.
 
 Here **Big O** bounds work per operation. **Big M** means an asymptotic bound on peak live memory, also expressed using O notation. Each section defines its own input dimensions. Variable names are local to the table. Bounds count fixed-size elements unless bytes are specified. Include the maximum simultaneous capacity of buffers and queues when sizing a deployment. Constant-time operations on fixed-width fields can still have large constants. Bounds alone cannot diagnose the observed lag.
 
@@ -30,6 +31,9 @@ Weights for these changes reflect the reported lag and the need for independent 
 | Remove the unused KAWS timing sort | 4 | 4 | 3 | 5 | 3.95 | Eliminates a temporary vector and sort, with fixed normalization unchanged. Compiler-dependent speed benefit. |
 | Separate update policy and network code, keep user-triggered lookup | 3 | 4 | 5 | 5 | 4.10 | The former lookup was already threaded. No expected live-radio CPU saving. Version and release logic can be tested without the app. |
 | Provide optional analysis and update processes with bounded loopback transport | 3 | 3 | 5 | 3 | 3.50 | Strong process isolation. Adds startup, serialized bytes, local trust assumptions and independent configuration. Direct detector was faster in the smoke test. |
+| Keep wide TETRA replay on a bounded recorder queue | 5 | 3 | 5 | 4 | 4.40 | Separate route per channel, slot and transmission. Drops audio on overflow. See [replay limits](tetra.md). |
+| Page the TETRA timeline and sample retained waveforms | 5 | 5 | 4 | 4 | 4.55 | At most eight lanes per page. Short transients can fall between sampled points. |
+| Expose basic-link and short-data counters in the cell table | 4 | 5 | 4 | 5 | 4.40 | Fixed counters per receiver. More table updates when protocol units arrive. |
 | Split the live DSP chain into network services per stage, deferred | 1 | 1 | 5 | 1 | 2.00 | Adds queue jitter and copies at every stage. At 1.475 MS/s each f32 complex stream alone is 11.8 MB/s. No measured benefit to justify deployment. |
 
 ## Independent review

@@ -7,6 +7,19 @@
 use super::{CallsPanel, Decode, End, IDLE, REJOIN, RELEASE_TAIL, VOICE_MAX, get, known};
 use std::time::Duration;
 
+/// A wide event must never claim a tuned slot or another slot's sound.
+pub(super) fn route(d: &Decode, slot: &str) -> Option<String> {
+    use rusty_air_sdr_wide::bank::{ChannelId, tetra_stream};
+    let key = get(d, "wide_stream")?;
+    let mut parts = key.strip_prefix("wide:tetra:")?.split(':');
+    let id = ChannelId(parts.next()?.parse().ok()?);
+    if parts.next()? != slot {
+        return None;
+    }
+    let canonical = tetra_stream(id, slot, parts.next()?.parse().ok()?)?;
+    (key == canonical).then_some(canonical)
+}
+
 pub(super) enum Join {
     New,
     Row(usize),

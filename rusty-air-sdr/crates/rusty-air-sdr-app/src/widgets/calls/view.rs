@@ -30,9 +30,12 @@ impl CallsPanel {
     /// The ids of the calls to show, in the order of the list.
     pub fn visible(&self) -> Vec<u64> {
         let tokens: Vec<String> = self.search.split_whitespace().map(str::to_lowercase).collect();
+        // A mixed receiver bank can deliver other protocols while TETRA is tuned.
+        let tetra_only = self.show_timeline();
         let mut v: Vec<&Call> = self
             .calls
             .iter()
+            .filter(|c| !tetra_only || c.mode == ModeId("tetra"))
             .filter(|c| self.in_view(c) && (!self.only_active || c.active) && (!self.only_kept || c.keep))
             .filter(|c| {
                 tokens.is_empty() || {

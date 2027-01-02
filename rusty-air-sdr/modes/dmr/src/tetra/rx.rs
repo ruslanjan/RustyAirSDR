@@ -51,6 +51,8 @@ pub(super) struct Cell {
     pub traffic_slots: [u64; 4],
     pub encrypted: u64,
     pub by_pd: [u64; 8],
+    /// Status, text, location and other short data, after repeat suppression.
+    pub short_data: [u64; 4],
     pub blocks_ok: u64,
     pub blocks_bad: u64,
 }

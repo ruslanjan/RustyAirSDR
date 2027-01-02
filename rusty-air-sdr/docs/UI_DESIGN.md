@@ -134,7 +134,7 @@ In this order. "Main tab" is the one that opens when the user picks the mode.
 |---|---|---|---|
 | Aircraft | Aircraft in a table and on a map | Aviation modes | Aviation modes |
 | Band scan | The channels of the band and the stations found | DAB, DVB-T/T2 | - |
-| Calls | One row for each voice call: who, how long, state, sound | Digital voice and trunked modes | Those modes |
+| Calls | One row for each voice call with its participants, length, state and sound. Whole span shows the frequency in the details. TETRA also offers a timeline with a waveform when replay is available. | Digital voice and trunked modes | Those modes |
 | Decodes | One row for each message of this mode | Modes that make messages | All modes not named elsewhere |
 | Text | Running text, one page for each channel | CW, RTTY, teletext and other text modes | Those modes |
 | Images | Pictures, also while they come in | TV, weather satellites, SSTV, fax | Those modes |
@@ -470,7 +470,6 @@ the running app (Windows, simulated radio, 1400 x 860, 1024 x 700 and 390 x 800)
 | G30 | The carriers in the Reception tab have headers and no text when empty | T7 | Seen |
 | G36 | Scan > Automate: the automation rules are edited as raw JSON | What the app is for (plain words) | Seen |
 | G38 | A mode that makes one table still calls the tab "Tables", not by the name of the table | The right panel | Code |
-| G39 | With Whole span, a call in the Calls tab does not say on which frequency it was heard | T1 | Seen |
 | G41 | The Trunking panel shows "Grants 0" and two empty tables while grants are decoded, and does not say that Follow calls is off | T1 | Reported from pictures |
 | G37 | Scan > Hunt has Hold, Skip and Lock out twice, and its own log beside the Log tab | Principle 1 | Seen |
 

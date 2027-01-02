@@ -10,6 +10,38 @@ pub fn need_bw(info: &ModeInfo) -> f64 {
     info.bandwidth.abs().max(0.8 * info.sample_rate)
 }
 
+fn tetra_slot(slot: &str) -> Option<usize> {
+    ["1", "2", "3", "4"].iter().position(|&s| slot == s)
+}
+
+/// A recorder route unique to a wide channel, slot and transmission.
+/// Reusing a slot must never feed a later call from the old pre-roll.
+pub fn tetra_stream(id: ChannelId, slot: &str, transmission: u64) -> Option<String> {
+    tetra_slot(slot)?;
+    Some(format!("wide:tetra:{}:{slot}:{transmission}", id.0))
+}
+
+fn announce(c: &mut Chan, d: &mut Decode) -> Option<usize> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+
+    // Only the bank assigns recorder routes.
+    d.fields.retain(|(k, _)| k != "wide_stream");
+    if c.spec.mode.0 != "tetra" || d.mode != c.spec.mode {
+        return None;
+    }
+    let get = |key: &str| d.fields.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str());
+    if get("voice") != Some("on") {
+        return None;
+    }
+    let slot = get("timeslot")?;
+    let index = tetra_slot(slot)?;
+    let key = tetra_stream(c.id, slot, NEXT.fetch_add(1, Ordering::Relaxed))?;
+    c.streams[index] = Some(key.clone());
+    d.fields.push(("wide_stream".into(), key));
+    Some(index)
+}
+
 /// Keep and pass on what one receiver block gave.
 pub(super) fn take_output(
     c: &mut Chan,
@@ -24,11 +56,25 @@ pub(super) fn take_output(
         while c.recent.len() > RECENT_DECODES {
             c.recent.pop_front();
         }
-        let d = d
+        let mut d = d
             .field(FIELD_CHANNEL, &label)
             .field(FIELD_FREQ, format!("{:.0}", c.spec.freq_hz));
+        let announced = announce(c, &mut d);
         if !out.is_some_and(|o| o.send(d)) {
+            if let Some(slot) = announced {
+                c.streams[slot] = None;
+            }
             *dropped += 1;
+        }
+    }
+    // Use only the per-slot recorder output. The selected speaker track
+    // duplicates one slot and must not enter another receiver's main audio.
+    if c.spec.mode.0 == "tetra" && let Some(sink) = out {
+        for mut a in o.streams.drain(..) {
+            if let Some(key) = tetra_slot(&a.stream).and_then(|i| c.streams[i].as_ref()) {
+                a.stream.clone_from(key);
+                sink.stream(a);
+            }
         }
     }
     for t in o.text.drain(..) {

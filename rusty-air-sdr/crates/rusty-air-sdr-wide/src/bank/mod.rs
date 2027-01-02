@@ -34,7 +34,7 @@ mod process;
 mod spec;
 
 use output::take_output;
-pub use output::{need_bw, usable_span};
+pub use output::{need_bw, tetra_stream, usable_span};
 use spec::yes;
 
 /// Most channels in one bank.
@@ -81,6 +81,8 @@ pub struct ChannelSpec {
 pub trait DecodeOut: Send {
     /// False when the decode was lost (a full queue, an ended engine).
     fn send(&self, d: Decode) -> bool;
+    /// Per-call sound for recorder taps. Decode-only sinks can ignore it.
+    fn stream(&self, _audio: rusty_air_sdr_core::codec::StreamAudio) {}
     /// The best locked channel (None: no channel is locked), for the
     /// status of the main window. At most each 100 ms, and at once when a
     /// channel locks or no channel stays locked.
@@ -156,6 +158,8 @@ struct Chan {
     level: f32,
     status: RxStatus,
     voice: bool,
+    /// Last successfully announced transmission on each TETRA slot.
+    streams: [Option<String>; 4],
     decodes: u64,
     recent: VecDeque<(SystemTime, String)>,
     text: String,

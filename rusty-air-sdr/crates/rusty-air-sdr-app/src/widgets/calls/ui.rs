@@ -71,7 +71,10 @@ impl CallsPanel {
             return self.phone_ui(ui, caps, empty);
         }
         let count = self.count();
-        ui.horizontal_wrapped(|ui| self.tools(ui));
+        ui.horizontal_wrapped(|ui| {
+            self.timeline_button(ui);
+            self.tools(ui);
+        });
         if caps.any() && !self.replay.active() {
             self.listen_row(ui, caps);
         }
@@ -81,11 +84,23 @@ impl CallsPanel {
             empty.show(ui);
             return;
         }
-        if self.selected.is_none_or(|id| self.find(id).is_none()) {
+        if self.selected.is_none_or(|id| !shown.contains(&id)) {
             self.selected = shown.first().copied();
         }
-        let details_h = if self.selected.is_some() { 230.0 } else { 0.0 };
+        let details_h = if self.selected.is_some() {
+            if self.show_timeline() { (ui.available_height() * 0.45).min(230.0) } else { 230.0 }
+        } else { 0.0 };
         let list_h = (ui.available_height() - details_h).max(80.0);
+        if self.show_timeline() {
+            egui::ScrollArea::vertical().id_salt("calls-timeline").max_height(list_h).show(ui, |ui| {
+                self.draw_timeline(ui, &shown, false);
+            });
+            if let Some(id) = self.selected.filter(|id| shown.contains(id)) {
+                ui.separator();
+                self.details(ui, id, caps);
+            }
+            return;
+        }
         let row_h = ui.text_style_height(&egui::TextStyle::Body) + 4.0;
         let compact = ui.available_width() < 490.0;
         let mut listen = None;
@@ -358,7 +373,12 @@ impl CallsPanel {
             let secs = c.length_s().map_or(String::new(), |s| format!(", {s:.0} s"));
             ui.label(RichText::new(format!("{}{secs}", c.name())).strong());
             if let Some(hz) = c.wide_freq_hz {
-                ui.weak(format!("Whole span heard this call at {:.5} MHz. No audio was captured.", hz / 1e6));
+                ui.weak(format!("Whole span heard this call at {:.5} MHz.", hz / 1e6));
+                if c.active && c.has_audio_route() && !c.encrypted {
+                    ui.weak("Live sound stays on the tuned channel. Replay is available after the call if speech was captured.");
+                } else if playable.is_none() && !c.encrypted {
+                    ui.weak("No replay audio available. Tune to this frequency to listen live.");
+                }
             } else if !c.active && !c.elsewhere() && !c.encrypted && playable.is_none() {
                 ui.weak("No audio available for replay.");
             }

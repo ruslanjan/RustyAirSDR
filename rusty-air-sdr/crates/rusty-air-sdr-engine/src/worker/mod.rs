@@ -124,6 +124,7 @@ pub(crate) struct Queues {
     pub text_rx: ChanRx<TextOut>,
     pub tap_rx: ChanRx<TapMsg>,
     pub inject_rx: ChanRx<Decode>,
+    pub stream_rx: ChanRx<rusty_air_sdr_core::codec::StreamAudio>,
 }
 
 /// Messages from `Engine::add_tap` and `Engine::remove_tap`.

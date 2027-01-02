@@ -53,6 +53,7 @@ pub struct Waterfall {
     /// The columns of the ring that the texture holds (more than the screen shows, so that a pan does not make it
     /// again), and its width.
     held: (Range<usize>, usize),
+    zoom: columns::Zoom,
     /// The columns on the screen.
     #[cfg(test)]
     seen: Range<usize>,
@@ -98,6 +99,7 @@ impl Default for Waterfall {
             full_upload: true,
             scratch: Vec::new(),
             held: (0..1, 1),
+            zoom: Default::default(),
             #[cfg(test)]
             seen: 0..1,
             place: None,
@@ -116,35 +118,10 @@ impl Default for Waterfall {
     }
 }
 
-/// The columns of a ring of `width` columns that touch the part `lo..hi`
-/// of the band (fractions, 0 = the low edge). At least one column.
-pub fn view_columns(width: usize, lo: f64, hi: f64) -> Range<usize> {
-    let w = width.max(1);
-    let (lo, hi) = if lo.is_finite() && hi.is_finite() && hi > lo { (lo, hi) } else { (0.0, 1.0) };
-    let a = ((lo * w as f64).floor().max(0.0) as usize).min(w - 1);
-    let b = ((hi * w as f64).ceil().max(0.0) as usize).clamp(a + 1, w);
-    a..b
-}
-
-/// The columns that the texture holds and its width, for a view (fractions of a ring of `width` columns) on `px`
-/// pixels: the view and half its width on each side, so that a pan only moves the texture. What it holds now (`now`)
-/// stays while the view is in it and its columns are about as fine as the pixels.
-fn hold_columns(width: usize, view: (f64, f64), px: usize, max: usize, now: &(Range<usize>, usize)) -> (Range<usize>, usize) {
-    let cols = view_columns(width, view.0, view.1);
-    // texture columns for a column of the ring: the same while a view moves over the edge of the band
-    let across = ((view.1 - view.0) * width as f64).max(1.0);
-    let need = if across.is_finite() { (px as f64 / across).min(1.0) } else { 1.0 };
-    let (held, tex_w) = (&now.0, now.1);
-    let have = tex_w as f64 / held.len().max(1) as f64;
-    if held.start <= cols.start && held.end >= cols.end && held.end <= width.max(1) && have >= 0.99 * need && (have <= 2.0 * need || held.len() <= cols.len()) {
-        return now.clone();
-    }
-    let room = cols.len() / 2;
-    let all = cols.start.saturating_sub(room)..(cols.end + room).min(width.max(1));
-    let tex_w = (all.len() as f64 * need).ceil() as usize;
-    let len = all.len();
-    (all, tex_w.clamp(1, max.min(len)))
-}
+mod columns;
+#[cfg(test)]
+use columns::view_columns;
+use columns::hold_columns;
 
 fn row_floor(shown: &[f32], span: (f64, f64), inner: (f64, f64)) -> Option<f32> {
     let part = &shown[part_bins(shown.len(), span, inner)];
@@ -433,19 +410,6 @@ impl Waterfall {
         // still provide one texel per pixel. Only upload the new row as we pan.
         let full = ((px as f64 / span).ceil() as usize).min(width);
         let limit = max_side.min(8192).min(PAN_TEXELS / rows);
-        let held = if self.tuning.is_live() && !self.fine_on && full <= limit {
-            (0..width, full.max(1).next_power_of_two().min(width).min(limit))
-        } else {
-            hold_columns(width, view, px, MAX_COLUMNS.min(max_side), &self.held)
-        };
-        if held != self.held {
-            self.held = held;
-            self.full_upload = true;
-        }
-        #[cfg(test)]
-        {
-            self.seen = view_columns(self.active().width(), view.0, view.1);
-        }
         let recolor = match self.colored {
             Some((m, l)) => m != map || l.differs(&levels),
             None => true,
@@ -457,6 +421,25 @@ impl Waterfall {
             self.colored = Some((map, levels));
             self.full_upload = true;
             self.pan_history = None;
+        }
+        let held = if self.tuning.is_live() && !self.fine_on && full <= limit {
+            let cached = (!self.full_upload && self.texture.is_some() && self.held.0 == (0..width)).then_some(self.held.1);
+            let (cols, wait) = self.zoom.live(ui.input(|i| i.time), full, width.min(limit), cached);
+            if let Some(delay) = wait {
+                ui.ctx().request_repaint_after(delay);
+            }
+            (0..width, cols)
+        } else {
+            self.zoom = Default::default();
+            hold_columns(width, view, px, MAX_COLUMNS.min(max_side), &self.held)
+        };
+        if held != self.held {
+            self.held = held;
+            self.full_upload = true;
+        }
+        #[cfg(test)]
+        {
+            self.seen = view_columns(self.active().width(), view.0, view.1);
         }
         if self.full_upload || self.texture.is_none() {
             self.upload(ui);

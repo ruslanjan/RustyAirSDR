@@ -47,6 +47,31 @@ pub(super) struct Sent {
     pub(super) begun: Option<Begun>,
 }
 
+impl Sent {
+    /// Compare only the selected mode. None in the result resets a key.
+    /// The initial mode parameters were already sent during mode selection.
+    pub(super) fn parameter_changes(
+        &mut self,
+        current: Option<&std::collections::BTreeMap<String, String>>,
+    ) -> Vec<(String, Option<String>)> {
+        let empty = std::collections::BTreeMap::new();
+        let now = current.unwrap_or(&empty);
+        let Some(old) = self.params.as_ref() else {
+            self.params = Some(now.clone());
+            return Vec::new();
+        };
+        if old == now {
+            return Vec::new();
+        }
+        let resets = old.keys().filter(|k| !now.contains_key(*k)).map(|key| (key.clone(), None));
+        let updates = now.iter().filter(|(k, v)| old.get(*k) != Some(*v))
+            .map(|(key, value)| (key.clone(), Some(value.clone())));
+        let changes = resets.chain(updates).collect();
+        self.params = Some(now.clone());
+        changes
+    }
+}
+
 /// Spectrum frames a newly opened server must send before it is saved
 /// (half a second).
 const SERVER_FRAMES: u64 = 15;
@@ -118,4 +143,22 @@ mod tests {
         form.device_args = " ".into();
         assert!(PendingServer::of(&form).is_none());
     }
+}
+
+#[test]
+fn mode_changes_reuse_the_unchanged_map_and_reset_removed_parameters_first() {
+    use std::collections::BTreeMap;
+    let mut sent = Sent::default();
+    let mut map = BTreeMap::from([("z".into(), "old".into()), ("b".into(), "keep".into())]);
+    assert!(sent.parameter_changes(Some(&map)).is_empty());
+    let saved = sent.params.as_ref().unwrap()["b"].as_ptr();
+    assert!(sent.parameter_changes(Some(&map)).is_empty());
+    assert_eq!(sent.params.as_ref().unwrap()["b"].as_ptr(), saved);
+    map.remove("z");
+    map.insert("a".into(), "new".into());
+    assert_eq!(sent.parameter_changes(Some(&map)), vec![("z".into(), None), ("a".into(), Some("new".into()))]);
+    map.insert("a".into(), "updated".into());
+    assert_eq!(sent.parameter_changes(Some(&map)), vec![("a".into(), Some("updated".into()))]);
+    assert_eq!(sent.parameter_changes(None), vec![("a".into(), None), ("b".into(), None)]);
+    assert!(sent.parameter_changes(None).is_empty());
 }

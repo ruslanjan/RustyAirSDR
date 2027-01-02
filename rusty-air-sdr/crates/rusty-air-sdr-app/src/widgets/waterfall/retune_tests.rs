@@ -382,3 +382,38 @@ fn a_drag_does_not_change_the_colours_of_the_rows() {
     w.render_row(w.ring.head(), per);
     assert_ne!(w.scratch[300], before);
 }
+
+#[test]
+fn live_zoom_only_rebuilds_history_when_the_view_settles() {
+    let ctx = egui::Context::default();
+    let mut w = Waterfall::default();
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(384.0, 32.0));
+    let mut db = vec![-110.0; 4096];
+    db[2049] = -10.0;
+    let mut frame = |seq: u64, span: f64, time: f64| {
+        w.follow_live(100e6, RATE);
+        w.feed(&db, seq, None);
+        let view = (0.5 - span / 2.0, 0.5 + span / 2.0);
+        let input = egui::RawInput { time: Some(time), max_texture_side: Some(4096), ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| w.paint(ui, rect, view, ColorMap::Turbo, WfLevels::Fixed(-100.0, -20.0)));
+        let updates = std::mem::take(&mut out.textures_delta.set);
+        out.textures_delta.clear();
+        let tex = w.texture.as_ref().unwrap();
+        assert_eq!(w.held.0, 0..4096);
+        assert_eq!(w.shown().0, view_columns(4096, view.0, view.1));
+        let changes = &updates[&tex.id()];
+        let last = changes.last().unwrap();
+        let egui::ImageData::Color(image) = &last.image;
+        assert!(image.pixels().contains(&w.lut[255]), "lost the narrow peak on frame {seq}");
+        (changes.iter().any(|d| d.image.height() > 1), tex.resolution()[0])
+    };
+    assert_eq!(frame(0, 0.8, 0.0), (true, 512));
+    for seq in 1..=44 {
+        // Sweep from 480 to 1,920 required columns, then back again.
+        let span = 0.2 + 0.15 * ((seq as i32 % 8) - 4).abs() as f64;
+        let (rebuilt, _) = frame(seq, span, seq as f64 / 60.0);
+        assert!(!rebuilt, "rebuilt all rows on zoom frame {seq}");
+    }
+    assert_eq!(frame(45, 0.2, 1.0), (true, 2048));
+    assert_eq!(frame(46, 0.2, 1.05), (false, 2048));
+}

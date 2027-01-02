@@ -83,15 +83,12 @@ impl RustyAirSdrApp {
     /// A setting that went back to the default (its key removed) puts the
     /// receiver back to the mode's default at once (review finding 13).
     fn sync_params(&mut self) {
-        let now = self.s.params.get(self.s.mode.0).cloned().unwrap_or_default();
-        let Some(old) = self.sent.params.replace(now.clone()) else { return };
-        for key in old.keys().filter(|k| !now.contains_key(*k)) {
-            self.send(Command::ResetParam { key: key.clone() });
-        }
-        for (key, value) in now {
-            if old.get(&key) != Some(&value) {
-                self.send(Command::SetParam { key, value });
-            }
+        let current = self.s.params.get(self.s.mode.0);
+        for (key, value) in self.sent.parameter_changes(current) {
+            self.send(match value {
+                Some(value) => Command::SetParam { key, value },
+                None => Command::ResetParam { key },
+            });
         }
     }
 
@@ -268,47 +265,47 @@ impl RustyAirSdrApp {
         if !self.engine.is_ok() {
             return;
         }
-        let s = self.s.clone();
+        // Read only engine-facing settings. A frame should never copy
+        // inactive modes, scan presets, favourites or other UI state.
         macro_rules! push {
             ($field:ident, $value:expr, $cmd:expr) => {
-                if self.sent.$field != Some($value) {
-                    if self.send($cmd) {
-                        self.sent.$field = Some($value);
-                    }
+                if self.sent.$field != Some($value) && self.send($cmd) {
+                    self.sent.$field = Some($value);
                 }
             };
         }
-        if self.sent.mode != Some(s.mode) && self.send(Command::SetMode(s.mode)) {
-            self.sent.mode = Some(s.mode);
+        if self.sent.mode != Some(self.s.mode) && self.send(Command::SetMode(self.s.mode)) {
+            self.sent.mode = Some(self.s.mode);
             self.send_saved_params();
             self.sent.params = None; // the new mode's settings are the base
         }
         // Keep only the newest pan. Never send the new offset against an
         // old centre. A click or other tuning command bypasses this wait.
-        let pan = self.pending_pan.take() == Some((s.center, s.offset));
-        if self.sent.center != Some(s.center) && s.center.is_finite() {
+        let pan = self.pending_pan.take() == Some((self.s.center, self.s.offset));
+        if self.sent.center != Some(self.s.center) && self.s.center.is_finite() {
             if pan && let (Some(from), Some(last)) = (self.sent.center, self.last_center_send)
-                && let Some(wait) = pan_wait(s.center - from, self.display_band().rate, last.elapsed())
+                && let Some(wait) = pan_wait(self.s.center - from, self.display_band().rate, last.elapsed())
             {
-                self.pending_pan = Some((s.center, s.offset));
+                self.pending_pan = Some((self.s.center, self.s.offset));
                 self.egui_ctx.request_repaint_after(wait);
-            } else if self.send(Command::SetTuning { center: s.center, offset: s.offset }) {
-                (self.sent.center, self.sent.offset) = (Some(s.center), Some(s.offset));
+            } else if self.send(Command::SetTuning { center: self.s.center, offset: self.s.offset }) {
+                (self.sent.center, self.sent.offset) = (Some(self.s.center), Some(self.s.offset));
                 self.last_center_send = Some(Instant::now());
             }
         } else {
-            push!(offset, s.offset, Command::SetOffset(s.offset));
+            push!(offset, self.s.offset, Command::SetOffset(self.s.offset));
         }
         // gain and ppm go to the device: at most 5 per second while a slider moves
         let device_ready = self.last_device_send.is_none_or(|t| t.elapsed() >= DEVICE_PERIOD);
         let stages = self.pending_stages();
         // automatic gain is sent only after a gain by hand: a radio opens with it by itself, unless its arguments say
         // another gain, which must stay
-        let gain_pending = self.sent.gain != Some(s.gain()) && (s.gain().is_some() || self.sent.gain.is_some());
-        let device_pending = gain_pending || self.sent.ppm != Some(s.ppm) || !stages.is_empty();
+        let gain = self.s.gain();
+        let gain_pending = self.sent.gain != Some(gain) && (gain.is_some() || self.sent.gain.is_some());
+        let device_pending = gain_pending || self.sent.ppm != Some(self.s.ppm) || !stages.is_empty();
         if device_pending && device_ready {
             if gain_pending {
-                push!(gain, s.gain(), Command::SetGain(s.gain()));
+                push!(gain, gain, Command::SetGain(gain));
             }
             for (key, value) in stages {
                 if self.send(Command::SetGainStage { key: key.clone(), value }) {
@@ -318,47 +315,51 @@ impl RustyAirSdrApp {
                     };
                 }
             }
-            push!(ppm, s.ppm, Command::SetPpm(s.ppm));
+            push!(ppm, self.s.ppm, Command::SetPpm(self.s.ppm));
             self.last_device_send = Some(Instant::now());
         } else if device_pending {
             self.poke();
         }
-        let dc = s.prefs.dc_mode(s.dc_removal);
+        let dc = self.s.prefs.dc_mode(self.s.dc_removal);
         push!(dc_mode, dc, Command::SetDcMode(dc));
-        push!(station_search, !s.prefs.no_station_search, Command::SetStationSearch(!s.prefs.no_station_search));
-        push!(iq_correction, s.iq_correction, Command::SetIqCorrection(s.iq_correction));
-        if self.sent.bias_tee != Some(s.bias_tee) && (s.bias_tee || self.sent.bias_tee.is_some()) {
+        push!(station_search, !self.s.prefs.no_station_search, Command::SetStationSearch(!self.s.prefs.no_station_search));
+        push!(iq_correction, self.s.iq_correction, Command::SetIqCorrection(self.s.iq_correction));
+        if self.sent.bias_tee != Some(self.s.bias_tee) && (self.s.bias_tee || self.sent.bias_tee.is_some()) {
             // the bias-tee is sent once the user turned it on (off is the radio's own default)
-            if self.send(Command::SetBiasTee(s.bias_tee)) {
-                self.sent.bias_tee = Some(s.bias_tee);
+            if self.send(Command::SetBiasTee(self.s.bias_tee)) {
+                self.sent.bias_tee = Some(self.s.bias_tee);
                 // remembered with the radio it is for (Settings::sanitized)
-                self.s.bias_tee_radio = s.bias_tee.then(|| self.sent.source.clone().or_else(|| s.source.to_kind().ok())).flatten();
+                self.s.bias_tee_radio = self.s.bias_tee.then(|| self.sent.source.clone().or_else(|| self.s.source.to_kind().ok())).flatten();
             }
         }
-        if self.sent.rf_amp != Some(s.rf_amp) && (s.rf_amp || self.sent.rf_amp.is_some()) {
-            // the amplifier follows only the user's own switch
-            if self.send(Command::SetAmp(s.rf_amp)) {
-                self.sent.rf_amp = Some(s.rf_amp);
-            }
+        // The amplifier follows only the user's own switch.
+        if self.s.rf_amp || self.sent.rf_amp.is_some() {
+            push!(rf_amp, self.s.rf_amp, Command::SetAmp(self.s.rf_amp));
         }
-        push!(radio, s.radio.clone(), Command::SetRadioSettings(s.radio.clone()));
-        push!(rate, s.sample_rate, Command::SetSampleRate(s.sample_rate));
-        if self.sent.second != Some(s.second.spec()) && (s.second.on || self.sent.second.is_some()) {
+        if self.sent.radio.as_ref() != Some(&self.s.radio) && self.send(Command::SetRadioSettings(self.s.radio.clone())) {
+            self.sent.radio = Some(self.s.radio.clone());
+        }
+        push!(rate, self.s.sample_rate, Command::SetSampleRate(self.s.sample_rate));
+        if self.sent.second != Some(self.s.second.spec()) && (self.s.second.on || self.sent.second.is_some()) {
             // the second mode is sent once the user ran it (off is the engine's own default)
-            if self.send(Command::SetSecondMode(s.second.spec())) {
-                self.sent.second = Some(s.second.spec());
+            if self.send(Command::SetSecondMode(self.s.second.spec())) {
+                self.sent.second = Some(self.s.second.spec());
             }
         }
-        push!(volume, s.volume, Command::SetVolume(s.volume));
-        push!(audio_device, s.audio_device.clone(), Command::SetAudioDevice(s.audio_device.clone()));
-        // only one receiver plays its sound
-        let mute = s.muted || self.silenced || self.calls.replay.active();
-        push!(muted, mute, Command::SetMute(mute));
-        if self.sent.cleanup.as_ref() != Some(&s.cleanup) && self.send(Command::SetCleanupBank(s.cleanup.clone())) {
-            self.sent.cleanup = Some(s.cleanup.clone());
+        push!(volume, self.s.volume, Command::SetVolume(self.s.volume));
+        if self.sent.audio_device.as_ref() != Some(&self.s.audio_device) && self.send(Command::SetAudioDevice(self.s.audio_device.clone())) {
+            self.sent.audio_device = Some(self.s.audio_device.clone());
         }
-        push!(station, s.station.clone(), Command::SetStation(s.station.clone()));
-        let fft = s.prefs.fft_for_engine(s.fft_size);
+        // only one receiver plays its sound
+        let mute = self.s.muted || self.silenced || self.calls.replay.active();
+        push!(muted, mute, Command::SetMute(mute));
+        if self.sent.cleanup.as_ref() != Some(&self.s.cleanup) && self.send(Command::SetCleanupBank(self.s.cleanup.clone())) {
+            self.sent.cleanup = Some(self.s.cleanup.clone());
+        }
+        if self.sent.station.as_ref() != Some(&self.s.station) && self.send(Command::SetStation(self.s.station.clone())) {
+            self.sent.station = Some(self.s.station.clone());
+        }
+        let fft = self.s.prefs.fft_for_engine(self.s.fft_size);
         if self.sent.fft != Some(fft) && self.send(Command::SetFftSize(fft)) {
             self.sent.fft = Some(fft);
             self.waterfall.clear();
@@ -508,50 +509,4 @@ pub(super) fn recenter_for_rate(center: f64, offset: f64, rate: f64) -> Option<(
 }
 
 #[cfg(test)]
-mod rate_tests {
-    use super::recenter_for_rate;
-
-    #[test]
-    fn full_width_pan_batches_tiny_moves_and_delivers_the_last_target() {
-        use super::{Duration, pan_wait};
-        let ms = Duration::from_millis;
-        let mut sent = 0;
-        let mut last = 0;
-        for t in 1..=1000 {
-            if pan_wait((t - last) as f64 * 100.0, 725040.0, ms(t - last)).is_none() {
-                sent += 1;
-                last = t;
-            }
-        }
-        assert_eq!((sent, last), (12, 960));
-        assert_eq!(pan_wait(4000.0, 725040.0, ms(40)), Some(ms(40)));
-        assert_eq!(pan_wait(4000.0, 725040.0, ms(80)), None);
-        assert_eq!(pan_wait(-40000.0, 725040.0, ms(45)), None);
-    }
-
-    #[test]
-    fn enabling_middle_80_keeps_a_station_in_the_hidden_edge() {
-        use super::*;
-        let cc = eframe::CreationContext::_new_kittest(egui::Context::default());
-        let mut app = RustyAirSdrApp::new(&cc, crate::app::Options { no_engine: true, ..Default::default() });
-        app.s.source.kind = crate::settings::SourceType::Device;
-        (app.s.center, app.s.offset) = (11.861e6, -380e3);
-        let snap = std::sync::Arc::make_mut(&mut app.snap);
-        (snap.running, snap.sample_rate) = (true, 912e3);
-        app.keep_channel_in_band();
-        app.s.prefs.middle_80 = true;
-        app.keep_channel_in_band();
-        assert_eq!((app.s.center, app.s.offset), (11.481e6, 0.0));
-        assert_eq!(app.display_band().rate, 729_600.0);
-    }
-
-    #[test]
-    fn a_narrower_band_keeps_the_channel() {
-        // 2.4 MS/s at 427.75 MHz, channel at 428.85; MPT1327 asks 240 kS/s
-        assert_eq!(recenter_for_rate(427.75e6, 1.1e6, 240e3), Some((428.85e6, 0.0)));
-        // a channel that still fits stays where it is
-        assert_eq!(recenter_for_rate(428.829e6, 21e3, 240e3), None);
-        assert_eq!(recenter_for_rate(427.75e6, -100e3, 2.4e6), None);
-        assert_eq!(recenter_for_rate(427.75e6, -110e3, 240e3), Some((427.64e6, 0.0)));
-    }
-}
+mod rate_tests;

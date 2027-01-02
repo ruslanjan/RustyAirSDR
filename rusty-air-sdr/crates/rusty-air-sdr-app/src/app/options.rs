@@ -6,6 +6,31 @@
 
 use super::*;
 
+/// Options from the command line.
+#[derive(Debug, Default, Clone)]
+pub struct Options {
+    pub screenshot: Option<std::path::PathBuf>,
+    pub screenshot_frames: u64,
+    pub autostart: bool,
+    /// Do not start the engine thread (tests).
+    pub no_engine: bool,
+    /// The workspace tab and sub-tab to open ("scan/sweep").
+    pub tab: Option<String>,
+    /// Another radio: "driver" or "driver:args".
+    pub device: Option<String>,
+    /// Start the sweep of these bands (MHz) once the receiver runs.
+    pub sweep: Option<String>,
+    /// Open a part for a screenshot: "radio" (Radio settings of the left
+    /// panel) or "tuner" (the Tuner section).
+    pub show: Option<String>,
+    /// The size of the window in points (a screenshot of the phone layout).
+    pub size: Option<(f32, f32)>,
+    /// The zoom of the spectrum (a screenshot of a zoomed view).
+    pub zoom: Option<f32>,
+    /// The saved settings (None: a screenshot or a test).
+    pub store: Option<crate::settings_file::SettingsFile>,
+}
+
 impl RustyAirSdrApp {
     /// The options for screenshots: the tab, the radio and a sweep.
     pub(super) fn apply_options(&mut self, opts: &Options) {

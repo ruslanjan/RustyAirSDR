@@ -131,6 +131,7 @@ impl CallHistory {
                 self.calls.len() - 1
             }
         };
+        self.view = None;
         let c = &mut self.calls[i];
         c.events += 1;
         c.active = true;

@@ -33,6 +33,7 @@ mod listen;
 mod take;
 mod tetra;
 mod view;
+pub mod activity;
 
 use take::goes_on;
 
@@ -224,6 +225,7 @@ pub enum Sort {
 #[derive(Default)]
 pub struct CallHistory {
     calls: VecDeque<Call>,
+    view: Option<view::Selection>,
     next_id: u64,
     /// Counts the runs of the receiver; the mode and the frequency of this one.
     session: u64,
@@ -268,6 +270,7 @@ impl CallHistory {
 
     pub fn clear_matching(&mut self, tetra_only: bool) {
         let (mode, all) = (self.mode, self.all_modes);
+        self.view = None;
         self.calls.retain(|c| c.keep || (tetra_only && c.mode != ModeId("tetra")) || !(all || mode.is_none_or(|m| c.heard_in == m)));
     }
 
@@ -302,7 +305,8 @@ impl CallHistory {
                     continue;
                 }
                 // Keep the old session until the next grant or the voice confirms the match.
-                if !mode_kept || !c.elsewhere() {
+                if c.active && (!mode_kept || !c.elsewhere()) {
+                    self.view = None;
                     c.active = false;
                 }
             }
@@ -346,6 +350,7 @@ impl CallHistory {
 
     fn find_mut(&mut self, id: u64) -> Option<&mut Call> {
         let i = self.row_index(id)?;
+        self.view = None;
         self.calls.get_mut(i)
     }
 }

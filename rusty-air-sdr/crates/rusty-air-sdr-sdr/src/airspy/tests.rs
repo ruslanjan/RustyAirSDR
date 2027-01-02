@@ -318,3 +318,85 @@ fn a_change_that_fails_half_way_shows_what_the_radio_has() {
     assert!(s.set_gain(None).is_err());
     assert_eq!(s.describe(), before);
 }
+
+#[test]
+fn retune_discards_queued_iq_only_after_a_frequency_change() {
+    let b = airspy(&MINI);
+    let (mut s, _stream) = b.start("freq=98M", 6e6);
+    s.reader.feed.push(&[Complex32::new(0.1, 0.2); 64]);
+    s.set_center_frequency(98e6).unwrap();
+    s.set_center_frequency(98e6 + 0.3).unwrap();
+    assert_eq!(s.reader.feed.queue.len(), 64);
+    b.now().refuse = vec![Ev::Out(req::SET_FREQ, 0, 0, 97_000_000u32.to_le_bytes().to_vec())];
+    assert!(s.set_center_frequency(97e6).is_err());
+    assert_eq!(s.reader.feed.queue.len(), 64);
+    b.now().refuse.clear();
+    s.set_center_frequency(99e6).unwrap();
+    assert_eq!(s.reader.feed.queue.len(), 0);
+    assert_eq!(s.dropped_samples(), 0);
+}
+
+fn read_signal(s: &mut dyn Source, buf: &mut [Complex32]) {
+    let start = Instant::now();
+    loop {
+        let n = s.read(buf).unwrap();
+        if buf[..n].iter().any(|s| s.norm_sqr() > 0.0) {
+            return;
+        }
+        assert!(start.elapsed().as_secs() < 3, "no signal");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
+// Opt in separately to powering a compatible external LNA. Never save IQ.
+#[test]
+#[ignore = "requires an Airspy Mini and explicit antenna power setting"]
+fn measure_airspy_retune() {
+    let bias = std::env::var("AIRSPY_TEST_BIAS").expect("specify on or off");
+    assert!(matches!(bias.as_str(), "on" | "off"));
+    let mut s = AirspySource::open(&Args::parse(&format!("freq=98M,bias={bias}")), 6e6).unwrap();
+    assert_eq!(s.sample_rate(), 6e6);
+    let mut buf = vec![Complex32::default(); 65536];
+    for _ in 0..10 {
+        read_signal(&mut s, &mut buf);
+    }
+    let mut before = Vec::new();
+    let mut after = Vec::new();
+    let mut first = Vec::new();
+    for i in 0..10 {
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        before.push(s.reader.feed.queue.len());
+        let t = Instant::now();
+        s.set_center_frequency(if i % 2 == 0 { 99e6 } else { 98e6 }).unwrap();
+        after.push(s.reader.feed.queue.len());
+        read_signal(&mut s, &mut buf);
+        first.push(t.elapsed().as_micros());
+    }
+    before.sort_unstable();
+    after.sort_unstable();
+    first.sort_unstable();
+    println!("6 MS/s, bias={bias}, median queued samples {} -> {}, first read {} us, dropped {}",
+        before[4], after[4], first[4], s.dropped_samples());
+}
+
+#[test]
+#[ignore = "requires an Airspy HF+ without antenna power"]
+fn measure_airspyhf_retune() {
+    let mut s = crate::airspyhf::AirspyHfSource::open(&Args::parse("freq=98M"), 768000.).unwrap();
+    let mut buf = vec![Complex32::default(); 8192];
+    let mut times = Vec::new();
+    for i in 0..6 {
+        read_signal(&mut s, &mut buf);
+        let t = Instant::now();
+        let mut result = s.start_tune(if i % 2 == 0 { 99e6 } else { 98e6 }).unwrap();
+        while result.is_none() {
+            assert!(t.elapsed().as_secs() < 3);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            result = s.poll_tune().transpose().unwrap();
+        }
+        read_signal(&mut s, &mut buf);
+        times.push(t.elapsed().as_micros());
+    }
+    times.sort_unstable();
+    println!("HF+ {} S/s, median tune to first read {} us", s.sample_rate(), times[2]);
+}

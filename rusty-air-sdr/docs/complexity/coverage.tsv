@@ -3,13 +3,13 @@ crates/rusty-air-sdr-ac4	414	0	10	404	0	4
 crates/rusty-air-sdr-ais-phy	13	0	0	13	0	1
 crates/rusty-air-sdr-analysis	15	15	0	0	0	5
 crates/rusty-air-sdr-android	1	0	0	1	0	0
-crates/rusty-air-sdr-app	3131	295	4	2817	15	1450
+crates/rusty-air-sdr-app	3127	329	4	2779	15	1450
 crates/rusty-air-sdr-audio	240	240	0	0	0	103
 crates/rusty-air-sdr-bladerf	38	0	0	38	0	5
-crates/rusty-air-sdr-calls	56	56	0	0	0	9
+crates/rusty-air-sdr-calls	61	61	0	0	0	12
 crates/rusty-air-sdr-cli	22	0	0	22	0	2
 crates/rusty-air-sdr-codec-fake	6	0	0	6	0	0
-crates/rusty-air-sdr-codecs	94	0	0	94	0	16
+crates/rusty-air-sdr-codecs	94	94	0	0	0	16
 crates/rusty-air-sdr-core	169	145	0	0	24	60
 crates/rusty-air-sdr-decodes	26	26	0	0	0	11
 crates/rusty-air-sdr-dsp	374	369	0	0	5	113
@@ -18,7 +18,7 @@ crates/rusty-air-sdr-fec	33	33	0	0	0	9
 crates/rusty-air-sdr-fobos	26	0	0	26	0	0
 crates/rusty-air-sdr-geo	177	0	0	165	12	84
 crates/rusty-air-sdr-ham	644	0	1	642	1	132
-crates/rusty-air-sdr-hydrasdr	39	0	0	39	0	3
+crates/rusty-air-sdr-hydrasdr	39	39	0	0	0	3
 crates/rusty-air-sdr-ipc	14	14	0	0	0	3
 crates/rusty-air-sdr-libiio	21	0	0	21	0	0
 crates/rusty-air-sdr-lime	79	0	1	78	0	10
@@ -29,7 +29,7 @@ crates/rusty-air-sdr-remote	524	0	1	509	14	123
 crates/rusty-air-sdr-reports	14	14	0	0	0	4
 crates/rusty-air-sdr-rig	147	0	1	132	14	28
 crates/rusty-air-sdr-scan	721	0	1	703	17	280
-crates/rusty-air-sdr-sdr	1108	0	1	1079	28	338
+crates/rusty-air-sdr-sdr	1108	311	1	768	28	343
 crates/rusty-air-sdr-sdrplay	56	0	0	56	0	5
 crates/rusty-air-sdr-soapy	81	0	0	81	0	12
 crates/rusty-air-sdr-source	252	249	0	0	3	77
@@ -38,7 +38,7 @@ crates/rusty-air-sdr-tools	916	0	3	910	3	167
 crates/rusty-air-sdr-tx	279	0	0	273	6	79
 crates/rusty-air-sdr-uhd	56	0	0	56	0	14
 crates/rusty-air-sdr-updates	16	16	0	0	0	8
-crates/rusty-air-sdr-vendor	207	0	0	207	0	16
+crates/rusty-air-sdr-vendor	207	37	0	170	0	16
 crates/rusty-air-sdr-videogen	154	0	0	154	0	48
 crates/rusty-air-sdr-voice	361	0	1	356	4	76
 crates/rusty-air-sdr-wide	311	310	0	0	1	151
@@ -57,7 +57,7 @@ modes/dab	129	0	0	129	0	22
 modes/dect	50	0	0	50	0	14
 modes/dgps	144	0	0	144	0	37
 modes/dji	238	0	1	237	0	49
-modes/dmr	427	0	3	424	0	162
+modes/dmr	427	171	2	254	0	162
 modes/drm	278	0	1	277	0	42
 modes/dtmb	201	0	0	201	0	22
 modes/dvbc	226	0	6	220	0	39

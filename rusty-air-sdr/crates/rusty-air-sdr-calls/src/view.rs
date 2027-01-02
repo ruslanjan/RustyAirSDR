@@ -5,6 +5,19 @@
 
 use super::{Call, CallHistory, Sort};
 use rusty_air_sdr_core::ModeId;
+use std::sync::Arc;
+
+/// One immutable result shared with both layouts. Query fields are public on
+/// the history, so compare the complete query even when no event arrived.
+pub(super) struct Selection {
+    mode: Option<ModeId>,
+    tetra_only: bool,
+    active: bool,
+    kept: bool,
+    pub(super) sort: Sort,
+    search: String,
+    ids: Arc<[u64]>,
+}
 
 impl CallHistory {
     /// The call belongs to the list the tab shows.
@@ -15,6 +28,25 @@ impl CallHistory {
     /// How many calls the tab shows without a filter: the number in its name.
     pub fn count(&self) -> usize {
         self.calls.iter().filter(|c| self.in_view(c)).count()
+    }
+
+    /// Reuse the ordering across repaints. Ingestion, edits, clearing,
+    /// expiry and a change in a relevant sort key invalidate this result.
+    pub fn displayed_ids(&mut self, tetra_only: bool) -> Arc<[u64]> {
+        let mode = self.mode.filter(|_| !self.all_modes);
+        if let Some(view) = &self.view
+            && view.mode == mode && view.tetra_only == tetra_only
+            && view.active == self.only_active && view.kept == self.only_kept
+            && view.sort == self.sort && view.search == self.search
+        {
+            return Arc::clone(&view.ids);
+        }
+        let ids: Arc<[u64]> = self.visible_ids(tetra_only).into();
+        self.view = Some(Selection {
+            mode, tetra_only, active: self.only_active, kept: self.only_kept,
+            sort: self.sort, search: self.search.clone(), ids: Arc::clone(&ids),
+        });
+        ids
     }
 
     /// The ids of the calls to show, in the order of the list.

@@ -18,6 +18,10 @@ from decode_bounds import CHECKED as DECODE_CHECKED
 from library_bounds import CHECKED as LIBRARY_CHECKED
 from modes_bounds import CHECKED as MODES_CHECKED
 from store_bounds import CHECKED as STORE_CHECKED
+from call_panel_bounds import CHECKED as PANEL_CHECKED
+from tetra_bounds import CHECKED as TETRA_CHECKED
+from codec_bounds import CHECKED as CODEC_CHECKED
+from radio_bounds import CHECKED as RADIO_CHECKED
 from source_bounds import CHECKED as SOURCE_CHECKED
 from audio_bounds import CHECKED as AUDIO_CHECKED
 from wide_bounds import CHECKED as WIDE_CHECKED
@@ -34,6 +38,10 @@ MANUAL = {path: (doc, entries)
                               (LIBRARY_CHECKED, "library-bounds.md"),
                               (MODES_CHECKED, "modes-bounds.md"),
                               (STORE_CHECKED, "store-bounds.md"),
+                              (PANEL_CHECKED, "call-panel.md"),
+                              (TETRA_CHECKED, "tetra-bounds.md"),
+                              (CODEC_CHECKED, "codec-bounds.md"),
+                              (RADIO_CHECKED, "radio-bounds.md"),
                               (SOURCE_CHECKED, "source-bounds.md"),
                               (AUDIO_CHECKED, "audio-bounds.md"),
                               (WIDE_CHECKED, "wide-bounds.md"),
@@ -268,18 +276,18 @@ CHECKED = {
     "calls/src/lib.rs": {
         "row_index": (0x2a0f2398, "log(R+2)", "1"),
         "find": (0x15865ef5, "log(R+2)", "1"),
-        "find_mut": (0xc4819731, "log(R+2)", "1"),
+        "find_mut": (0x4a8c33b3, "log(R+2)", "1"),
         "active_encrypted": (0x9809ba14, "1+R", "1"),
         "trim": (0xe36c8d6d, "(D+1)*(R+1)+Y", "1"),
     },
     "calls/src/desk.rs": {
         "update_rows": (0x0b502081, "1+R+Y", "1+R+Y"),
     },
-    "app/src/widgets/calls/activity.rs": {
+    "calls/src/activity.rs": {
         "elapsed": (0xdf0f8844, "1", "1"),
         "of": (0x68254cf3, "1+P", "1"),
         "interval": (0xae1dec37, "1", "1"),
-        "amplitude": (0x1c8442e7, "1+W*J", "1+W"),
+        "amplitude": (0xffa01725, "1+W*J", "1+W"),
     },
     "app/src/panels/audio/call_file.rs": {
         "remove_buf": (0xfc11c3b9, "1", "1"),
@@ -373,20 +381,20 @@ def package_rows(prefix, root, doc):
 
 
 def display_path(path):
-    if path.startswith("crates/rusty-air-sdr-app/src/panels/audio/rec_library/"):
+    if path.startswith(("crates/rusty-air-sdr-app/src/panels/audio/rec_library/", "modes/dmr/src/tetra/")):
         return True
     prefix = "crates/rusty-air-sdr-app/src/widgets/"
     if not path.startswith(prefix):
         return False
     widget = path.removeprefix(prefix)
-    return (widget.startswith(("spectrum", "waterfall", "decodes/")) or
+    return (widget.startswith(("spectrum", "waterfall", "decodes/", "calls/")) or
             widget in {"view.rs", "auto_levels.rs", "band_edges.rs"})
 
 
 def audit(out, coverage=None, check=False):
-    required = {"analysis", "audio", "calls", "core", "dsp", "engine", "fec", "../rust/rusty_air_sdr_tetra", "ipc", "modes", "reports", "source", "store", "decodes", "updates", "wide"}
+    required = {"analysis", "audio", "calls", "codecs", "core", "dsp", "engine", "fec", "../rust/rusty_air_sdr_tetra", "hydrasdr", "ipc", "modes", "reports", "source", "store", "decodes", "updates", "wide"}
     gaps = set()
-    tracked = set(FLOW_CHECKED) | set(LIBRARY_CHECKED) | {k for k in DECODE_CHECKED if k.startswith("app/")}
+    tracked = set(TETRA_CHECKED) | set(PANEL_CHECKED) | set(RADIO_CHECKED) | set(FLOW_CHECKED) | set(LIBRARY_CHECKED) | {k for k in DECODE_CHECKED if k.startswith("app/")}
     missing = set(DISPLAY_CHECKED) | tracked
     if coverage:
         coverage.write("package\tproduction_candidates\tmanual\tprimitive_rule\topen\tdeclarations\ttests\n")

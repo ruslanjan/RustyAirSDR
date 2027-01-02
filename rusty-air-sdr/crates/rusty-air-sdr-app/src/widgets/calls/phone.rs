@@ -53,7 +53,8 @@ impl CallsPanel {
             if caps.any() && !self.replay.active() && (self.count() > 0 || self.held(caps) != Listen::Auto) {
                 self.listen_row(ui, caps);
             }
-            let shown = self.visible();
+            let timeline = self.show_timeline();
+            let shown = self.history.displayed_ids(timeline);
             self.list_note(ui, shown.len());
             if self.count() == 0 {
                 empty.show(ui);

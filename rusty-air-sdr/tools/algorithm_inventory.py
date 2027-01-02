@@ -10,7 +10,7 @@ DOC = ROOT / "docs" / "complexity"
 REPORT = DOC / "packages.tsv"
 GROUPS = {
     "radio": "ais-phy scan tools",
-    "platform": "android app bladerf cli fobos hydrasdr libiio lime plugin remote rig sdr sdrplay soapy uhd vendor",
+    "platform": "android app bladerf cli fobos libiio lime plugin remote rig sdr sdrplay soapy uhd vendor",
     "services": "analysis updates",
     "reports": "reports",
     "service-bounds": "calls ipc",
@@ -19,11 +19,13 @@ GROUPS = {
     "engine-bounds": "engine",
     "store-bounds": "store",
     "decode-bounds": "decodes",
+    "codec-bounds": "codecs",
+    "radio-bounds": "hydrasdr",
     "source-bounds": "source",
     "audio-bounds": "audio",
     "wide-bounds": "wide",
     "voice-bounds": "fec",
-    "media": "ac4 codec-fake codecs geo ham prop tx videogen voice",
+    "media": "ac4 codec-fake geo ham prop tx videogen voice",
     "modes-bounds": "modes",
 }
 SECTIONS = {n: doc for doc, names in GROUPS.items() for n in names.split()}

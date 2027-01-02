@@ -121,7 +121,9 @@ class AuditTests(unittest.TestCase):
             self.assertTrue(display_path(root + suffix))
         self.assertTrue(display_path(root + "decodes/another.rs"))
         self.assertTrue(display_path("crates/rusty-air-sdr-app/src/panels/audio/rec_library/another.rs"))
-        self.assertFalse(display_path(root + "calls/view.rs"))
+        self.assertTrue(display_path(root + "calls/view.rs"))
+        self.assertTrue(display_path("modes/dmr/src/tetra/channel.rs"))
+        self.assertFalse(display_path(root + "unreviewed/view.rs"))
         self.assertFalse(display_path("crates/rusty-air-sdr-dsp/src/spectrum.rs"))
 
     def test_raw_string_changes_are_visible_to_review(self):

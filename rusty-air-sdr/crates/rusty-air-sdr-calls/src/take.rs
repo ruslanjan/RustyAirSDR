@@ -44,15 +44,24 @@ impl CallHistory {
             for c in self.calls.iter_mut().filter(|c| c.duration_s.is_none()) {
                 // The final file may be shorter than the buffer. Keep its duration after eviction.
                 if let Some(t) = d.tapes.get(&c.id) {
-                    c.sound_s = t.saved.as_ref().map_or(t.secs.max(c.sound_s), |(_, secs)| *secs);
+                    let seconds = t.saved.as_ref().map_or(t.secs.max(c.sound_s), |(_, secs)| *secs);
+                    if c.sound_s != seconds {
+                        self.view.take_if(|v| v.sort == super::Sort::Longest);
+                        c.sound_s = seconds;
+                    }
                 }
             }
         }
         for c in self.calls.iter_mut().filter(|c| c.active) {
             if now.duration_since(c.last).is_ok_and(|d| d > c.idle_after()) {
                 c.active = false;
+                self.view = None;
             } else {
-                c.live_s = now.duration_since(c.start).map_or(0.0, |d| d.as_secs_f64());
+                let seconds = now.duration_since(c.start).map_or(0.0, |d| d.as_secs_f64());
+                if c.live_s != seconds {
+                    self.view.take_if(|v| v.sort == super::Sort::Longest);
+                    c.live_s = seconds;
+                }
             }
         }
         for c in self.calls.iter_mut().filter(|c| !c.active) {

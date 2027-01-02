@@ -145,3 +145,90 @@ fn time_call_history() {
         );
     }
 }
+
+#[test]
+fn displayed_calls_follow_annotations_filters_and_clear() {
+    let mut h = history(6);
+    let original = h.displayed_ids(true);
+    assert_eq!(original.as_ref(), h.visible_ids(true));
+    h.tick(SystemTime::now());
+    assert!(Arc::ptr_eq(&original, &h.displayed_ids(true)));
+    h.search = "stAtIon".into();
+    assert!(h.displayed_ids(true).is_empty());
+    let (keep, note, _) = h.annotations_mut(2).unwrap();
+    *keep = true;
+    *note = "Station".into();
+    assert_eq!(&*h.displayed_ids(true), &[2]);
+    h.only_kept = true;
+    h.search.clear();
+    assert_eq!(&*h.displayed_ids(true), &[2]);
+    h.only_kept = false;
+    h.mode = Some(ModeId("ais"));
+    assert!(h.displayed_ids(true).is_empty());
+    h.all_modes = true;
+    assert_eq!(h.displayed_ids(true).len(), 6);
+    h.push(&[Decode::new(ModeId("dmr"), "call").field("talkgroup", 55)]);
+    assert_eq!(h.displayed_ids(false).len(), 7);
+    assert_eq!(h.displayed_ids(true).len(), 6);
+    h.clear_matching(true);
+    assert_eq!(&*h.displayed_ids(true), &[2]);
+    assert_eq!(original.len(), 6, "prior immutable snapshot is unchanged");
+}
+
+#[test]
+fn cached_longest_sort_tracks_live_time_and_expiry() {
+    use crate::Sort;
+    let mut h = history(2);
+    let now = SystemTime::now();
+    h.scope(true, Some(ModeId("tetra")), 390e6);
+    let mut d = Decode::new(ModeId("tetra"), "voice").field("talkgroup", 99).field("voice","on");
+    d.time = now;
+    h.push(&[d]);
+    h.sort = Sort::Longest;
+    assert_ne!(h.displayed_ids(false)[0], 3);
+    h.sort = Sort::Newest;
+    h.tick(now + Duration::from_secs(2));
+    h.sort = Sort::Longest;
+    assert_eq!(h.displayed_ids(false)[0], 3);
+    h.only_active = true;
+    assert_eq!(&*h.displayed_ids(false), &[3]);
+    h.tick(now + Duration::from_secs(3600));
+    assert!(h.displayed_ids(false).is_empty());
+    h.only_active = false;
+    assert_ne!(h.displayed_ids(false)[0], 3);
+    h.desk.as_ref().unwrap().lock().tapes.insert(3, Tape { secs: 8., ..Default::default() });
+    h.tick(now + Duration::from_secs(3601));
+    assert_eq!(h.displayed_ids(false)[0], 3);
+    h.only_active = true;
+    h.push(&[Decode::new(ModeId("tetra"), "new").field("talkgroup", 7)]);
+    assert_eq!(h.displayed_ids(false).len(), 1);
+    h.scope(false, None, 0.);
+    assert!(h.displayed_ids(false).is_empty());
+}
+
+#[test]
+#[ignore = "manual filtered timeline timings"]
+fn measure_timeline_filter() {
+    use std::hint::black_box;
+    for n in [100, 2000] {
+        let mut h = history(n);
+        h.search = "tetra ended".into();
+        let expected = h.visible_ids(true);
+        assert_eq!(expected.len(), n);
+        let mut times = Vec::new();
+        for i in 0..110 {
+            let t = Instant::now();
+            let fresh = black_box(h.visible_ids(true));
+            let before = t.elapsed().as_nanos();
+            let t = Instant::now();
+            let cached = black_box(h.displayed_ids(true));
+            let after = t.elapsed().as_nanos();
+            assert_eq!(fresh, &*cached);
+            if i >= 10 { times.push((before, after)); }
+        }
+        times.sort_unstable();
+        let old = (times[49].0, times[94].0);
+        times.sort_unstable_by_key(|t| t.1);
+        println!("{n} rows, p50/p95 ns {old:?} -> {:?}", (times[49].1, times[94].1));
+    }
+}

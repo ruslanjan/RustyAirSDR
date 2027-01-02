@@ -167,3 +167,12 @@ fn ids_and_arguments() {
     let c = AirspyConfig::from_args(&Args::parse("port=CABLE2"), 1e6).unwrap();
     assert_eq!(c.port, 2);
 }
+
+#[test]
+fn retune_drops_pending_hydra_samples() {
+    let b = Bench::new(Board::HydraSdr, &RATES);
+    let (mut s, _stream) = b.start("freq=98M", 2.4e6);
+    s.reader.feed.push(&[Complex32::new(0.1, 0.2); 64]);
+    s.set_center_frequency(99e6).unwrap();
+    assert!(s.reader.feed.queue.is_empty());
+}

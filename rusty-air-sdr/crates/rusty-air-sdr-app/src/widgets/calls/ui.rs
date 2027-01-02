@@ -83,7 +83,8 @@ impl CallsPanel {
         if caps.any() && !self.replay.active() {
             self.listen_row(ui, caps);
         }
-        let shown = self.visible();
+        let timeline = self.show_timeline();
+        let shown = self.history.displayed_ids(timeline);
         self.list_note(ui, shown.len());
         if count == 0 {
             empty.show(ui);
@@ -425,10 +426,15 @@ impl CallsPanel {
             if c.encrypted {
                 ui.colored_label(Color32::from_rgb(230, 170, 60), "Encrypted: the call is listed but never decoded.");
             }
-            let Some((saved_keep, note, tags)) = self.annotations_mut(id) else { return };
-            *saved_keep = keep;
-            ui.add(egui::TextEdit::singleline(note).id_salt(("call-note", id)).hint_text("Note").desired_width(f32::INFINITY));
-            ui.add(egui::TextEdit::singleline(tags).id_salt(("call-tags", id)).hint_text("Tags").desired_width(f32::INFINITY));
+            // Keep an unchanged details pane from invalidating the entire list.
+            let (mut note, mut tags) = (c.note.clone(), c.tags.clone());
+            ui.add(egui::TextEdit::singleline(&mut note).id_salt(("call-note", id)).hint_text("Note").desired_width(f32::INFINITY));
+            ui.add(egui::TextEdit::singleline(&mut tags).id_salt(("call-tags", id)).hint_text("Tags").desired_width(f32::INFINITY));
+            if (keep != c.keep || note != c.note || tags != c.tags)
+                && let Some((saved_keep, saved_note, saved_tags)) = self.annotations_mut(id)
+            {
+                (*saved_keep, *saved_note, *saved_tags) = (keep, note, tags);
+            }
             if let Some(c) = self.find(id) && !c.details.is_empty() {
                 egui::Grid::new(("call-fields", id)).num_columns(2).show(ui, |ui| {
                     for (k, v) in &c.details {

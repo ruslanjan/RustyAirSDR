@@ -94,3 +94,49 @@ cargo test --locked --release -p rusty-air-sdr-dsp --lib -- time_crowded_spectru
 cargo test --locked --config profile.test.package.rusty-air-sdr-audio.opt-level=2 -p rusty-air-sdr-audio --lib -- time_gate_batches --ignored --nocapture --test-threads=1
 cargo test --locked --config profile.test.package.rusty-air-sdr-wide.opt-level=2 -p rusty-air-sdr-wide --lib -- time_steady_sum --ignored --nocapture --test-threads=1
 ```
+
+## Retuning and call history measurements
+
+These are single Windows x64 runs on one host with d3047546 as the starting point. They isolate stale samples and repeated work in the UI. They do not measure frame rate, input latency, RF settling time or end-to-end audio latency.
+
+### Radio backlog
+
+The [hardware tests](../../crates/rusty-air-sdr-sdr/src/airspy/tests.rs) alternated 98 and 99 MHz. The Mini used 6 MS/s with bias power for the external LNA. After ten reads, the test paused the consumer for 80 ms before each of ten retunes. Each iteration read up to 65,536 samples at a time until a nonzero sample arrived. The HF+ used 768 kS/s without bias power, six retunes, no imposed stall and a 2 ms tune poll. Medians use the lower middle observation in each column.
+
+| Device and run | Median queued before tune | Median queued after tune | Median time to first nonzero read | Overflow samples over run |
+| --- | ---: | ---: | ---: | ---: |
+| Mini, original | 1,245,184 | 1,245,184 | 2.747 ms | 3,080,192 |
+| Mini, changed | 458,752 | 0 | 7.713 ms | 0 |
+| HF+, original | unmeasured | unmeasured | 65.321 ms | unmeasured |
+| HF+, unchanged driver | unmeasured | unmeasured | 67.688 ms | unmeasured |
+
+The original Mini queue held 207.5 ms of old IQ after a tune. Repeated stalls accumulated across iterations. The [shared Airspy and HydraSDR driver](../../crates/rusty-air-sdr-sdr/src/airspy/mod.rs) now discards the software backlog on a successful change of the integer RF command. Failed tunes and requests rounding to the same command preserve it. The first read can take longer because it waits for data. USB transfers already in flight can still carry old samples. Intentional discards are excluded from the overflow counter. The HF+ exercises a separate driver. HydraSDR was tested with a simulated device only.
+
+### Calls timeline
+
+The [history benchmark](../../crates/rusty-air-sdr-calls/src/desk_tests.rs) filtered for `tetra ended`. Each run discarded ten warmup pairs and compared 100 pairs of ordered ID lists. The [whole-span test](../../crates/rusty-air-sdr-app/src/panels/audio/wide_call_tests.rs) filtered for `tetra` after calls appeared and compared every result during replay, including cache misses. It slept 16 ms between iterations. A fresh query always ran first, which can warm the processor caches for the second query.
+
+| Workload | Pairs | Fresh p95 | With reuse p95 |
+| --- | ---: | ---: | ---: |
+| 100 static calls | 100 | 84.4 us | 0.1 us |
+| 2,000 static calls | 100 | 1,556.2 us | 0.1 us |
+| TETRA replay | 2,621 | 11.2 us | 0.3 us |
+
+All ordered IDs matched. Static reuse times approach timer resolution. The [selection](call-panel.md) retains one shared list of IDs. Rendering, recording and DSP are outside these query timings.
+
+The 391.447 MHz signed 16-bit IQ recording supplied 40.84 seconds at 6 MS/s. The release replay reported zero dropped whole-span blocks, three voice starts, three stream annotations and two merged wideband rows. One completed clear row had a clip with an absolute sample value over 100. The original run had the same counts. This threshold cannot establish speech intelligibility or explain the second row. See [TETRA event and audio semantics](tetra.md).
+
+### Reproduction
+
+Run from the Rust workspace with dependencies cached. Set `AIRSPY_TEST_BIAS` explicitly to `off` or, for the tested Mini antenna with its powered LNA, `on`. This option applies only to the Mini test. The two component benchmarks set optimization level 2 for the package under test.
+
+```shell
+cargo test --offline --locked --config profile.test.package.rusty-air-sdr-sdr.opt-level=2 -p rusty-air-sdr-sdr --lib -- measure_airspy --ignored --nocapture --test-threads=1
+cargo test --locked --offline --config profile.test.package.rusty-air-sdr-calls.opt-level=2 -p rusty-air-sdr-calls --lib -- measure_timeline_filter --ignored --nocapture --test-threads=1
+```
+
+For the recording set `CALLREC_FILE` to the local CS16 path, `CALLREC_CENTER=391447000`, `CALLREC_RATE=6000000` and `CALLREC_OFFSET=0`. Set `CALLREC_CODECS` to the installed codec directory and `RUSTYAIRSDR_CODEC_HOST` to the release desktop executable. The ignored test expects at least one non-silent replay. Other recordings can yield different results.
+
+```shell
+cargo test --locked --offline --release -p rusty-air-sdr-app --lib -- replay_real_tetra_whole_span --ignored --nocapture --test-threads=1
+```

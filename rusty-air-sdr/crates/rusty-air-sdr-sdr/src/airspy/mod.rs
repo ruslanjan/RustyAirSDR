@@ -372,8 +372,13 @@ impl Source for AirspySource {
 
     fn set_center_frequency(&mut self, f: Hz) -> Result<Hz> {
         let b = self.cfg.board;
-        proto::set_freq(&mut lock(&self.ctl), b, freq_word(f, self.cfg.ppm))
-            .map_err(|e| b.relabel(e))?;
+        let word = freq_word(f, self.cfg.ppm);
+        proto::set_freq(&mut lock(&self.ctl), b, word).map_err(|e| b.relabel(e))?;
+        if word != freq_word(self.center, self.cfg.ppm) {
+            // Do not present the software backlog as samples of the new band.
+            // USB transfers already in flight may still contain old samples.
+            self.reader.feed.queue.clear();
+        }
         self.center = if self.cfg.ppm == 0.0 {
             freq_word(f, 0.0) as f64
         } else {

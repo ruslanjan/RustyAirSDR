@@ -177,6 +177,9 @@ fn replay_real_tetra_whole_span() {
     let mut idle = None;
     let mut starts = 0;
     let mut annotated = 0;
+    let mut queries = Vec::new();
+    rig.calls.show_mode(ModeId("tetra"));
+    rig.calls.search = "tetra".into();
     loop {
         assert!(Instant::now() < deadline, "timeout");
         let decodes = engine.take_decodes(10000);
@@ -197,6 +200,15 @@ fn replay_real_tetra_whole_span() {
         rig.calls.tick(SystemTime::now());
         rig.calls.publish(SystemTime::now());
         rig.rec.tick(false, &mut rig.dir, false, center + offset);
+        if !rig.calls.is_empty() {
+            let t = Instant::now();
+            let expected = rig.calls.visible_ids(true);
+            let fresh = t.elapsed().as_nanos();
+            let t = Instant::now();
+            let shown = rig.calls.displayed_ids(true);
+            queries.push((fresh, t.elapsed().as_nanos()));
+            assert_eq!(&*shown, expected.as_slice());
+        }
         if engine.is_idle()
             && engine.stream_seconds() > 0.0
             && idle.get_or_insert_with(Instant::now).elapsed() > Duration::from_secs(3)
@@ -233,4 +245,10 @@ fn replay_real_tetra_whole_span() {
         status.dropped_blocks
     );
     assert!(audible > 0);
+    assert!(!queries.is_empty());
+    let p95 = (queries.len() - 1) * 95 / 100;
+    queries.sort_unstable_by_key(|t| t.0);
+    let fresh = queries[p95].0;
+    queries.sort_unstable_by_key(|t| t.1);
+    println!("{} filtered timeline queries, p95 ns fresh {fresh}, cached {}", queries.len(), queries[p95].1);
 }

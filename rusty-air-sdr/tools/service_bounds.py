@@ -15,7 +15,7 @@ CHECKED = {
         ("words", 0x634ab228): ("1+N", "1"),
     },
     "calls/src/ingest.rs": {
-        ("push_one", 0x97ae744e): ("(1+R)*(1+F+W+D)+Y", "1+R+F"),
+        ("push_one", 0x5243c32f): ("(1+R)*(1+F+W+D)+Y", "1+R+F"),
     },
     "calls/src/lib.rs": {
         ("known", 0x77e7e57b): ("1+W", "1"),
@@ -32,9 +32,9 @@ CHECKED = {
         ("is_empty", 0xfd3f126f): ("1", "1"),
         ("len", 0x15bd4864): ("1", "1"),
         ("calls", 0xe4287275): ("1", "1"),
-        ("clear_matching", 0xf8c012e4): ("1+R+Y", "1"),
+        ("clear_matching", 0x149fa857): ("1+R+Y", "1"),
         ("push", 0x583d5acd): ("1+(1+R)*(A*(1+F+W)+D)+Y", "1+R+A*(1+F)"),
-        ("scope", 0xed74f29c): ("1+G+R", "1"),
+        ("scope", 0x4a413f75): ("1+G+R", "1"),
         ("publish", 0x82be3489): ("1+R+Y", "1+R+Y"),
         ("annotations_mut", 0xc3cb1190): ("log(R+2)", "1"),
     },
@@ -58,7 +58,7 @@ CHECKED = {
     "calls/src/take.rs": {
         ("length_s", 0xf2d8a3ec): ("1", "1"),
         ("take", 0x61f0640d): ("1+G+R+(1+R)*(A*(1+F+W)+D)+Y+A*S*(1+W)", "1+R+A*(1+F)"),
-        ("tick", 0x8ec46f61): ("(1+R)*(1+W)+Q", "1+Q+W"),
+        ("tick", 0xf898472b): ("(1+R)*(1+W)+Q", "1+Q+W"),
         ("goes_on", 0x73355dc8): ("1+F+W", "1"),
         ("ends_before", 0xc94fb6d7): ("1+A*(1+F+S*(1+W))", "1+S"),
         ("retune_hz", 0x8e1a07da): ("1+G", "1"),
@@ -70,6 +70,7 @@ CHECKED = {
     "calls/src/view.rs": {
         ("in_view", 0xc5da3d2c): ("1", "1"),
         ("count", 0x6d182e0d): ("1+R", "1"),
+        ("displayed_ids", 0xdc03e7bc): ("1+Z+R*(1+G+W)*(1+Z)+V*log(V+2)", "1+Z+R+W"),
         ("visible_ids", 0x33d7670f): ("1+Z+R*(1+G+W)*(1+Z)+V*log(V+2)", "1+Z+R+W"),
     },
     "ipc/src/lib.rs": {

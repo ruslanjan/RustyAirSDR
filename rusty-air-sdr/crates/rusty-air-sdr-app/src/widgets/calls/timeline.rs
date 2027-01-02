@@ -2,13 +2,15 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 //! TETRA call timeline, one selectable lane per merged call.
+use rusty_air_sdr_calls::activity::{Axis, amplitude};
 use super::{
     CallsPanel,
-    activity::{Axis, PAGE, amplitude},
     desk::RowAudio,
     ui::{length_text, start_text},
 };
 use egui::{Align2, Color32, FontId, Rect, Sense, Ui, pos2, vec2};
+
+const PAGE: usize = 8;
 
 impl CallsPanel {
     fn tetra_view(&self) -> bool {

@@ -23,6 +23,7 @@ CHECKED = {
         ("sent", 0xdc336a4b): ("1+K*(1+E)", "1+K+E"),
         ("forget_width", 0x406ee946): ("1+E", "1"),
         ("follow", 0x4dd8b0dc): ("1+E*(1+R*K)", "1"),
+        ("detector", 0x6bdd651b): ("1+R+E*K", "1"),
         ("dragged", 0x3d084a3e): ("1", "1"),
         ("channel_params", 0xe0872b8b): ("EdgeT", "EdgeM"),
         ("edges_x", 0xf39ba153): ("EdgeT", "EdgeM"),
@@ -57,7 +58,7 @@ CHECKED = {
         ("notices", 0x562219ac): ("1+L+I", "1+L+J"),
         ("status_bar", 0xa9d108a5): ("1+G+L+I", "1+L+J"),
         ("decodes_shown", 0xcdfd621d): ("1+G", "1"),
-        ("status_items", 0x762630fd): ("1+G+L+I", "1+L+J"),
+        ("status_items", 0x60565250): ("1+G+L+I", "1+L+J"),
     },
     "app/src/cpu_windows.rs": {
         ("seconds", 0xd792bd82): ("1", "1"),

@@ -3,7 +3,7 @@ crates/rusty-air-sdr-ac4	414	0	10	404	0	4
 crates/rusty-air-sdr-ais-phy	13	0	0	13	0	1
 crates/rusty-air-sdr-analysis	15	15	0	0	0	5
 crates/rusty-air-sdr-android	1	0	0	1	0	0
-crates/rusty-air-sdr-app	3126	612	4	2495	15	1455
+crates/rusty-air-sdr-app	3131	823	4	2289	15	1460
 crates/rusty-air-sdr-audio	240	240	0	0	0	103
 crates/rusty-air-sdr-bladerf	38	0	0	38	0	5
 crates/rusty-air-sdr-calls	63	63	0	0	0	15
@@ -13,7 +13,7 @@ crates/rusty-air-sdr-codecs	94	94	0	0	0	16
 crates/rusty-air-sdr-core	169	145	0	0	24	60
 crates/rusty-air-sdr-decodes	26	26	0	0	0	11
 crates/rusty-air-sdr-dsp	374	369	0	0	5	113
-crates/rusty-air-sdr-engine	312	309	0	0	3	446
+crates/rusty-air-sdr-engine	312	309	0	0	3	447
 crates/rusty-air-sdr-fec	33	33	0	0	0	9
 crates/rusty-air-sdr-fobos	26	0	0	26	0	0
 crates/rusty-air-sdr-geo	177	0	0	165	12	84
@@ -28,11 +28,11 @@ crates/rusty-air-sdr-prop	104	0	3	101	0	21
 crates/rusty-air-sdr-remote	524	0	1	509	14	123
 crates/rusty-air-sdr-reports	14	14	0	0	0	4
 crates/rusty-air-sdr-rig	147	0	1	132	14	28
-crates/rusty-air-sdr-scan	721	0	1	703	17	280
-crates/rusty-air-sdr-sdr	1108	311	1	768	28	343
+crates/rusty-air-sdr-scan	721	23	1	680	17	280
+crates/rusty-air-sdr-sdr	1108	312	1	767	28	346
 crates/rusty-air-sdr-sdrplay	56	0	0	56	0	5
 crates/rusty-air-sdr-soapy	81	0	0	81	0	12
-crates/rusty-air-sdr-source	252	249	0	0	3	77
+crates/rusty-air-sdr-source	253	250	0	0	3	77
 crates/rusty-air-sdr-store	410	403	0	0	7	93
 crates/rusty-air-sdr-tools	916	0	3	910	3	167
 crates/rusty-air-sdr-tx	279	0	0	273	6	79

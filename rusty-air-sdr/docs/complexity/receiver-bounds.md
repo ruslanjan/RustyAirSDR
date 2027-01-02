@@ -1,0 +1,28 @@
+# Engine access and whole-span call following
+
+The [register](../../tools/receiver_bounds.py) covers 37 production bodies. Time counts work in one call. Peak additional memory M includes new retained outputs, temporary copies and scratch, excluding storage already owned by inputs. Use at least one for dimensions in formulas without an explicit constant term. Assume geometric vector growth, fixed-width numbers, constant-time uncontended synchronization and a warm mode registry. Charge the first registry build separately using the [mode bounds](modes-bounds.md). A blocked lock, join or driver can extend wall time independently of these work bounds.
+
+## Engine handle
+
+The [engine slot](../../crates/rusty-air-sdr-app/src/engine_slot.rs) catches panics around the [engine API](engine-bounds.md). GuardT = 1 + L + I and GuardM = 1 + L + J. L counts diagnostic bytes copied or formatted from the label and panic text, zero on a successful call. I and J are aggregate time and peak additional storage of opaque work, including the supplied closure in the generic guard, rejected payload destruction, unwinding, thread services, logging and any cleanup on engine failure. Each concrete wrapper expands the normal action below. A failed guard can drop the engine and join its worker even in a frame that ordinarily only reads state.
+
+* Engine creation reserves Q bounded queue slots, plus BuildT and BuildM for the initial worker as defined in the engine bounds. Subsequent DSP belongs to the worker.
+* Snapshot and injector handles clone references. A successful command or tap submission moves a payload. The normal uncontended path is constant work and space. A rejected tap can run arbitrary cleanup on the caller even when the slot is empty.
+* D is the number of decode or text items actually drained, bounded by the requested maximum. Collection moves D records into a new vector without copying text buffers.
+* A shutdown request is a single send attempt. Full shutdown can wait indefinitely. The [deadline variant](../../crates/rusty-air-sdr-engine/src/ending.rs) checks the handle P times with two-millisecond sleeps and can leave the worker detached. Scheduling, cleanup and joining after completion still take time.
+
+## Whole span
+
+[Switches](../../crates/rusty-air-sdr-app/src/app/whole_span.rs) consult the [registry](../../crates/rusty-air-sdr-modes/src/registry.rs). G is the number of entries and W bounds relevant string lengths, including mode IDs, names, search text and long labels. Lookup can compare a key with every entry. Tests against fixed sets of literal IDs take bounded work. I and J include framework rendering and input processing.
+
+FollowT = 1 + N + E W and FollowM = 1. In USB and LSB the [detector lookup](../../crates/rusty-air-sdr-app/src/app/plot_mouse/edges.rs) scans at most N parameters and E pending edits. The detector key and CW value have fixed lengths. Borrowing the detector leaves the complete [filter overlay](gesture-bounds.md) for drawing and editing. Checking an active drag only reads its state.
+
+## Wide search
+
+[Wide search](../../crates/rusty-air-sdr-app/src/panels/wide/search.rs) ticks even while hidden. B counts relevant configuration entries and bytes, including known channels, strings, old and new values and any serialized input or output. Assume linear JSON processing for the bounded-depth settings schema. Count malformed input in B. A is the number of automatic rows, C bank channels and F the total number of new decodes and their fields. I and J include framework work, queue operations and any final release of a shared status object. Getting an extra reference to [wide status](../../crates/rusty-air-sdr-wide/src/worker.rs) only locks and clones a handle.
+
+The requested search plan holds a single target and a pending flag. An unchanged active mode takes O(W) work and O(1) space when no submission is pending. Turning search on or applying settings can copy O(B) data. A mode-only update can reuse the active configuration, preserving edits that await Apply. A pending submission clones the target once per attempt, including each retry while the queue is full. Include any supplied callback in I and J. Success means the command entered the queue. Execution by the worker is charged separately in the [wide receiver bounds](wide-bounds.md).
+
+SyncT = B + G W + C (W + A) + F W + I and SyncM = B + C + J. These bounds allow a new plan or a retry. The carrier vector can hold C entries. Each automatic analogue channel can search all A automatic rows for a running ID. Digital channels skip that search. Each grant test makes a fixed number of field scans and the [follower](../../crates/rusty-air-sdr-wide/src/follow.rs) takes at most two linear passes to check activity and select the strongest eligible carrier. A follow request changes a fixed number of fields. Actual tuning occurs later.
+
+ListT = B + (A + 1) G W + H^2 + A H + I and ListM = B + H + (A + 1) W + J. The open panel visits all automatic rows inside its scroll area. Each can resolve mode names and build a [picker](../../crates/rusty-air-sdr-app/src/widgets/mode_picker.rs). Include the open picker's grouped catalog, query matching, favourites and all rendered rows in I and J. H bounds the peak picker map capacity including growth during this call. Account for pathological collisions and rehashing with H^2. Under usual hashing the map operations cost O(A + H) before pruning. The optional retain pass scans capacity and can search all A rows for each key. A disabled or empty search can return early, retaining past map capacity. Known-channel removal shifts entries. Loading and applying settings can clone the full configuration again.

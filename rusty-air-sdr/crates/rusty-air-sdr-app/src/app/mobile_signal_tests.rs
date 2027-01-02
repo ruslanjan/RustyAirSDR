@@ -26,3 +26,20 @@ fn signal_only_call_explains_why_there_is_no_replay() {
         assert!(h.query_by_label("Play").is_none());
     }
 }
+
+#[test]
+fn radio_page_distinguishes_audio_and_iq_loss_without_hover() {
+    let mut app = new_app();
+    let snap = std::sync::Arc::make_mut(&mut app.snap);
+    snap.dropped = 12;
+    snap.audio_dropped = 5;
+    snap.source_notes = vec!["IQ samples lost (8 since the start). Queue timeout 8, queue full 0, driver reported 0.".into()];
+    let mut h = harness(app, PHONE);
+    h.get_by_label("Radio").click();
+    h.run();
+    for label in ["Audio drops 5, other blocks or decodes dropped 7", "Queue timeout 8"] {
+        let r = h.get_by_label_contains(label).rect();
+        assert!(r.left() >= 0.0 && r.right() <= PHONE.x, "{label} {r:?}");
+    }
+    assert!(h.state().0.diagnostics().contains("Audio drops 5"));
+}

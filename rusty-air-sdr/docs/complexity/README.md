@@ -25,6 +25,8 @@
 | [Speech and caption costs](speech-bounds.md) | Transcription, segmentation, model management, transcripts and captions |
 | [Recorder panels](recorder-bounds.md) | Recorder queues, speech program checks, caption controls and playback |
 | [Voice monitor](monitor-bounds.md) | Audio tap, clip memory, conversations and callsign processing |
+| [Scan channels and source controls](scan-panel-bounds.md) | Scanner, channel recording, radio settings and diagnostics |
+| [Panel dispatch](panel-bounds.md) and [receiver controls](receiver-bounds.md) | Panel inputs, requests, storage, engine access, whole-span search and call following |
 | [Tuning and gestures](gesture-bounds.md) | Bandwidth drags, parameter updates, tuner and CPU reporting |
 | [Voice codecs](codec-bounds.md) | Loading, sample conversion, worker communication and blocking calls |
 | [Airspy and HydraSDR](radio-bounds.md) | USB, native conversion, shared streaming, retuning and radio control |
@@ -35,9 +37,9 @@
 | [Protocol helpers](protocols.md) | 29 sibling packages, including four absent from the app lockfile |
 | [Service contracts and measurements](services.md) | Framing, costs, limits, deployment, smoke timings and rollback |
 
-The [package index](packages.tsv) covers all 43 main crates, 67 ported packages and 29 helper packages. The [mode index](modes.tsv) accounts for all 409 catalog IDs. There are 4,170 Rust files under package source directories, with 40,130 source lines matching function declarations. Those counts include tests and conditional code. A package link points to a review of selected algorithms within it. It does **not** certify every function, branch, generated mode, optional plugin or third-party library. The legacy C++ tree is outside the active application. A complete per-algorithm audit remains open.
+The [package index](packages.tsv) covers all 43 main crates, 67 ported packages and 29 helper packages. The [mode index](modes.tsv) accounts for all 409 catalog IDs. There are 4,170 Rust files under package source directories, with 40,145 source lines matching function declarations. Those counts include tests and conditional code. A package link points to a review of selected algorithms within it. It does **not** certify every function, branch, generated mode, optional plugin or third-party library. The legacy C++ tree is outside the active application. A complete per-algorithm audit remains open.
 
-The token-based register finds 40,151 sites, including multiple declarations on one line. Of 32,387 production candidates, 255 are declarations without a body. The remaining 32,132 comprise 4,251 individually reviewed bodies, 187 conditional primitive cases and 27,694 open bodies. Reviews of algorithm families above can cover a subset of paths through those open bodies. Test code accounts for another 7,764 sites.
+The token-based register finds 40,166 sites, including multiple declarations on one line. Of 32,393 production candidates, 255 are declarations without a body. The remaining 32,138 comprise 4,487 individually reviewed bodies, 187 conditional primitive cases and 27,464 open bodies. Reviews of algorithm families above can cover a subset of paths through those open bodies. Test code accounts for another 7,773 sites.
 
 Here **Big O** bounds work per operation. **Big M** means an asymptotic bound on peak live memory, also expressed using O notation. Each section defines its own input dimensions. Variable names are local to the table. Bounds count fixed-size elements unless bytes are specified. Include the maximum simultaneous capacity of buffers and queues when sizing a deployment. Constant-time operations on fixed-width fields can still have large constants. Bounds alone cannot diagnose the observed lag.
 
@@ -81,6 +83,10 @@ Weights for these changes reflect the reported lag and the need for independent 
 | Share reception evidence between timeline and details | 3 | 5 | 5 | 5 | 4.30 | Keeps one flag after release and explains a missing stream without labelling it as recorded voice. |
 | Count accepted monitor blocks and guard clip resets | 4 | 5 | 4 | 5 | 4.40 | Corrects queue accounting. An overlapping restart can reject a clip snapshot to avoid returning a stale range. |
 | Reuse filtered call order and separate timeline geometry | 5 | 4 | 5 | 4 | 4.60 | Shares one immutable ID slice across frames. The query is rebuilt on relevant edits and active transitions. Row counts and drawing still require work. |
+| Poll speaker startup while receiving live IQ | 5 | 5 | 5 | 4 | 4.80 | The receiver keeps running during output changes. Live speaker sound starts when the driver is ready. |
+| Dispatch one panel context and borrow the effective detector | 4 | 5 | 4 | 5 | 4.40 | Avoids repeated parameter copies. Panels that close have their open flag removed after dispatch. |
+| Separate the wide search plan from panel edits | 4 | 5 | 5 | 4 | 4.45 | Unchanged frames skip known-channel copies. Only the latest rejected request retries. |
+| Report IQ loss by cause and audio drops separately | 3 | 5 | 4 | 5 | 4.05 | Two bounded counters identify capacity and age losses. Drivers vary in which hardware losses they can report. |
 | Split the live DSP chain into network services per stage, deferred | 1 | 1 | 5 | 1 | 2.00 | Adds queue jitter and copies at every stage. At 1.475 MS/s each f32 complex stream alone is 11.8 MB/s. No measured benefit to justify deployment. |
 
 ## Independent review
@@ -114,6 +120,9 @@ Weights for these changes reflect the reported lag and the need for independent 
 | Recorder and program lookup | recorder_costs | recorder_supervisor | Verified 223 function bodies, reviewed queue risks and traced the signalling-only TETRA case. |
 | Speech, captions and transcripts | speech_costs | speech_supervisor | Verified 159 function bodies and reviewed lookup lifecycle and call query invalidation. |
 | Monitor and clip memory | monitor_costs | monitor_supervisor | Verified 134 function bodies, pending message counts and clip restart handling. |
+| Scan channels and radio controls | scan_costs | scan_supervisor | Checked channel lookup, recording queues, shutdown and source diagnostics. |
+| Panel dispatch | panel_costs | panel_supervisor | Verified 127 bodies, deferred closure and shared input costs. |
+| Receiver and search controls | receiver_costs | receiver_supervisor | Verified 37 bodies, worker retry logic and detector borrowing. |
 | Gesture and tuning controls | gesture_costs | gesture_supervisor | Verified 64 function bodies and identified repeated parameter copies during drags. |
 | Voice codecs | codec_costs | codec_supervisor | Verified 94 production functions and individually tested change detection. |
 | Radio input | radio_costs | radio_supervisor | Checked 387 radio functions, shared driver behaviour and retuning. |

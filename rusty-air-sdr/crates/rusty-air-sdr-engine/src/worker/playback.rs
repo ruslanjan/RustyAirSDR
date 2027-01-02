@@ -92,7 +92,7 @@ impl Worker {
             let rate = f64::from(dev.rate());
             let frames = self.bridge.play(frames, rate, || dev.feed.missing());
             if !dev.feed.push_live(frames) {
-                self.shared.dropped.fetch_add(1, Ordering::Relaxed);
+                self.audio_dropped = self.audio_dropped.saturating_add(1);
             }
             return Flow::Go;
         }
@@ -112,7 +112,7 @@ impl Worker {
                 dev.feed.push_file(part)
             };
             if !ok {
-                self.shared.dropped.fetch_add(1, Ordering::Relaxed);
+                self.audio_dropped = self.audio_dropped.saturating_add(1);
             }
             if whole && self.audio_waits() {
                 if let Flow::Quit = self.drain_audio() {
@@ -145,7 +145,7 @@ impl Worker {
             match dev.feed.wait_step(t0.elapsed(), AUDIO_WAIT_MAX) {
                 Wait::Done => return Flow::Go,
                 Wait::GaveUp => {
-                    self.shared.dropped.fetch_add(1, Ordering::Relaxed);
+                    self.audio_dropped = self.audio_dropped.saturating_add(1);
                     return Flow::Go;
                 }
                 Wait::Again => {}

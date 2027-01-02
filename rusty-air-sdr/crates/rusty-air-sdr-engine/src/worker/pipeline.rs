@@ -206,6 +206,7 @@ impl Worker {
             mix: Default::default(),
             decodes: 0,
             injected: 0,
+            audio_dropped: 0,
             cleanup: None,
             params: Vec::new(),
             param_values: Vec::new(),

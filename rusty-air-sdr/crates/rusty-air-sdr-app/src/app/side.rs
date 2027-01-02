@@ -32,6 +32,12 @@ fn sub_heading(ui: &mut Ui, text: &str) {
 }
 
 impl RustyAirSdrApp {
+    pub(super) fn consumer_losses(&self) -> String {
+        let audio = self.snap.audio_dropped;
+        let other = self.snap.dropped.saturating_sub(audio);
+        format!("Audio drops {audio}, other blocks or decodes dropped {other}. The radio reports IQ loss separately.")
+    }
+
     /// Diagnostics for a bug report: version, source, mode, state, errors.
     pub(super) fn diagnostics(&self) -> String {
         let snap = &self.snap;
@@ -45,6 +51,10 @@ impl RustyAirSdrApp {
         t.push_str(&format!("centre: {} Hz, offset: {} Hz\n", snap.center, snap.offset));
         t.push_str(&format!("mode: {}\n", self.s.mode));
         t.push_str(&format!("running: {}, finished: {}, dropped: {}\n", snap.running, snap.finished, snap.dropped));
+        if snap.dropped > 0 {
+            t.push_str(&self.consumer_losses());
+            t.push('\n');
+        }
         t.push_str(&format!("controls: {:?}\n", snap.controls));
         t.push_str(&format!("gain: {:?}, ppm: {}, dc removal: {}\n", self.s.gain(), self.s.ppm, self.s.dc_removal));
         t.push_str(&format!("taps: {}\n", snap.taps.join(", ")));
@@ -131,6 +141,9 @@ impl RustyAirSdrApp {
         }
         if !self.snap.source.is_empty() {
             ui.add(egui::Label::new(RichText::new(&self.snap.source).weak().small()).truncate());
+        }
+        if self.snap.dropped > 0 {
+            ui.colored_label(ui.visuals().warn_fg_color, self.consumer_losses());
         }
         for n in &self.snap.source_notes {
             ui.colored_label(ui.visuals().warn_fg_color, n);

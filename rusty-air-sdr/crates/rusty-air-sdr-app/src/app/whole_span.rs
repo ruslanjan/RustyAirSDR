@@ -87,7 +87,8 @@ impl RustyAirSdrApp {
     /// has no voice calls. Trunked modes can also follow channel grants.
     fn mode_reports_calls(&self) -> bool {
         if matches!(self.s.mode.0, "usb" | "lsb") {
-            return !self.channel_params().iter().any(|p| p.key == "detector" && p.value == "CW");
+            return self.snap.mode != Some(self.s.mode)
+                || self.extras.edges.detector(self.s.mode, &self.snap.params) != Some("CW");
         }
         follows_analogue(self.s.mode) || self.s.mode.0 == "dmr" || is_trunk_mode(self.s.mode.0)
     }

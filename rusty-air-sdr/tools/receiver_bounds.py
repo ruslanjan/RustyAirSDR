@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+"""Engine access and whole-span call following. See docs/complexity/receiver-bounds.md."""
+CHECKED = {
+    "app/src/engine_slot.rs": {
+        ("panic_text", 0x6bd5fc7c): ("1+L", "1+L"),
+        ("spawn", 0xe4aa5da0): ("1+Q+BuildT+GuardT", "1+Q+BuildM+GuardM"),
+        ("is_ok", 0x6ad54c1e): ("1", "1"),
+        ("error", 0x81e98596): ("1", "1"),
+        ("guard", 0x0f678761): ("GuardT", "GuardM"),
+        ("send", 0x3e1aded3): ("GuardT", "GuardM"),
+        ("snapshot", 0xcaf890bc): ("GuardT", "GuardM"),
+        ("take_decodes", 0x4987837a): ("D+GuardT", "D+GuardM"),
+        ("take_text", 0x071268dc): ("D+GuardT", "D+GuardM"),
+        ("add_tap", 0x4f13c9b0): ("GuardT", "GuardM"),
+        ("remove_tap", 0xb37d4597): ("GuardT", "GuardM"),
+        ("decode_injector", 0x8f7b5319): ("GuardT", "GuardM"),
+        ("ask_shutdown", 0xfd8e802c): ("GuardT", "GuardM"),
+        ("shutdown_by", 0xc683de1d): ("1+P+I", "1+J"),
+        ("shutdown", 0x5a68a3ea): ("GuardT", "GuardM"),
+    },
+    "app/src/app/whole_span.rs": {
+        ("whole_span_buttons", 0xfe940a11): ("G*W+FollowT+I", "FollowM+J"),
+        ("mode_reports_calls", 0x83bdcd60): ("FollowT", "FollowM"),
+        ("start_identify_all", 0x5e447961): ("1", "1"),
+        ("whole_span_wins", 0xb8399278): ("1", "1"),
+        ("follow_calls_here", 0x909b7dfb): ("FollowT", "FollowM"),
+    },
+    "app/src/panels/wide/search.rs": {
+        ("mode_supports_whole_span", 0x608f31c2): ("G*W", "1"),
+        ("follows_grants_only", 0x1176dc28): ("1", "1"),
+        ("follows_analogue", 0x54e31cd7): ("1", "1"),
+        ("update", 0x95333d00): ("B", "B"),
+        ("send", 0xf4cf7553): ("B+I", "B+J"),
+        ("new", 0x794a4745): ("1", "1"),
+        ("sync_plan", 0xfa75f62f): ("B+I", "B+J"),
+        ("apply", 0x03f2da8f): ("B+I", "B+J"),
+        ("sync", 0x54544892): ("SyncT", "SyncM"),
+        ("on_control_channel", 0xca58098f): ("W", "1"),
+        ("id", 0x7fa468ea): ("1", "1"),
+        ("title", 0x85bae8e0): ("1", "1"),
+        ("group", 0x392d962d): ("1", "1"),
+        ("tick", 0xe77b4a61): ("SyncT", "SyncM"),
+        ("ui", 0x24599427): ("ListT", "ListM"),
+        ("save", 0x63e2cbb9): ("B", "B"),
+        ("load", 0x81b9a0dc): ("B+I", "B+J"),
+    },
+}

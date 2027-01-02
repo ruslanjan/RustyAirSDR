@@ -7,7 +7,6 @@
 use super::RustyAirSdrApp;
 use crate::panels::{EngineHost, PanelCtx, Requests, Slot};
 use egui::Ui;
-use std::sync::Arc;
 
 impl RustyAirSdrApp {
     /// Give each panel the new engine (its taps and the decode injector).
@@ -30,39 +29,53 @@ impl RustyAirSdrApp {
         if self.can_retune() { self.s.center } else { self.band().center }
     }
 
+    /// Take one coherent view of the receiver per dispatch. The panels
+    /// send requests which take effect only after this pass finishes.
+    fn panel_inputs<'a>(&'a self, requests: &'a mut Requests) -> PanelCtx<'a> {
+        PanelCtx {
+            snapshot: &self.snap,
+            new_decodes: &[],
+            new_text: &[],
+            mode: self.s.mode,
+            center: self.panel_center(),
+            offset: self.s.offset,
+            station: &self.s.station,
+            identify: None,
+            identify_all: None,
+            whole_span: self.s.whole_span,
+            follow_calls: self.follow_calls_here(),
+            muted: self.s.muted,
+            source: self.sent.source.as_ref(),
+            new_memories: &[],
+            requests,
+        }
+    }
+
     /// Run the platform panels: `tick` for all, a window for each open one;
     /// then do what they asked for.
     pub(super) fn run_panels(&mut self, ctx: &egui::Context) {
         if self.panels.is_empty() {
             return;
         }
-        let snap = Arc::clone(&self.snap);
         let mut req = Requests::default();
         let mut panels = std::mem::take(&mut self.panels);
         let identify = self.identify.take();
         let identify_all = std::mem::take(&mut self.identify_all);
+        let inputs = PanelCtx {
+            new_decodes: &self.frame_decodes,
+            new_text: &self.frame_text,
+            new_memories: &self.memories_in,
+            identify,
+            identify_all,
+            ..self.panel_inputs(&mut req)
+        };
+        let mut closed = Vec::new();
         for (n, p) in panels.iter_mut().enumerate() {
-            let mut cx = PanelCtx {
-                snapshot: &snap,
-                new_decodes: &self.frame_decodes,
-                new_text: &self.frame_text,
-                mode: self.s.mode,
-                center: self.panel_center(),
-                offset: self.s.offset,
-                station: &self.s.station,
-                identify,
-                identify_all,
-                whole_span: self.s.whole_span,
-                follow_calls: self.follow_calls_here(),
-                muted: self.s.muted,
-                source: self.sent.source.as_ref(),
-                new_memories: &self.memories_in,
-                requests: &mut req,
-            };
-            p.main_sound(ctx, self.s.volume, &self.s.audio_device, snap.audio_fallback);
+            let mut cx = PanelCtx { requests: &mut *inputs.requests, ..inputs };
+            p.main_sound(ctx, self.s.volume, &self.s.audio_device, inputs.snapshot.audio_fallback);
             p.tick(&mut cx);
-            let id = p.id().to_owned();
-            let mut open = self.open_set().contains(&id);
+            let id = p.id();
+            let mut open = self.open_set().contains(id);
             // a panel on the page of the workspace tab has no window too
             if !open || !p.in_menu() || self.background || self.page_panels.contains(&p.id()) || self.is_docked(p.id()) {
                 continue;
@@ -89,8 +102,11 @@ impl RustyAirSdrApp {
                     p.ui(ui, &mut cx)
                 });
             if !open {
-                self.open_set_mut().remove(&id);
+                closed.push(id);
             }
+        }
+        for id in closed {
+            self.open_set_mut().remove(id);
         }
         self.panels = panels;
         self.page_panels_last = std::mem::take(&mut self.page_panels);
@@ -105,28 +121,12 @@ impl RustyAirSdrApp {
     /// Let each panel draw its compact controls of `slot` (the left panel).
     /// Returns true when a panel drew something.
     pub(super) fn panel_slot(&mut self, ui: &mut Ui, slot: Slot) -> bool {
-        let snap = Arc::clone(&self.snap);
         let mut req = Requests::default();
         let mut panels = std::mem::take(&mut self.panels);
         let mut drew = false;
+        let inputs = self.panel_inputs(&mut req);
         for p in &mut panels {
-            let mut cx = PanelCtx {
-                snapshot: &snap,
-                new_decodes: &[],
-                new_text: &[],
-                mode: self.s.mode,
-                center: self.panel_center(),
-                offset: self.s.offset,
-                station: &self.s.station,
-                identify: None,
-                identify_all: None,
-                whole_span: self.s.whole_span,
-                follow_calls: self.follow_calls_here(),
-                muted: self.s.muted,
-                source: self.sent.source.as_ref(),
-                new_memories: &[],
-                requests: &mut req,
-            };
+            let mut cx = PanelCtx { requests: &mut *inputs.requests, ..inputs };
             drew |= p.slot_ui(slot, ui, &mut cx);
         }
         self.panels = panels;
@@ -141,28 +141,11 @@ impl RustyAirSdrApp {
         let Some(i) = self.panels.iter().position(|p| p.id() == id) else {
             return false;
         };
-        let snap = Arc::clone(&self.snap);
         let mut req = Requests::default();
         let mut panels = std::mem::take(&mut self.panels);
         {
             let p = &mut panels[i];
-            let mut cx = PanelCtx {
-                snapshot: &snap,
-                new_decodes: &[],
-                new_text: &[],
-                mode: self.s.mode,
-                center: self.panel_center(),
-                offset: self.s.offset,
-                station: &self.s.station,
-                identify: None,
-                source: self.sent.source.as_ref(),
-                new_memories: &[],
-                identify_all: None,
-                whole_span: self.s.whole_span,
-                follow_calls: self.follow_calls_here(),
-                muted: self.s.muted,
-                requests: &mut req,
-            };
+            let mut cx = self.panel_inputs(&mut req);
             ui.push_id(("page-panel", id, section), |ui| {
                 if !section.is_some_and(|s| p.section_ui(s, ui, &mut cx)) {
                     p.ui(ui, &mut cx);

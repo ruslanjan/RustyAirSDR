@@ -84,6 +84,13 @@ impl Edges {
         });
     }
 
+    /// Look up a single detector without copying other pending filter settings.
+    pub(in crate::app) fn detector<'a>(&'a self, mode: ModeId, params: &'a [Param]) -> Option<&'a str> {
+        let current = params.iter().find(|p| p.key == "detector")?;
+        let pending = self.sent.iter().find(|w| w.mode == mode && w.key == "detector" && Instant::now() < w.until);
+        Some(pending.map_or(current.value.as_str(), |w| w.value.as_str()))
+    }
+
     /// The setting of the edge that is dragged now.
     pub(in crate::app) fn dragged(&self) -> Option<&str> {
         self.held.as_ref().filter(|h| h.moved && !h.dropped).map(|h| h.before.0.as_str())
@@ -358,4 +365,18 @@ impl RustyAirSdrApp {
             break;
         }
     }
+}
+
+#[test]
+fn borrowed_detector_observes_only_matching_unexpired_edits() {
+    let usb = ModeId("usb");
+    let mut edges = Edges::default();
+    let params = [Param::new("detector", "Detector", "SSB", rusty_air_sdr_core::ParamKind::Bool)];
+    assert_eq!(edges.detector(usb, &params), Some("SSB"));
+    edges.sent(usb, "detector", "CW");
+    assert_eq!(edges.detector(usb, &params), Some("CW"));
+    assert_eq!(edges.detector(ModeId("lsb"), &params), Some("SSB"));
+    assert_eq!(edges.detector(usb, &[]), None);
+    edges.sent[0].until = Instant::now();
+    assert_eq!(edges.detector(usb, &params), Some("SSB"));
 }

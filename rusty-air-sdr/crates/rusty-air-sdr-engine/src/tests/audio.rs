@@ -52,6 +52,7 @@ fn a_file_answers_commands_while_it_waits_for_a_stalled_device() {
     // the stalled device made the engine drop sound, and it runs on
     let s = wait_for(&e, 2.0, |s| s.dropped > 0);
     assert!(s.running);
+    assert_eq!(s.audio_dropped, s.dropped);
 }
 
 #[test]
@@ -430,4 +431,42 @@ fn a_stopped_receiver_plays_on_no_output() {
     wait_for(&e, 10.0, |s| !s.running && !s.audio_fallback);
     assert!(e.send(Command::Start));
     wait_for(&e, 10.0, |s| s.running && s.audio_fallback);
+}
+
+/// Hold both the initial driver open and the explicit output switch. IQ
+/// processing and control replies must continue before either driver returns.
+#[test]
+fn radio_reads_while_the_requested_speaker_is_opening() {
+    let (started, opened) = crossbeam_channel::bounded(1);
+    let (release, gate) = crossbeam_channel::bounded(1);
+    let (readers, ready) = crossbeam_channel::bounded(1);
+    let e = with_outputs(move |name| {
+        started.send(name.to_owned()).unwrap();
+        gate.recv_timeout(Duration::from_secs(4)).map_err(|_| "test timeout".to_owned())?;
+        let (out, reader) = AudioOut::for_test(48_000, 24_000);
+        readers.send(reader).unwrap();
+        Ok(out)
+    }, "first");
+    for (name, offset) in [("first", 100.), ("second", 200.)] {
+        if name == "second" {
+            assert!(e.send(Command::SetAudioDevice(name.into())));
+        }
+        assert_eq!(opened.recv_timeout(Duration::from_secs(5)).unwrap(), name);
+        let before = e.stream_seconds();
+        assert!(e.send(Command::SetOffset(offset)));
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_secs(2) {
+            if e.stream_seconds() > before && e.snapshot().offset == offset { break; }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let progressed = e.stream_seconds() > before && e.snapshot().offset == offset;
+        release.send(()).unwrap();
+        assert!(progressed, "radio waited for {name} speaker");
+        let mut reader = ready.recv_timeout(Duration::from_secs(2)).unwrap();
+        let t = Instant::now();
+        while reader.take(480).count() == 0 {
+            assert!(t.elapsed() < Duration::from_secs(3), "no sound after open");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
 }

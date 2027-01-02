@@ -1,6 +1,6 @@
 # Source work, peak memory and latency
 
-[The register](../../tools/source_bounds.py) covers all 249 production bodies in [the source crate](../../crates/rusty-air-sdr-source/src). Three trait declarations have no body. Recheck callers when a callee, type, queue policy or dependency changes. Each checksum covers only the local Rust tokens.
+[The register](../../tools/source_bounds.py) covers all 250 production bodies in [the source crate](../../crates/rusty-air-sdr-source/src). Three trait declarations have no body. Recheck callers when a callee, type, queue policy or dependency changes. Each checksum covers only the local Rust tokens.
 
 ## Reading a row
 
@@ -28,7 +28,7 @@ SigMF builds a complete JSON value even though only the first capture is consult
 
 [SampleQueue](../../crates/rusty-air-sdr-source/src/queue.rs) shares a mutex across the IQ and timestamp deques. **Q** is sample capacity clamped to at least one. **Q0** is the initial reservation, min(Q, 2²²). Each nonempty push adds one timestamp record, so at most Q records survive. Default TCP and USB queues each reserve 2²¹ complex f32 pairs, 16 MiB of sample capacity before timestamps and allocator overhead.
 
-- Push copies N samples after clipping to Q. **E** counts removed samples and K counts timestamp records touched. **R** sums capacities allocated or relocated for deque growth. New peak space on one push is O(1+R), with R zero for a warm push. Resident storage is O(Q). A single push can evict the whole prior queue under the lock. Each record can be consumed or evicted only once, so cumulative removal work is linear in arrivals plus initial contents. Prefix drains and clears are charged conservative per-element upper bounds even where trivial drops compile away.
+- Push copies N samples after clipping to Q. **E** counts removed samples and K counts timestamp records touched. **R** sums capacities allocated or relocated for deque growth. New peak space on one push is O(1+R), with R zero for a warm push. Resident storage is O(Q). Two relaxed atomic counters track capacity evictions (including oversized input) and time expiry. Reading either breakdown or the saturating total costs O(1) time and M(1). Capacity eviction runs first and the age trim only counts the remaining samples. A single push can evict the whole prior queue under the lock. Each record can be consumed or evicted only once, so cumulative removal work is linear in arrivals plus initial contents. Prefix drains and clears are charged conservative per-element upper bounds even where trivial drops compile away.
 - Pop copies up to N samples in at most two slices and consumes complete or partial timestamp records. There is no wait for a full block. A disconnected reader formats an error only after returning no samples. Each converter keeps one possible odd byte and its largest output allocation. The byte lookup table has 256 fixed entries.
 - The default 200 ms age trim compares the newest pushed timestamp with older block timestamps **on push**. It neither timestamps individual IQ pairs nor expires entries during producer silence. At rate r, Q/r seconds is the sample capacity. Timestamps, block duration, host/device buffering and scheduling determine actual freshness. Reducing Q trades backlog tolerance for more dropped samples during bursts.
 

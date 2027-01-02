@@ -81,7 +81,7 @@ impl Worker {
         if live && self.mix.frames.len() > most {
             self.mix.frames.truncate(most);
             self.move_places(|at| at.min(most));
-            self.shared.dropped.fetch_add(1, Ordering::Relaxed);
+            self.audio_dropped = self.audio_dropped.saturating_add(1);
         }
     }
 

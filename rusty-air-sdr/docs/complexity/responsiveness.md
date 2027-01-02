@@ -184,3 +184,55 @@ cargo test --offline --locked --release -p rusty-air-sdr-app --lib -- measure_ca
 cargo test --locked --offline --config profile.test.package.rusty-air-sdr-calls.opt-level=2 -p rusty-air-sdr-calls --lib -- measure_live_search --ignored --nocapture --test-threads=1
 cargo test --config profile.test.package.rusty-air-sdr-app.opt-level=2 --config profile.test.package.rusty-air-sdr-app.debug=0 --config profile.test.package.rusty-air-sdr-decodes.opt-level=2 --config profile.test.package.rusty-air-sdr-calls.opt-level=2 --offline --locked -p rusty-air-sdr-app --lib -- measure_bandwidth_frames measure_program_lookup --ignored --nocapture --test-threads=1
 ```
+
+## Airspy sample loss
+
+The live worker formerly waited up to five seconds on the initial sound output or a device change. The [queue](source-bounds.md) expires IQ older than 200 ms relative to new arrivals. In a [gated audio driver test](../../crates/rusty-air-sdr-engine/src/tests/audio.rs) the old receiver failed to advance and acknowledge an offset change before the gate opened. The revised worker passed at startup and again with a replacement device. Live reception and audio taps continue while the driver opens. The speaker starts with the current audio when ready. Initial file playback still waits for the speaker.
+
+A separate [receive-only hardware test](../../crates/rusty-air-sdr-sdr/src/airspy/tests.rs) at 98 MHz deliberately paused the reader for 300 ms after two seconds of regular reads. It uses the default queue and keeps no recording. The exact loss count varies with transfer boundaries, the last read and scheduling.
+
+| Radio | Rate | Samples read in 2 s | Steady warning | Expired after pause | Capacity loss | Driver reported |
+|---|---:|---:|---|---:|---:|---:|
+| Mini with bias on | 6 MS/s | 11,993,088 | None | 458,752 | 0 | 0 |
+| HF+ with bias off | 912 kS/s | 1,816,832 | None | 90,240 | 0 | 0 |
+
+The pause reproduces one failure mechanism on both devices. Earlier reports aggregated causes and cannot be assigned retrospectively. The counters measure what the reader and driver expose. They exclude startup queue loss before the first read and intentional retune clears. A zero driver count cannot rule out unreported upstream loss. A separate Mini retune test cleared a median backlog of 458,752 samples with zero drops, with a median 7.14 ms to the next nonzero read. HF+ took 66.68 ms at 768 kS/s. These timings do not establish when every in-flight transfer belongs to the new frequency.
+
+The status bar counts audio drop events, including mixer truncation, separately within the count of consumer drops. Their units differ from IQ samples. Source notices identify expired IQ, capacity loss and losses reported by the device. Neither queue limit was raised. On a phone open Radio and expand Source to read the two types of warnings without hovering. The consumer total excludes separate tap queues such as the wide decoder and individual channel recording writers.
+
+## Panel dispatch and live frames
+
+Starting from 63fc68b4, the [dispatch benchmark](../../crates/rusty-air-sdr-app/src/app/frame_bench.rs) times 200 calls after ten warmups with 73 panels and Follow calls enabled. The comparison uses the test profile with the app, decodes and calls packages optimized at level 2. With a pending USB detector change to CW, median and p95 dispatch time fell from 118.3 and 149.0 microseconds to 6.6 and 7.7 microseconds. With no pending change, the same runs measured 18.2 and 19.2 before, 10.5 and 48.4 after. The no-edit tail was noisy under concurrent compilation. Saving settings in memory took a median 298 microseconds after the change. These numbers cover a small part of a frame and exclude disk writes.
+
+The panel dispatcher now computes [common inputs](panel-bounds.md) once and borrows panel IDs. A [detector lookup](gesture-bounds.md) borrows the effective setting even during a pending edit. The [search plan](receiver-bounds.md) retains the active configuration independently of uncommitted edits. An unchanged frame avoids a deep copy of every known channel. If the control queue rejects an update the next tick retries the latest request.
+
+A separate release run gave p50 / p95 times of 4.2 / 5.3 microseconds without a pending edit and 4.3 / 5.0 with one. The synthetic 65,536-bin release frame test measured p95 of 2.97 ms live, 2.47 ms tuning, 2.39 ms panning and 2.53 ms zooming.
+
+The eight-second radio probe drives a muted FM receiver on 98 MHz and measures CPU time in egui at 1024 by 700, using a 16 ms target interval. It excludes GPU presentation, sleep and input-device latency. Startup time runs from engine creation to the first nonempty spectrum. Picture gaps include engine scheduling and frame sampling. The following run overlapped compilation. Both receivers reported zero audio and other consumer drops and no source warnings.
+
+| Radio | Rate | First picture | Frames | CPU p50 / p95 / max ms | Longest picture gap |
+|---|---:|---:|---:|---:|---:|
+| Mini | 3 MS/s | 129 ms | 485 | 1.27 / 2.32 / 7.40 | 49 ms |
+| HF+ | 912 kS/s | 222 ms | 471 | 1.39 / 2.10 / 13.10 | 64 ms |
+
+With compilation and other test suites finished, the same eight-second runs measured p95 of 1.78 ms for Mini (485 frames, 5.49 ms maximum) and 1.53 ms for HF+ (479 frames, 4.49 ms maximum). Neither showed source warnings or consumer drops. The separate desktop launch exercises the graphics backend. Longer sessions, other modes and other sound devices may behave differently.
+
+### Wide TETRA replay
+
+The [whole-span test](../../crates/rusty-air-sdr-app/src/panels/audio/wide_call_tests.rs) used the 40.84-second 6 MS/s CS16 file at 391.447 MHz and the installed local speech codec. One row received only signalling. The other supplied 2.33 seconds of voice with a nonzero peak of 10,758. In the final run, all 2,626 cached timeline matches agreed with a fresh search. The p95 lookup times were 0.5 and 10.6 microseconds respectively.
+
+An earlier run during compilation and parallel test suites dropped 350 blocks on the bounded [wide decoder input](../../crates/rusty-air-sdr-wide/src/worker.rs). The next run during compilation alone and the final run after builds ended both dropped zero blocks. All three produced the same replay result. These are tap-queue counts from a file, independent of Airspy input. Timing and build state varied, so this is evidence of overload sensitivity and does not isolate the exact scheduling cause.
+
+### Reproduction
+
+Run these probes serially with the appropriate devices available. The Mini test requires an explicit antenna power choice. The example uses the unpowered setting. Only set it to `on` for a compatible antenna path requiring bias power. The HF+ probe disables bias.
+
+```powershell
+cargo test --offline --locked --config profile.test.package.rusty-air-sdr-app.opt-level=2 --config profile.test.package.rusty-air-sdr-app.debug=0 --config profile.test.package.rusty-air-sdr-decodes.opt-level=2 --config profile.test.package.rusty-air-sdr-calls.opt-level=2 -p rusty-air-sdr-app --lib -- measure_panel_dispatch --ignored --nocapture --test-threads=1
+$env:AIRSPY_TEST_BIAS = 'off'
+cargo test --offline --locked --config profile.test.package.rusty-air-sdr-sdr.opt-level=2 -p rusty-air-sdr-sdr --lib -- measure_airspy --ignored --nocapture --test-threads=1
+foreach ($device in 'mini','hf') {
+    $env:AIRSPY_UI_DEVICE = $device
+    cargo test --offline --locked --release -p rusty-air-sdr-app --lib -- measure_airspy_ui --ignored --nocapture --test-threads=1
+}
+```

@@ -210,8 +210,10 @@ impl RustyAirSdrApp {
         // rows that leave the Decodes table are not lost (History keeps them): not counted here
         if snap.dropped > 0 {
             ui.separator();
-            ui.colored_label(ui.visuals().warn_fg_color, format!("dropped {}", snap.dropped))
-                .on_hover_text("Blocks or decodes dropped because a consumer was slow");
+            let audio = snap.audio_dropped;
+            let other = snap.dropped.saturating_sub(audio);
+            let label = if other == 0 { format!("audio drops {audio}") } else { format!("dropped {}", snap.dropped) };
+            ui.colored_label(ui.visuals().warn_fg_color, label).on_hover_text(self.consumer_losses());
         }
         let err = self.reception_error();
         if let Some(e) = err {

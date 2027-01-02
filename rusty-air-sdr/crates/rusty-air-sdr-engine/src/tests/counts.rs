@@ -125,6 +125,7 @@ fn dropped_starts_at_zero_at_each_start_and_source() {
         }
     }
     let s = wait_for(&e, 10.0, |s| s.dropped >= 50);
+    assert_eq!(s.audio_dropped, 0);
     assert_eq!(s.decodes, sent as u64);
     assert!(e.send(Command::Stop));
     wait_for(&e, 5.0, |s| !s.running);

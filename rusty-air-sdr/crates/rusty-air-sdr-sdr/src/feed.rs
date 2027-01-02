@@ -36,7 +36,7 @@ pub struct Feed {
     pub lost: AtomicU64,
     /// What the queue had dropped at the first `read`: until then the program
     /// was still starting, and nothing was missed.
-    unread: OnceLock<u64>,
+    unread: OnceLock<(u64, u64)>,
     /// The loss last noted, and when it grew.
     loss_seen: Mutex<(u64, Option<Instant>)>,
 }
@@ -76,16 +76,19 @@ impl Feed {
     }
 
     fn loss_note_at(&self, now: Instant) -> Vec<String> {
-        let unread = self.unread.get().copied();
-        let queue = unread.map_or(0, |u| self.queue.dropped().saturating_sub(u));
-        let n = self.lost.load(Ordering::Relaxed).saturating_add(queue);
+        let (full, expired) = self.unread.get().map_or((0, 0), |&(a, b)| {
+            let (capacity, age) = self.queue.losses();
+            (capacity.saturating_sub(a), age.saturating_sub(b))
+        });
+        let device = self.lost.load(Ordering::Relaxed);
+        let n = device.saturating_add(full).saturating_add(expired);
         let mut seen = lock(&self.loss_seen);
         if n > seen.0 {
             *seen = (n, Some(now));
         }
         match seen.1 {
             Some(t) if now.saturating_duration_since(t) < LOSS_NOTE => vec![format!(
-                "Samples lost a moment ago ({n} since the start): the computer did not keep up with the radio"
+                "IQ samples lost ({n} since the start). Queue timeout {expired}, queue full {full}, driver reported {device}."
             )],
             _ => Vec::new(),
         }
@@ -123,7 +126,7 @@ impl Feed {
 
     /// `Source::read`: queued samples, else the stop reason as `Error::Device`.
     pub fn read(&self, out: &mut [Complex32]) -> Result<usize> {
-        self.unread.get_or_init(|| self.queue.dropped());
+        self.unread.get_or_init(|| self.queue.losses());
         let n = self.queue.pop_into(out);
         if n == 0
             && let Some(why) = self.down()
@@ -399,11 +402,27 @@ mod tests {
         feed.push_after(7, &[Complex32::default(); 40]);
         let n = feed.loss_note();
         assert!(n.len() == 1 && n[0].contains("37 since the start"), "{n:?}");
+        assert!(n[0].contains("queue full 30, driver reported 7"));
         // it goes away by itself, and comes back with the next loss
         let later = Instant::now() + LOSS_NOTE;
         assert!(feed.loss_note_at(later).is_empty());
         feed.push_after(5, &[]);
         assert!(feed.loss_note_at(later)[0].contains("42 since"));
+    }
+
+    #[test]
+    fn distinguishes_expired_iq_from_overflow_and_retuning() {
+        let feed = Feed::new("fake", 100);
+        let t = Instant::now();
+        let block = [Complex32::default(); 10];
+        feed.queue.push_at(&block, t);
+        feed.queue.push_at(&block, t + Duration::from_secs(1));
+        feed.read(&mut [Complex32::default(); 2]).unwrap();
+        assert!(feed.loss_note().is_empty(), "startup losses are excluded");
+        feed.queue.push_at(&block, t + Duration::from_secs(2));
+        feed.queue.clear();
+        let warning = feed.loss_note();
+        assert!(warning[0].contains("Queue timeout 8, queue full 0, driver reported 0"));
     }
 
     #[test]

@@ -47,15 +47,43 @@ struct SearchSaved {
     cfg: AutoConfig,
 }
 
+/// The last requested search, independent of the controls currently being
+/// edited. Keep only the latest request if the worker queue is full.
+#[derive(Default)]
+struct SearchPlan {
+    target: Option<AutoConfig>,
+    pending: bool,
+}
+
+impl SearchPlan {
+    fn update(&mut self, cfg: &AutoConfig, mode: Option<&str>, apply: bool) {
+        if !apply && self.target.as_ref().map(|a| a.force.as_str()) == mode {
+            return;
+        }
+        self.target = mode.map(|force| {
+            // Changing the forced mode must not apply unrelated edits.
+            let mut next = if apply { cfg.clone() } else { self.target.take().unwrap_or_else(|| cfg.clone()) };
+            force.clone_into(&mut next.force);
+            next
+        });
+        self.pending = true;
+    }
+
+    fn send(&mut self, submit: impl FnOnce(Option<AutoConfig>) -> bool) {
+        if self.pending {
+            self.pending = !submit(self.target.clone());
+        }
+    }
+}
+
 pub(super) struct Search {
     wide: Rc<Wide>,
     /// The panel's own switch (search with identification).
     on: bool,
     cfg: AutoConfig,
-    /// What the worker has now (None: the search is off).
-    applied: Option<AutoConfig>,
+    plan: SearchPlan,
     /// The mode forced on every carrier (Whole span, Follow calls).
-    force: String,
+    force: &'static str,
     follower: Follower,
     started: Instant,
     /// The last tune of the follower, for the panel.
@@ -78,8 +106,8 @@ impl Search {
             wide,
             on: false,
             cfg: AutoConfig::default(),
-            applied: None,
-            force: String::new(),
+            plan: SearchPlan::default(),
+            force: "",
             follower: Follower::default(),
             started: Instant::now(),
             followed: String::new(),
@@ -93,17 +121,14 @@ impl Search {
         }
     }
 
-    /// The settings the worker must have: the panel's, with the forced mode.
-    fn wanted(&self) -> Option<AutoConfig> {
-        (self.on || !self.force.is_empty()).then(|| AutoConfig {
-            force: self.force.clone(),
-            ..self.cfg.clone()
-        })
+    fn sync_plan(&mut self, apply: bool) {
+        let mode = (self.on || !self.force.is_empty()).then_some(self.force);
+        self.plan.update(&self.cfg, mode, apply);
+        self.plan.send(|cfg| self.wide.set_auto(cfg));
     }
 
     fn apply(&mut self) {
-        self.applied = self.wanted();
-        self.wide.set_auto(self.applied.clone());
+        self.sync_plan(true);
         self.changed = false;
     }
 
@@ -118,25 +143,8 @@ impl Search {
         // Identify all classifies every carrier first: a forced mode would skip that (the switches above the
         // spectrum make it one or the other; this holds when a setting slips past them)
         let forced = !self.on && (cx.whole_span || follow_wide) && mode_supports_whole_span(cx.mode);
-        self.force = if forced {
-            cx.mode.0.to_owned()
-        } else {
-            String::new()
-        };
-        // the settings under "Settings" wait for the Apply button
-        let mut want = self.wanted();
-        if let (Some(w), Some(a)) = (&mut want, &self.applied)
-            && self.changed
-        {
-            *w = AutoConfig {
-                force: w.force.clone(),
-                ..a.clone()
-            };
-        }
-        if want != self.applied {
-            self.applied = want;
-            self.wide.set_auto(self.applied.clone());
-        }
+        self.force = if forced { cx.mode.0 } else { "" };
+        self.sync_plan(false);
         if !(cx.follow_calls && forced && cx.snapshot.running) {
             self.follower.reset();
             self.followed.clear();

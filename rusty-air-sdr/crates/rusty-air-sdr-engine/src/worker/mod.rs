@@ -254,6 +254,7 @@ pub(crate) struct Worker {
     /// Decodes delivered since the start (all paths) and of them the injected ones.
     decodes: u64,
     injected: u64,
+    audio_dropped: u64,
 
     /// The receiver's settings (read after each build and `SetParam`).
     params: Vec<Param>,

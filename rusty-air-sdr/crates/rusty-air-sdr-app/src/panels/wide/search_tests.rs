@@ -154,13 +154,13 @@ fn follow_lsb_from_a_live_span_requests_the_dial_not_the_audio_peak() {
 fn identify_all_starts_and_the_switch_stops_the_search() {
     let mut p = search();
     assert_eq!(tick(&mut p, None).search_on, Some(false));
-    assert_eq!(p.applied, None);
+    assert_eq!(p.plan.target, None);
     assert_eq!(tick(&mut p, Some(true)).search_on, Some(true));
-    assert!(p.applied.is_some(), "the worker runs the search");
+    assert!(p.plan.target.is_some(), "the worker runs the search");
     // it stays on from frame to frame (and in any mode) until it is stopped
     assert_eq!(tick(&mut p, None).search_on, Some(true));
     assert_eq!(tick(&mut p, Some(false)).search_on, Some(false));
-    assert_eq!(p.applied, None, "the worker's search is off");
+    assert_eq!(p.plan.target, None, "the worker's search is off");
 }
 
 #[test]
@@ -174,7 +174,7 @@ fn a_saved_search_does_not_start_at_launch() {
         let mut q = search();
         q.load(s);
         assert_eq!(tick(&mut q, None).search_on, Some(false), "{s}");
-        assert_eq!(q.applied, None, "{s}");
+        assert_eq!(q.plan.target, None, "{s}");
     }
     // the settings stay
     let mut q = search();
@@ -188,9 +188,38 @@ fn a_saved_search_does_not_start_at_launch() {
 fn identify_all_is_not_skipped_by_a_forced_mode() {
     let mut p = search();
     tick_in(&mut p, None, ModeId("dmr"), true);
-    assert_eq!(p.applied.as_ref().map(|a| a.force.as_str()), Some("dmr"), "Whole span alone forces the mode");
+    assert_eq!(p.plan.target.as_ref().map(|a| a.force.as_str()), Some("dmr"), "Whole span alone forces the mode");
     tick_in(&mut p, Some(true), ModeId("dmr"), true);
-    assert_eq!(p.applied.as_ref().map(|a| a.force.as_str()), Some(""), "Identify all classifies");
+    assert_eq!(p.plan.target.as_ref().map(|a| a.force.as_str()), Some(""), "Identify all classifies");
     tick_in(&mut p, Some(false), ModeId("dmr"), true);
-    assert_eq!(p.applied.as_ref().map(|a| a.force.as_str()), Some("dmr"));
+    assert_eq!(p.plan.target.as_ref().map(|a| a.force.as_str()), Some("dmr"));
+}
+
+#[test]
+fn retry_only_the_latest_search_and_keep_edits_until_apply() {
+    let mut plan = SearchPlan::default();
+    let mut cfg = AutoConfig::default();
+    cfg.known.push((98e6, "fm".into()));
+    plan.update(&cfg, Some("usb"), false);
+    plan.send(|_| false);
+    assert!(plan.pending);
+    cfg.known.clear();
+    plan.update(&cfg, Some("lsb"), false);
+    plan.send(|request| {
+        let sent = request.unwrap();
+        assert_eq!(sent.force, "lsb");
+        assert_eq!(sent.known.len(), 1);
+        true
+    });
+    plan.update(&cfg, Some("lsb"), false);
+    plan.send(|_| panic!("unchanged frame resubmitted"));
+    plan.update(&cfg, Some("lsb"), true);
+    plan.send(|request| request.unwrap().known.is_empty());
+    assert!(!plan.pending);
+    plan.update(&cfg, None, false);
+    plan.send(|request| request.is_some());
+    assert!(plan.pending);
+    plan.update(&cfg, None, false);
+    plan.send(|request| request.is_none());
+    assert!(!plan.pending);
 }

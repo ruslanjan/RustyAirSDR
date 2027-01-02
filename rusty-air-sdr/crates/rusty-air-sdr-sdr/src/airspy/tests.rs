@@ -400,3 +400,33 @@ fn measure_airspyhf_retune() {
     times.sort_unstable();
     println!("HF+ {} S/s, median tune to first read {} us", s.sample_rate(), times[2]);
 }
+
+/// Separate steady reception from losses caused by a deliberately stalled reader.
+/// Run serially with the other hardware tests. No samples leave memory.
+#[test]
+#[ignore = "requires both Airspys and explicit Mini antenna power setting"]
+fn measure_airspy_queue_losses() {
+    fn probe(s: &mut dyn Source) {
+        let mut buf = vec![Complex32::default(); 65536];
+        read_signal(s, &mut buf);
+        let start = Instant::now();
+        let mut count = 0;
+        while start.elapsed().as_secs() < 2 {
+            let n = s.read(&mut buf).unwrap();
+            if n == 0 {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            count += n;
+        }
+        println!("{} S/s, {count} samples in {:?}, steady {:?}", s.sample_rate(), start.elapsed(), s.notes());
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        read_signal(s, &mut buf);
+        let notes = s.notes();
+        println!("after 300 ms pause {notes:?}");
+        assert!(notes.iter().any(|n| n.contains("Queue timeout ") && !n.contains("Queue timeout 0,")));
+    }
+    let bias = std::env::var("AIRSPY_TEST_BIAS").expect("specify on or off");
+    assert!(matches!(bias.as_str(), "on" | "off"));
+    probe(&mut AirspySource::open(&Args::parse(&format!("freq=98M,bias={bias}")), 6e6).unwrap());
+    probe(&mut crate::airspyhf::AirspyHfSource::open(&Args::parse("freq=98M,bias=off"), 912000.).unwrap());
+}

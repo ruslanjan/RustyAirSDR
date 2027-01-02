@@ -13,6 +13,7 @@ impl Worker {
     pub(super) fn reset_counts(&mut self) {
         self.decodes = 0;
         self.injected = 0;
+        self.audio_dropped = 0;
         self.shared.dropped.store(0, Ordering::Relaxed);
         *self.shared.span.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }

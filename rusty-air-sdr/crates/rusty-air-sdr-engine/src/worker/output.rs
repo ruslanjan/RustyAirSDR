@@ -11,7 +11,7 @@ use super::*;
 const REOPEN_EVERY: Duration = Duration::from_secs(2);
 /// The longest time between two tries of an output that does not come back.
 const REOPEN_MAX: Duration = Duration::from_secs(30);
-/// How long the receiver waits for an output that the user asked for. A lost one opens while the receiver goes on.
+/// Deadline for reporting a slow open. Only non-realtime input can wait for it.
 const OPEN_WAIT: Duration = Duration::from_secs(5);
 
 /// An output that opens on a thread of its own: since when, and where its result comes. Without a reader of the result
@@ -36,8 +36,14 @@ impl Worker {
             self.clear_mix();
             self.audio_gone = true;
         }
-        // one open of an output at a time, also when the driver takes minutes
-        if !self.opened_audio(Duration::ZERO) {
+        // A switch from radio to file can inherit an outstanding first open.
+        // Give a file only the remainder of the original deadline.
+        let live = self.source.as_ref().is_some_and(|s| s.is_realtime());
+        let wait = match &self.audio_opening {
+            Some((at, _)) if !live && self.audio.is_none() && !self.audio_gone => OPEN_WAIT.saturating_sub(at.elapsed()),
+            _ => Duration::ZERO,
+        };
+        if !self.opened_audio(wait) {
             let late = self.audio_opening.as_ref().is_some_and(|(t, _)| t.elapsed() >= OPEN_WAIT);
             if late && self.audio.is_none() && self.audio_error.is_none() {
                 self.audio_failed(TOO_LONG);
@@ -55,7 +61,10 @@ impl Worker {
         }
         let asked = !std::mem::replace(&mut self.audio_tried, true);
         self.open_audio();
-        if asked && !self.audio_gone && !self.opened_audio(OPEN_WAIT) {
+        // A radio keeps filling its IQ queue while a driver opens. Poll the
+        // result between blocks, just like a reconnect. Taps keep receiving
+        // audio immediately. Files can wait here to preserve the first words.
+        if asked && !live && !self.audio_gone && !self.opened_audio(OPEN_WAIT) {
             // it can still open: then it plays
             self.audio_failed(TOO_LONG);
         }

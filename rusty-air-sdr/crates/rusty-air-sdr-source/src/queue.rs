@@ -95,7 +95,8 @@ pub struct SampleQueue {
     inner: Mutex<Inner>,
     cap: usize,
     max_latency: Duration,
-    dropped: AtomicU64,
+    overflow: AtomicU64,
+    expired: AtomicU64,
 }
 
 struct Inner {
@@ -157,7 +158,8 @@ impl SampleQueue {
             }),
             cap,
             max_latency,
-            dropped: AtomicU64::new(0),
+            overflow: AtomicU64::new(0),
+            expired: AtomicU64::new(0),
         }
     }
 
@@ -174,7 +176,7 @@ impl SampleQueue {
         }
         let cap = self.cap;
         let samples = if samples.len() > cap {
-            self.dropped
+            self.overflow
                 .fetch_add((samples.len() - cap) as u64, Ordering::Relaxed);
             &samples[samples.len() - cap..]
         } else {
@@ -188,9 +190,11 @@ impl SampleQueue {
         g.q.extend(samples.iter().copied());
         g.blocks.push_back((samples.len(), now));
         let old = g.trim_old(self.max_latency);
-        if over + old > 0 {
-            self.dropped
-                .fetch_add((over + old) as u64, Ordering::Relaxed);
+        if over > 0 {
+            self.overflow.fetch_add(over as u64, Ordering::Relaxed);
+        }
+        if old > 0 {
+            self.expired.fetch_add(old as u64, Ordering::Relaxed);
         }
     }
 
@@ -222,7 +226,14 @@ impl SampleQueue {
 
     /// Samples dropped because the consumer did not keep up.
     pub fn dropped(&self) -> u64 {
-        self.dropped.load(Ordering::Relaxed)
+        let (overflow, expired) = self.losses();
+        overflow.saturating_add(expired)
+    }
+
+    /// Cumulative discarded samples (capacity, age), excluding explicit clears.
+    /// Independent counters so reporting never locks the sample buffer.
+    pub fn losses(&self) -> (u64, u64) {
+        (self.overflow.load(Ordering::Relaxed), self.expired.load(Ordering::Relaxed))
     }
 }
 
@@ -247,6 +258,7 @@ mod tests {
         // a block larger than the queue keeps its newest samples
         q.push(&[c(6.0), c(7.0), c(8.0), c(9.0), c(10.0), c(11.0)]);
         assert_eq!(q.dropped(), 1 + 2 + 1);
+        assert_eq!(q.losses(), (4, 0));
         let mut out = [Complex32::default(); 8];
         assert_eq!(q.pop_into(&mut out), 4);
         assert_eq!(&out[..4], &[c(8.0), c(9.0), c(10.0), c(11.0)]);
@@ -304,6 +316,7 @@ mod tests {
         q.push_at(&[c(3.0); 2], t0 + ms(150));
         // the capacity cut 2 (the rest of the first block), the latency limit the second block
         assert_eq!((q.len(), q.dropped()), (2, 12));
+        assert_eq!(q.losses(), (6, 6));
         let mut out = [Complex32::default(); 4];
         assert_eq!(q.pop_into(&mut out), 2);
         assert_eq!(out[..2], [c(3.0), c(3.0)]);

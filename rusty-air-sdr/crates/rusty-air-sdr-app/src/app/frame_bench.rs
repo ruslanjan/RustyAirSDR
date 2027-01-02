@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-//! Whole egui frames with a live spectrum. No GPU or radio hardware.
+//! CPU-side egui frame timings. Only the opt-in Airspy test uses radio hardware.
 use super::*;
 use std::time::Instant;
 
@@ -114,4 +114,104 @@ fn measure_call_frames() {
             println!("calls {n} incoming {live} us p50 {} p95 {} p99 {}", times[49], times[94], times[98]);
         }
     }
+}
+
+#[test]
+#[ignore = "manual panel dispatch and settings serialization timings"]
+fn measure_panel_dispatch() {
+    let mut r = Rig::new();
+    r.app.s.mode = ModeId("usb");
+    let rx = rusty_air_sdr_modes::registry::receiver(ModeId("usb")).unwrap();
+    let snap = Arc::make_mut(&mut r.app.snap);
+    snap.mode = Some(ModeId("usb"));
+    snap.params = rx.params();
+    assert!(snap.params.iter().any(|p| p.key == "detector"));
+    r.app.s.follow_calls = true;
+    for pending in [false, true] {
+        let mut ns = Vec::new();
+        for i in 0..210 {
+            if pending {
+                r.app.extras.edges.sent(ModeId("usb"), "detector", "CW");
+                assert!(!r.app.follow_calls_here());
+            }
+            let start = Instant::now();
+            r.app.run_panels(&r.ctx);
+            if i >= 10 { ns.push(start.elapsed().as_nanos()); }
+        }
+        ns.sort_unstable();
+        println!("{} panels pending {pending} ns p50 {} p95 {}", r.app.panels.len(), ns[99], ns[189]);
+    }
+    let mut store = crate::settings_file::SettingsFile::default();
+    let mut times = Vec::new();
+    for _ in 0..100 {
+        let start = Instant::now();
+        r.app.save(&mut store);
+        times.push(start.elapsed().as_micros());
+    }
+    times.sort_unstable();
+    println!("save to memory us p50 {} p95 {}", times[49], times[94]);
+}
+
+/// Real receiver and audio output with egui CPU frames. No IQ is saved.
+/// Choose one device per invocation. Bias is opt-in for the Mini only.
+#[test]
+#[ignore = "requires AIRSPY_UI_DEVICE and the chosen radio"]
+fn measure_airspy_ui() {
+    use std::time::Duration;
+    let name = std::env::var("AIRSPY_UI_DEVICE").unwrap();
+    let device = match name.as_str() {
+        "mini" => {
+            let bias = std::env::var("AIRSPY_TEST_BIAS").unwrap();
+            assert!(matches!(bias.as_str(), "on" | "off"));
+            format!("airspy:bias={bias},freq=98M")
+        }
+        "hf" => "airspyhf:bias=off,freq=98M".to_owned(),
+        _ => panic!("expected mini or hf"),
+    };
+    let ctx = egui::Context::default();
+    let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+    let mut app = RustyAirSdrApp::new(&cc, Options { device: Some(device), no_engine: true, ..Options::default() });
+    app.s.muted = true;
+    app.s.center = 98e6;
+    app.s.mode = ModeId("fm");
+    let mut frame = eframe::Frame::_new_kittest();
+    let mut times = Vec::new();
+    let mut notes = std::collections::BTreeSet::new();
+    let mut first = None;
+    let mut audio_busy = 0;
+    let mut picture = 0;
+    let mut pics = 0;
+    let mut last = None;
+    let mut max_gap = Duration::ZERO;
+    let begin = Instant::now();
+    app.spawn_engine(true);
+    while begin.elapsed() < Duration::from_secs(8) {
+        let start = Instant::now();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(1024., 700.))),
+            ..Default::default()
+        };
+        let _ = ctx.run_ui(input, |ui| app.ui(ui, &mut frame));
+        let elapsed = start.elapsed();
+        let snap = &app.snap;
+        if snap.audio_opening { audio_busy += 1; }
+        notes.extend(snap.source_notes.iter().cloned());
+        if !snap.spectrum.is_empty() && picture != snap.spectrum_seq {
+            if let Some(prev) = last.replace(start) {
+                max_gap = max_gap.max(start.duration_since(prev));
+            }
+            first.get_or_insert(begin.elapsed());
+            picture = snap.spectrum_seq;
+            pics += 1;
+        }
+        if first.is_some() { times.push(elapsed.as_micros()); }
+        std::thread::sleep(Duration::from_millis(16).saturating_sub(start.elapsed()));
+    }
+    app.engine.shutdown();
+    assert!(pics > 20, "no live spectrum, error {:?}", app.snap.error);
+    times.sort_unstable();
+    let n = times.len();
+    println!("{name} rate {} first {first:?}, {pics} pictures, longest gap {max_gap:?}, {n} UI frames, us p50 {} p95 {} max {}, audio opening frames {audio_busy}, audio drops {}, other drops {}, notes {notes:?}, error {:?}",
+        app.snap.sample_rate, times[n/2], times[(n-1)*95/100], times[n-1], app.snap.audio_dropped,
+        app.snap.dropped.saturating_sub(app.snap.audio_dropped), app.snap.error);
 }

@@ -240,6 +240,10 @@ pub struct Snapshot {
     pub starting: bool,
     /// Blocks or decodes that a slow consumer lost since the last start, source or mode (a file waits for the sound card).
     pub dropped: u64,
+    /// Of dropped, audio drop events including mix truncation. IQ loss is reported separately by the source.
+    pub audio_dropped: u64,
+    /// Waiting for the sound output driver. Radio reception can proceed meanwhile.
+    pub audio_opening: bool,
     /// True when a file source reached its end (no loop).
     pub finished: bool,
     /// The settings of the current receiver, with their values.

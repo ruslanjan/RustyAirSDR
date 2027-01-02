@@ -335,7 +335,9 @@ impl Worker {
             error: self.error.clone().or_else(|| self.audio_error.clone()),
             // the output stays open after Stop and while a source opens, but nothing plays on it
             audio_fallback: self.running && self.source.is_some() && self.audio.as_ref().is_some_and(|(a, _)| a.fallback),
-            dropped: self.shared.dropped.load(Ordering::Relaxed),
+            dropped: self.shared.dropped.load(Ordering::Relaxed).saturating_add(self.audio_dropped),
+            audio_dropped: self.audio_dropped,
+            audio_opening: self.audio_opening.is_some(),
             finished: self.finished,
             params: self.params.clone(),
             listening_offset: self.pipeline.as_ref().and_then(|p| {

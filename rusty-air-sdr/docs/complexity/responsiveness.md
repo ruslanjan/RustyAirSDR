@@ -236,3 +236,39 @@ foreach ($device in 'mini','hf') {
     cargo test --offline --locked --release -p rusty-air-sdr-app --lib -- measure_airspy_ui --ignored --nocapture --test-threads=1
 }
 ```
+
+## File replay under decoder pressure
+
+The earlier 350-block loss happened between the engine and the wide decoder. This queue has a separate budget from radio input. The [engine](engine-bounds.md) now asks interested IQ taps how many samples they can accept before consuming a non-realtime source. The [wide tap](wide-bounds.md) accounts for both the sample budget and message slots, including a reset before the first block and the flush at the end. If the next block will not fit, the engine services commands, accepts decoded output and retries. The existing default queue size remains unchanged. File playback can fall behind wall time while the consumer is busy. A tap that never recovers can pause playback until removed or stopped. Live sources bypass admission.
+
+All three tests below used the same 40.84-second 6 MS/s TETRA recording and the local codec. Timing includes startup, shutdown and a three-second drain period. The stress test restricted the replay process to a single logical CPU during other builds and tests, removed real-time pacing and limited the decoder input to 60,000 queued samples (10 ms) in two message slots. Normal replay used the default queue during concurrent compilation, live radio profiling and test runs.
+
+| Case | Blocks sent | Reads deferred | Blocks lost | Samples lost | Elapsed | Timeline queries checked |
+|---|---:|---:|---:|---:|---:|---:|
+| Unpaced, 10 ms budget | 4,084 | 1,942 | 0 | 0 | 29.23 s | 1,077 |
+| Paced, default budget under load | 4,084 | 27 | 0 | 0 | 46.12 s | 2,579 |
+| Paced after compilation, release codec host | 4,084 | 0 | 0 | 0 | 43.94 s | 2,626 |
+
+A deferred read is one unsuccessful poll before reading the file. Repeated polls can refer to the same block. All three runs produced one signalling-only row and one 2.33-second voice replay with peak 10,758. The [test](../../crates/rusty-air-sdr-app/src/panels/audio/wide_call_tests.rs) checks the two loss counters and compares cached and fresh timeline results. Set `CALLREC_STRESS=1` in addition to the normal [recording parameters](tetra.md) for the reduced budget and unpaced mode. CPU affinity is external to the test. A previous paced baseline restricted to one CPU alone also had zero drops. Scheduling varies, so use the deferred-read count to check whether a run exercised the limit.
+
+The engine regression test keeps a file gate closed while issuing an offset command, then passes 4,013 samples in reads of at most 500. It also verifies that a live source never calls the gate. The wide tests cover reset and flush slots, sample limits, worker shutdown and unchanged drop counting for nonblocking sends. These checks target one input producer per decoder as used by the desktop. Multiple simultaneous producers can still race for a shared queue.
+
+## UI work per update
+
+The [scanner plan](scan-panel-bounds.md) compares borrowed channel keys before creating a command. An unchanged listener list and recorder reconciliation use constant additional storage with warm collections. A writer generation distinguishes a rearmed recording from its predecessor when an earlier stop request was refused. Retries cover rejection by the panel request queue. There is no downstream engine acknowledgement.
+
+The [wide receiver panel](wide-panel-bounds.md) observes a new worker snapshot at most once. Repeated draws take constant work for quality tracking. A new publication marks current channels and removes missing ones in a pass over the meter table. Expected work is proportional to the channels plus table capacity. The previous pruning step could scan every channel for each meter. Smoothing now advances once per observed publication, independent of redraw count.
+
+## Three-minute reception checks
+
+Set `AIRSPY_UI_SECONDS=180` for the [live probe](../../crates/rusty-air-sdr-app/src/app/frame_bench.rs) described above. These muted FM tests used 98 MHz at the default rate for each device. The Mini used bias power. HF+ had bias disabled. The first two runs were consecutive. The Mini run overlapped replay stress, release compilation and several test suites. HF+ overlapped the remaining builds and tests. Background workload differed, so compare each run against the frame budget and drop counters, not as a ranking of the radios. The audio device still consumes frames while muted.
+
+| Device | UI frames | CPU p50 / p95 / p99 ms | Frames over 16 ms | Longest spectrum gap | Audio drops | IQ warnings |
+|---|---:|---:|---:|---:|---:|---|
+| Mini, 3 MS/s, loaded | 10,780 | 1.64 / 2.81 / 6.76 | 12 | 314 ms | 38 | None |
+| HF+, 912 kS/s | 11,038 | 1.32 / 2.03 / 2.30 | 0 | 52 ms | 0 | None |
+| Mini, 3 MS/s, builds and tests stopped | 11,052 | 1.30 / 1.68 / 1.89 | 0 | 50 ms | 0 | None |
+
+No other consumer drops appeared. A frame duration measures egui CPU work. Spectrum gaps measure how long the UI went between new pictures. Neither is a count of failed radio reads. The Mini under heavy load showed a 314 ms picture gap and audio loss, with a maximum CPU frame of 34.19 ms. The [live audio path](../../crates/rusty-air-sdr-engine/src/worker/playback.rs) can discard audio when output gets too far behind. These counters do not prove that the picture gap and audio drops happened at the same time. The quiet run rules out continuous loss on that run only. The file replay change does not prevent live audio overruns.
+
+The separate synthetic 65,536-bin UI run in the optimized test profile measured p95 of 3.38 ms live, 3.26 ms tuning, 3.24 ms panning and 3.23 ms zooming. Pending detector dispatch took a median 4.0 microseconds. Comparing these values to a full release build requires matching profiles, hardware and workload.

@@ -7,7 +7,7 @@
 //! The tap runs on the engine thread: it copies each source block into a
 //! buffer (reused from a pool) and puts it in a bounded queue. When the
 //! queue is full (more blocks or more samples than the limit) the block is
-//! dropped and counted; the engine never waits. While the bank has no
+//! dropped and counted. Files poll capacity before reading. Live input never waits. While the bank has no
 //! channel, the tap copies nothing.
 
 use crate::auto::{Auto, AutoConfig, AutoEntry};
@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 /// Settings of the worker.
 #[derive(Debug, Clone, Copy)]
 pub struct WideConfig {
-    /// Most blocks waiting for the worker.
+    /// Queue slots, at least two for Started and the first block.
     pub queue_blocks: usize,
     /// Most samples waiting for the worker (all blocks together).
     pub queue_samples: usize,
@@ -65,6 +65,9 @@ pub struct Counters {
     pub dropped_blocks: AtomicU64,
     pub dropped_samples: AtomicU64,
     pub queued_samples: AtomicUsize,
+    /// Zero-capacity polls before a file read.
+    pub replay_waits: AtomicU64,
+    closed: AtomicBool,
     /// Channels in the bank (the tap copies nothing while it is 0 and the
     /// automatic search is off).
     pub channels: AtomicUsize,
@@ -83,7 +86,7 @@ pub struct WideTap {
 impl WideTap {
     /// A tap on its own queue (for tests): the tap and the receiving end.
     pub fn with_queue(cfg: WideConfig) -> (WideTap, ChanRx<Msg>, Arc<Counters>) {
-        let (tx, rx) = bounded(cfg.queue_blocks.max(1));
+        let (tx, rx) = bounded(cfg.queue_blocks.max(2));
         let (_ptx, prx) = bounded(1);
         let counters = Arc::new(Counters::default());
         counters.channels.store(1, Ordering::Relaxed);
@@ -111,6 +114,10 @@ impl Tap for WideTap {
 
     fn wants(&self) -> TapMask {
         TapMask::IQ | TapMask::STATE
+    }
+
+    fn replay_limit(&self, requested: usize, starting: bool) -> usize {
+        self.available(requested, starting)
     }
 
     fn event(&mut self, ev: &TapEvent<'_>, _ctx: &mut TapCtx) {
@@ -178,6 +185,7 @@ pub struct WideStatus {
     pub blocks: u64,
     pub dropped_blocks: u64,
     pub dropped_samples: u64,
+    pub replay_waits: u64,
     /// True while the worker thread runs.
     pub alive: bool,
     /// The automatic search is on.
@@ -208,7 +216,7 @@ impl Wide {
     /// Start the worker thread.
     pub fn spawn(cfg: WideConfig) -> Wide {
         let (ctl, ctl_rx) = bounded(CONTROL_QUEUE);
-        let (data_tx, data_rx) = bounded(cfg.queue_blocks.max(1));
+        let (data_tx, data_rx) = bounded(cfg.queue_blocks.max(2));
         let (pool_tx, pool_rx) = bounded(cfg.queue_blocks.max(1) + 4);
         let counters = Arc::new(Counters::default());
         let status = Arc::new(Mutex::new(Arc::new(WideStatus::default())));
@@ -483,6 +491,7 @@ impl Worker {
             blocks: c.blocks.load(Ordering::Relaxed),
             dropped_blocks: c.dropped_blocks.load(Ordering::Relaxed),
             dropped_samples: c.dropped_samples.load(Ordering::Relaxed),
+            replay_waits: c.replay_waits.load(Ordering::Relaxed),
             alive,
             auto_on: self.auto.is_some(),
             auto: self.auto.as_ref().map(|a| a.entries()).unwrap_or_default(),
@@ -493,6 +502,9 @@ impl Worker {
         }
     }
 }
+
+#[path = "replay.rs"]
+mod replay;
 
 #[cfg(test)]
 #[path = "shutdown_tests.rs"]

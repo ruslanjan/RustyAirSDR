@@ -3,7 +3,7 @@ crates/rusty-air-sdr-ac4	414	0	10	404	0	4
 crates/rusty-air-sdr-ais-phy	13	0	0	13	0	1
 crates/rusty-air-sdr-analysis	15	15	0	0	0	5
 crates/rusty-air-sdr-android	1	0	0	1	0	0
-crates/rusty-air-sdr-app	3131	823	4	2289	15	1460
+crates/rusty-air-sdr-app	3134	912	4	2203	15	1464
 crates/rusty-air-sdr-audio	240	240	0	0	0	103
 crates/rusty-air-sdr-bladerf	38	0	0	38	0	5
 crates/rusty-air-sdr-calls	63	63	0	0	0	15
@@ -13,7 +13,7 @@ crates/rusty-air-sdr-codecs	94	94	0	0	0	16
 crates/rusty-air-sdr-core	169	145	0	0	24	60
 crates/rusty-air-sdr-decodes	26	26	0	0	0	11
 crates/rusty-air-sdr-dsp	374	369	0	0	5	113
-crates/rusty-air-sdr-engine	312	309	0	0	3	447
+crates/rusty-air-sdr-engine	314	311	0	0	3	452
 crates/rusty-air-sdr-fec	33	33	0	0	0	9
 crates/rusty-air-sdr-fobos	26	0	0	26	0	0
 crates/rusty-air-sdr-geo	177	0	0	165	12	84
@@ -41,7 +41,7 @@ crates/rusty-air-sdr-updates	16	16	0	0	0	8
 crates/rusty-air-sdr-vendor	207	37	0	170	0	16
 crates/rusty-air-sdr-videogen	154	0	0	154	0	48
 crates/rusty-air-sdr-voice	365	297	0	64	4	82
-crates/rusty-air-sdr-wide	311	310	0	0	1	151
+crates/rusty-air-sdr-wide	314	313	0	0	1	153
 modes/airband	249	0	1	248	0	56
 modes/atsc	109	0	0	109	0	16
 modes/atsc3	304	0	0	304	0	57

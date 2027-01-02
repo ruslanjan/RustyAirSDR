@@ -159,6 +159,8 @@ fn measure_panel_dispatch() {
 fn measure_airspy_ui() {
     use std::time::Duration;
     let name = std::env::var("AIRSPY_UI_DEVICE").unwrap();
+    let seconds = std::env::var("AIRSPY_UI_SECONDS").map_or(8, |s| s.parse::<u64>().unwrap());
+    assert!((2..=3600).contains(&seconds));
     let device = match name.as_str() {
         "mini" => {
             let bias = std::env::var("AIRSPY_TEST_BIAS").unwrap();
@@ -185,7 +187,7 @@ fn measure_airspy_ui() {
     let mut max_gap = Duration::ZERO;
     let begin = Instant::now();
     app.spawn_engine(true);
-    while begin.elapsed() < Duration::from_secs(8) {
+    while begin.elapsed() < Duration::from_secs(seconds) {
         let start = Instant::now();
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(1024., 700.))),
@@ -211,6 +213,8 @@ fn measure_airspy_ui() {
     assert!(pics > 20, "no live spectrum, error {:?}", app.snap.error);
     times.sort_unstable();
     let n = times.len();
+    println!("duration {seconds}s, UI p99 {} us, frames over 16 ms {}",
+        times[(n-1)*99/100], times.iter().filter(|&&us| us > 16000).count());
     println!("{name} rate {} first {first:?}, {pics} pictures, longest gap {max_gap:?}, {n} UI frames, us p50 {} p95 {} max {}, audio opening frames {audio_busy}, audio drops {}, other drops {}, notes {notes:?}, error {:?}",
         app.snap.sample_rate, times[n/2], times[(n-1)*95/100], times[n-1], app.snap.audio_dropped,
         app.snap.dropped.saturating_sub(app.snap.audio_dropped), app.snap.error);

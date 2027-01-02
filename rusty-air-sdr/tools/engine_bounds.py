@@ -134,6 +134,7 @@ CHECKED = {
         ("mask", 0xd64356ec): ("1", "1"),
         ("send", 0xa8ec5a15): ("1+C+I", "1+C+J"),
         ("share", 0x73f57603): ("1+B", "1+B"),
+        ("replay_limit", 0xc30e6b0b): ("1", "1"),
         ("preview_ready", 0xd57cdb44): ("1", "1"),
         ("new", 0xbc020096): ("1+Q+W", "1+Q+W"),
         ("dropped", 0xff69673b): ("1", "1"),
@@ -334,7 +335,7 @@ CHECKED = {
     },
     "engine/src/worker/step.rs": {
         ("collect_outputs", 0x25489d3d): ("1+D*(1+K*(1+W))+K+I", "1+K+J"),
-        ("step", 0xb6c2767e): ("1+StepT", "1+StepM"),
+        ("step", 0xa3530e28): ("1+StepT", "1+StepM"),
         ("spectrum_taps", 0xd7e0b6bd): ("1+G+TapT+I", "1+TapM+J"),
         ("wait_until", 0x3d65ecfc): ("1+sum(BatchT)", "1+Peak"),
         ("refresh_status", 0x67124cda): ("1+I", "1+J"),
@@ -350,6 +351,7 @@ CHECKED = {
         ("kind", 0x2b06d0d3): ("1", "1"),
     },
     "engine/src/worker/tell.rs": {
+        ("replay_limit", 0x61eb3a69): ("1+T*(1+W)+I", "1+W+J"),
         ("take_injected", 0x623c427f): ("1+D*(1+TapT)+I", "1+TapM+J"),
         ("tell_state", 0x5cacd473): ("1+G+TapT+I", "1+TapM+J"),
         ("emit_fresh", 0x73a35770): ("1+TapT", "1+TapM"),

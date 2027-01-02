@@ -43,12 +43,18 @@ impl Worker {
             return Flow::Go;
         };
         let realtime = src.is_realtime();
+        let limit = if realtime { self.buf.len() } else { self.replay_limit() };
+        if limit == 0 {
+            // Resume on a fresh playback clock rather than sending a burst.
+            self.pace = None;
+            return self.wait_until(Instant::now() + Duration::from_millis(2));
+        }
         self.plan_dc();
         let Some(src) = self.source.as_mut() else {
             return Flow::Go;
         };
-        let n = match src.read(&mut self.buf) {
-            Ok(n) => n.min(self.buf.len()),
+        let n = match src.read(&mut self.buf[..limit]) {
+            Ok(n) => n.min(limit),
             Err(Error::EndOfStream) => {
                 // a file's last sound waits for the sound card, as in `step`
                 if let Flow::Quit = self.flush_receivers() {

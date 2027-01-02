@@ -7,7 +7,18 @@ use super::*;
 use std::time::Duration;
 use crate::panels::scan::harness::{Rig, harness};
 use egui_kittest::kittest::{NodeT, Queryable};
-use rusty_air_sdr_engine::ListenState;
+use rusty_air_sdr_engine::{ListenSpec, ListenState};
+use super::super::channels_rec::ChannelRecorder;
+use super::plan::LINES;
+
+fn specs(p: &ChannelsPanel) -> Vec<ListenSpec> {
+    let mut result = Vec::new();
+    ListenPlan::default().update(&p.saved.set, &p.bank, |specs| {
+        result = specs;
+        true
+    });
+    result
+}
 
 fn listen_cmds(rig: &Rig) -> Vec<Vec<ListenSpec>> {
     rig.commands
@@ -84,7 +95,7 @@ fn a_channel_outside_the_band_is_not_sent_and_settings_round_trip() {
     assert!(!q.saved.set.channels()[0].recording, "a recording does not go on over a restart");
     // the band moves away: no receiver for the channel
     q.saved.set.set_span(100e6, 2.4e6);
-    assert!(q.specs().is_empty());
+    assert!(specs(&q).is_empty());
     q.load("not json");
     assert_eq!(q.saved.set.channels().len(), 1);
 }
@@ -151,13 +162,13 @@ fn a_recording_without_sound_says_so() {
 #[test]
 fn a_problem_stays_when_another_recording_is_saved() {
     let mut p = ChannelsPanel::new(Sh::default());
-    p.tell(1e6, true, "no");
+    RecorderBank::tell(&mut p.lines, 1e6, true, "no");
     for f in 2..9 {
-        p.tell(f64::from(f) * 1e6, false, "Saved x");
+        RecorderBank::tell(&mut p.lines, f64::from(f) * 1e6, false, "Saved x");
     }
     assert_eq!(p.lines.len(), LINES);
     assert_eq!(p.lines[0].text, "1.00000 MHz: no");
-    p.tell(1e6, false, "Saved y"); // the same channel again
+    RecorderBank::tell(&mut p.lines, 1e6, false, "Saved y"); // the same channel again
     assert!(p.lines.iter().all(|l| !l.bad));
 }
 
@@ -269,19 +280,19 @@ fn a_recorder_that_failed_switches_rec_off() {
     p.saved.set.find_mut(id).unwrap().recording = true;
     let r = ChannelRecorder::start(&dir, 446.5e6, "nfm").unwrap();
     r.sender().send(rusty_air_sdr_core::AudioBlock { rate: 8000, channels: 1, samples: vec![0.1; 800] }).unwrap();
-    p.recorders.insert(id, (446.5e6, r));
-    p.sync_recorders(true);
+    p.bank.insert(id, 446.5e6, r);
+    p.bank.sync(&mut p.saved.set, true, &mut p.lines);
     let end = Instant::now() + Duration::from_secs(20);
     while p.recording() && Instant::now() < end {
         std::thread::sleep(Duration::from_millis(10));
-        p.sync_recorders(true);
+        p.bank.sync(&mut p.saved.set, true, &mut p.lines);
     }
     assert!(!p.recording() && !p.saved.set.channels()[0].recording);
     assert!(p.lines[0].bad && p.lines[0].text.contains("nothing was saved: cannot create "), "{}", p.lines[0].text);
     // there is room again: Rec makes a new recorder
     p.saved.set.find_mut(id).unwrap().recording = true;
-    p.sync_recorders(true);
-    assert!(p.recording() && p.specs()[0].audio_out.is_some());
+    p.bank.sync(&mut p.saved.set, true, &mut p.lines);
+    assert!(p.recording() && specs(&p)[0].audio_out.is_some());
     let _ = std::fs::remove_file(dir);
 }
 
@@ -310,4 +321,68 @@ fn what_plus_channel_did_goes_when_it_is_not_true_any_more() {
     assert!(p.added_line(98.025e6, 12.0).is_some());
     assert!(p.added_line(98.025e6, 13.5).is_none(), "another station is tuned");
     assert!(p.added_line(98.0005e6, 60.0).is_some());
+}
+
+#[test]
+fn listen_plan_retries_rejected_requests_and_skips_unchanged_frames() {
+    let mut plan = ListenPlan::default();
+    let mut set = ChannelSet::new(0.0);
+    let bank = RecorderBank::default();
+    set.set_span(446.1e6, 2.4e6);
+    let id = set.add(446.5e6, "nfm", DEFAULT_WIDTH_HZ, MAX_LISTEN).unwrap();
+    plan.update(&set, &bank, |_| false);
+    let mut count = 0;
+    plan.update(&set, &bank, |list| {
+        count += 1;
+        assert_eq!(list[0].id, id);
+        true
+    });
+    assert_eq!(count, 1);
+    plan.update(&set, &bank, |_| panic!("unchanged channels"));
+    set.remove(id);
+    plan.update(&set, &bank, |list| {
+        count += 1;
+        assert!(list.is_empty());
+        true
+    });
+    assert_eq!(count, 2);
+}
+
+#[test]
+fn a_rearmed_writer_replaces_its_sender_after_rejected_stop() {
+    let mut plan = ListenPlan::default();
+    let mut bank = RecorderBank::default();
+    let mut set = ChannelSet::new(0.0);
+    let mut lines = Vec::new();
+    set.set_span(446.1e6, 2.4e6);
+    let id = set.add(446.5e6, "nfm", DEFAULT_WIDTH_HZ, MAX_LISTEN).unwrap();
+    set.find_mut(id).unwrap().recording = true;
+    bank.sync(&mut set, true, &mut lines);
+    let mut original = None;
+    plan.update(&set, &bank, |list| {
+        original = list[0].audio_out.clone();
+        true
+    });
+    let original = original.unwrap();
+    for _ in 0..8 {
+        bank.sync(&mut set, true, &mut lines);
+        plan.update(&set, &bank, |_| panic!("unchanged recorder"));
+    }
+    set.find_mut(id).unwrap().recording = false;
+    bank.sync(&mut set, true, &mut lines);
+    plan.update(&set, &bank, |_| false);
+    set.find_mut(id).unwrap().recording = true;
+    bank.sync(&mut set, true, &mut lines);
+    let mut replaced = false;
+    plan.update(&set, &bank, |list| {
+        replaced = !list[0].audio_out.as_ref().unwrap().same_channel(&original);
+        true
+    });
+    assert!(replaced);
+    set.remove(id);
+    bank.sync(&mut set, true, &mut lines);
+    bank.exit_wait(Instant::now() + Duration::from_secs(2));
+    bank.sync(&mut set, true, &mut lines);
+    assert!(!bank.recording(true));
+    assert!(lines[0].text.contains("No file was saved"));
 }

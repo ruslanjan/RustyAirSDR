@@ -1,6 +1,6 @@
 # Engine work and peak memory
 
-[The register](../../tools/engine_bounds.py) covers all 309 production bodies in [the engine](../../crates/rusty-air-sdr-engine/src). Three declarations have no body. Runtime choices of receiver, source, audio backend and taps must be substituted to obtain costs for one configuration. A checksum covers local tokens. Review the caller again after changes to callees, queue sizes or type invariants.
+[The register](../../tools/engine_bounds.py) covers all 311 production bodies in [the engine](../../crates/rusty-air-sdr-engine/src). Three declarations have no body. Runtime choices of receiver, source, audio backend and taps must be substituted to obtain costs for one configuration. A checksum covers local tokens. Review the caller again after changes to callees, queue sizes or type invariants.
 
 ## Reading the bounds
 
@@ -14,6 +14,8 @@
 ## Per-block receiver path
 
 [Worker::step](../../crates/rusty-air-sdr-engine/src/worker/step.rs) handles a source read of B complex samples, with a normal buffer chosen for 10 ms and clamped to 256 through 131,072. StepT and StepM add these stages for the branches reached.
+
+For a non-realtime source the [replay check](../../crates/rusty-air-sdr-engine/src/worker/tell.rs) calls the IQ taps before consuming data. One poll costs O(1 + T (1 + W) + I) and M(1 + W + J) with the same panic isolation as event delivery. Each tap may lower the read size. A zero limit resets pacing and returns to command service after an interruptible wait of up to 2 ms. Include every retry in the loop count. An indefinitely busy tap can defer file progress indefinitely. Live radio reads bypass this check.
 
 | Stage | Work | Peak M |
 |---|---|---|

@@ -30,6 +30,8 @@ from source_bounds import CHECKED as SOURCE_CHECKED
 from audio_bounds import CHECKED as AUDIO_CHECKED
 from wide_bounds import CHECKED as WIDE_CHECKED
 from display_bounds import CHECKED as DISPLAY_CHECKED
+from picker_bounds import CHECKED as PICKER_CHECKED
+from wide_panel_bounds import CHECKED as WIDE_PANEL_CHECKED
 from scan_panel_bounds import CHECKED as SCAN_PANEL_CHECKED
 from receiver_bounds import CHECKED as RECEIVER_CHECKED
 from panel_bounds import CHECKED as CONTROL_CHECKED
@@ -49,6 +51,8 @@ MANUAL = {path: (doc, entries)
                               (CONTROL_CHECKED, "panel-bounds.md"),
                               (RECEIVER_CHECKED, "receiver-bounds.md"),
                               (SCAN_PANEL_CHECKED, "scan-panel-bounds.md"),
+                              (WIDE_PANEL_CHECKED, "wide-panel-bounds.md"),
+                              (PICKER_CHECKED, "picker-bounds.md"),
                               (TETRA_CHECKED, "tetra-bounds.md"),
                               (CODEC_CHECKED, "codec-bounds.md"),
                               (RECORDER_CHECKED, "recorder-bounds.md"),
@@ -420,7 +424,8 @@ def audit(out, coverage=None, check=False):
     required = {"analysis", "audio", "calls", "codecs", "core", "dsp", "engine", "fec", "../rust/rusty_air_sdr_tetra", "hydrasdr", "ipc", "modes", "reports", "source", "store", "decodes", "updates", "wide"}
     gaps = set()
     tracked = set().union(RECORDER_CHECKED, SPEECH_CHECKED, MONITOR_CHECKED, TETRA_CHECKED,
-                          SCAN_PANEL_CHECKED, RECEIVER_CHECKED, CONTROL_CHECKED, PANEL_CHECKED, RADIO_CHECKED, FLOW_CHECKED, LIBRARY_CHECKED, GESTURE_CHECKED)
+                          PICKER_CHECKED, WIDE_PANEL_CHECKED, SCAN_PANEL_CHECKED, RECEIVER_CHECKED, CONTROL_CHECKED, PANEL_CHECKED,
+                          RADIO_CHECKED, FLOW_CHECKED, LIBRARY_CHECKED, GESTURE_CHECKED)
     tracked.update(k for k in DECODE_CHECKED if k.startswith("app/"))
     missing = set(DISPLAY_CHECKED) | tracked
     if coverage:

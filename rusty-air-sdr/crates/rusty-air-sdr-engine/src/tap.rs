@@ -222,6 +222,12 @@ pub trait Tap: Send {
     /// mask (or [`TapMask::NONE`]) and is then not called. Must be quick
     /// (read an atomic flag; do not lock for long).
     fn wants(&self) -> TapMask;
+    /// Largest safe next read from a non-realtime source. Zero asks the
+    /// engine to service commands and retry later. The first read can also
+    /// generate Started. Never wait here. Live sources bypass this hook.
+    fn replay_limit(&self, requested: usize, _starting: bool) -> usize {
+        requested
+    }
     fn event(&mut self, ev: &TapEvent<'_>, ctx: &mut TapCtx);
     /// Wake a display after publishing a short tuning preview. Only called
     /// for SPECTRUM subscribers. No interpolated bins go to measurements.

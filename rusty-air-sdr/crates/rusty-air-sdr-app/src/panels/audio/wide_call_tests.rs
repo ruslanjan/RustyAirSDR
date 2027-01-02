@@ -147,24 +147,32 @@ fn replay_real_tetra_whole_span() {
     let offset = val("CALLREC_OFFSET").parse().unwrap();
     let _codecs =
         rusty_air_sdr_codecs::install_system(std::env::var_os("CALLREC_CODECS").map(PathBuf::from));
+    // Remove wall-clock pacing and limit the handoff to a single 10 ms
+    // block to exercise overload without loading unrelated applications.
+    let stress = std::env::var("CALLREC_STRESS").as_deref() == Ok("1");
+    let rate: f64 = val("CALLREC_RATE").parse().unwrap();
     let engine = Engine::spawn(
         EngineConfig {
             source: SourceKind::File {
                 path: val("CALLREC_FILE"),
-                rate: Some(val("CALLREC_RATE").parse().unwrap()),
+                rate: Some(rate),
                 center: Some(center),
                 looped: false,
             },
             mode: ModeId("tetra"),
             offset,
             audio: false,
-            unpaced: false,
+            unpaced: stress,
             ..EngineConfig::default()
         },
         false,
     );
     let mut rig = Rig::new("real-span");
-    let wide = Wide::spawn(WideConfig::default());
+    let wide = Wide::spawn(if stress {
+        WideConfig { queue_blocks: 2, queue_samples: (rate * 0.01).clamp(256., 131072.) as usize }
+    } else {
+        WideConfig::default()
+    });
     assert!(wide.set_output(Some(Box::new(engine.decode_injector()))));
     assert!(wide.set_auto(Some(AutoConfig {
         force: "tetra".into(),
@@ -261,6 +269,9 @@ fn replay_real_tetra_whole_span() {
         engine.stream_seconds(),
         status.dropped_blocks
     );
+    println!("stress {stress}, blocks {}, deferred reads {}, dropped samples {}",
+        status.blocks, status.replay_waits, status.dropped_samples);
+    assert_eq!((status.dropped_blocks, status.dropped_samples), (0, 0));
     assert!(audible > 0);
     assert!(!queries.is_empty());
     let p95 = (queries.len() - 1) * 95 / 100;

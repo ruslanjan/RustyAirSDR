@@ -181,3 +181,58 @@ fn the_snapshot_holds_a_spectrum_frame_before_the_taps_get_it() {
     wait_for(&e, 5.0, |_| seen.lock().unwrap().0 >= 5);
     assert_eq!(seen.lock().unwrap().1, 0, "a tap got a frame that the snapshot did not hold");
 }
+
+struct ReplayGate {
+    capacity: Arc<AtomicUsize>,
+    polls: Arc<AtomicUsize>,
+    samples: Arc<AtomicUsize>,
+    ended: Arc<AtomicBool>,
+}
+
+impl Tap for ReplayGate {
+    fn name(&self) -> &str { "replay gate" }
+    fn wants(&self) -> TapMask { TapMask::IQ | TapMask::STATE }
+    fn replay_limit(&self, _: usize, _: bool) -> usize {
+        self.polls.fetch_add(1, Ordering::Relaxed);
+        self.capacity.load(Ordering::Relaxed)
+    }
+    fn event(&mut self, ev: &TapEvent<'_>, _: &mut TapCtx) {
+        match ev {
+            TapEvent::Iq { samples, .. } => {
+                self.samples.fetch_add(samples.len(), Ordering::Relaxed);
+            }
+            TapEvent::EndOfInput => self.ended.store(true, Ordering::Release),
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn replay_retries_before_read_and_stays_controllable_while_radio_never_waits() {
+    for realtime in [false, true] {
+        let source = FakeCfg { realtime, len: Some(4013), ..tone_src(1000.) };
+        let (f, _) = factories(source, 0, None);
+        let e = Engine::spawn_with(cfg(ModeId("ais"), 0., true), false, f);
+        let gate = ReplayGate {
+            capacity: Arc::default(), polls: Arc::default(), samples: Arc::default(), ended: Arc::default(),
+        };
+        let (capacity, polls) = (gate.capacity.clone(), gate.polls.clone());
+        let (samples, ended) = (gate.samples.clone(), gate.ended.clone());
+        e.add_tap(Box::new(gate)).unwrap();
+        assert!(e.send(Command::Start));
+        if !realtime {
+            wait_for(&e, 3., |_| polls.load(Ordering::Relaxed) > 1);
+            assert!(e.send(Command::SetOffset(100.)));
+            wait_for(&e, 3., |s| s.offset == 100.);
+            assert_eq!(e.stream_seconds(), 0.);
+            capacity.store(500, Ordering::Relaxed);
+        }
+        wait_for(&e, 3., |_| ended.load(Ordering::Acquire));
+        assert_eq!(samples.load(Ordering::Relaxed), 4013);
+        if realtime {
+            assert_eq!(polls.load(Ordering::Relaxed), 0);
+        } else {
+            assert!(polls.load(Ordering::Relaxed) >= 12);
+        }
+    }
+}

@@ -14,14 +14,15 @@
 //! pass the mix (solo wins over mute) is mixed in place of the RX sound.
 
 use super::super::{EngineHost, Panel, PanelCtx, PanelGroup};
-use super::channels_rec::{ChannelRecorder, scan_recordings_dir};
+#[path = "channels_plan.rs"]
+mod plan;
+use plan::{Line, ListenPlan, RecorderBank};
 use super::shared::Sh;
 use crate::widgets::phone_bar::{TOUCH_H, touch_sized};
 use egui::{Color32, RichText, Ui};
-use rusty_air_sdr_engine::{Command, ListenSpec, MAX_LISTEN};
+use rusty_air_sdr_engine::{Command, MAX_LISTEN};
 use rusty_air_sdr_scan::channels::{ChannelFilter, ChannelSet, DEFAULT_WIDTH_HZ, ListenChannel};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 use std::time::Instant;
 
 /// The part of the captured band that a channel must be in.
@@ -49,36 +50,14 @@ struct Saved {
     from_hunt: bool,
 }
 
-/// One line under the cards.
-struct Line {
-    freq_hz: f64,
-    /// A problem (not the name of a saved file).
-    bad: bool,
-    text: String,
-}
-
-/// The most lines under the cards.
-const LINES: usize = 4;
-const OUTSIDE: &str = "Recording stopped because the channel is outside the received band.";
-
-struct Closing {
-    freq_hz: f64,
-    recorder: ChannelRecorder,
-    outside: bool,
-}
-
 pub(super) struct ChannelsPanel {
     sh: Sh,
     saved: Saved,
     t0: Instant,
     /// The receiver ran at the last look.
     running: bool,
-    /// The recorders that run, by channel, with its frequency.
-    recorders: HashMap<u32, (f64, ChannelRecorder)>,
-    /// Stopped recorders whose file is not closed yet.
-    closing: Vec<Closing>,
-    /// What the engine was told last (id, mode, freq, play, rec).
-    sent: Vec<(u32, String, i64, bool, bool)>,
+    bank: RecorderBank,
+    plan: ListenPlan,
     /// What "+ Channel" did, with the frequency it was pressed on and the time.
     added: (f64, &'static str, f64),
     /// What happened to the recordings, oldest first.
@@ -95,9 +74,8 @@ impl ChannelsPanel {
             saved,
             t0: Instant::now(),
             running: false,
-            recorders: HashMap::new(),
-            closing: Vec::new(),
-            sent: Vec::new(),
+            bank: RecorderBank::default(),
+            plan: ListenPlan::default(),
             added: (0.0, "", 0.0),
             lines: Vec::new(),
             lines_h: 0.0,
@@ -113,17 +91,6 @@ impl ChannelsPanel {
         let (f, what, at) = self.added;
         let show = !what.is_empty() && (now < at + ADDED_TIME || (f - tuned).abs() <= SAME_HZ);
         show.then(|| format!("{:.5} MHz {what}", f / 1e6))
-    }
-
-    /// Show a line in place of the one of the same frequency. Lines of other frequencies stay.
-    fn tell(&mut self, freq_hz: f64, bad: bool, text: &str) {
-        self.lines.retain(|l| l.freq_hz != freq_hz);
-        self.lines.push(Line { freq_hz, bad, text: format!("{:.5} MHz: {text}", freq_hz / 1e6) });
-        if self.lines.len() > LINES {
-            // the oldest saved file goes first, a problem only when there is nothing else
-            let i = self.lines.iter().position(|l| !l.bad).unwrap_or(0);
-            self.lines.remove(i);
-        }
     }
 
     /// What the card of `c` says about its recording, in one line that is always there: the buttons under it must not move.
@@ -149,94 +116,6 @@ impl ChannelsPanel {
                 c.open = false;
                 c.recording = false;
             }
-        }
-    }
-
-    /// Start and stop the recorders to agree with the Rec switches. Never waits for a file: see `channels_rec`.
-    fn sync_recorders(&mut self, span_known: bool) {
-        // a recorder that ended by itself could not write: its switch goes off
-        for (id, _) in self.recorders.iter().filter(|(_, r)| r.1.done()) {
-            if let Some(c) = self.saved.set.find_mut(*id) {
-                c.recording = false;
-            }
-        }
-        // The engine receives only the channels in specs(). A return after a retune needs a new WAV.
-        let set = &self.saved.set;
-        let outside: Vec<_> = set.channels().iter().filter(|c| span_known && c.recording && !set.in_span(c.freq_hz, c.bandwidth_hz))
-            .map(|c| (c.id, c.freq_hz)).collect();
-        for &(id, f) in &outside {
-            if let Some(c) = self.saved.set.find_mut(id) {
-                c.recording = false;
-            }
-            self.tell(f, true, OUTSIDE);
-        }
-        let want: Vec<(u32, f64, String)> =
-            self.saved.set.channels().iter().filter(|c| c.recording).map(|c| (c.id, c.freq_hz, c.mode.clone())).collect();
-        for (id, (f, mut r)) in std::mem::take(&mut self.recorders) {
-            if want.iter().any(|w| w.0 == id) {
-                self.recorders.insert(id, (f, r));
-            } else {
-                r.stop();
-                self.closing.push(Closing { freq_hz: f, recorder: r, outside: outside.iter().any(|c| c.0 == id) });
-            }
-        }
-        for item in std::mem::take(&mut self.closing) {
-            if !item.recorder.done() {
-                self.closing.push(item);
-                continue;
-            }
-            let (bad, text) = match item.recorder.result() {
-                Ok(t) => (false, t),
-                Err(t) => (true, t),
-            };
-            let text = if item.outside { format!("{OUTSIDE} {text}") } else { text };
-            self.tell(item.freq_hz, bad || item.outside, &text);
-        }
-        for (id, f, mode) in want {
-            if self.recorders.contains_key(&id) {
-                continue;
-            }
-            match ChannelRecorder::start(&scan_recordings_dir(), f, &mode) {
-                Ok(r) => {
-                    self.lines.retain(|l| l.bad && l.freq_hz != f); // the lines of the recordings before
-                    self.recorders.insert(id, (f, r));
-                }
-                Err(e) => {
-                    self.tell(f, true, &format!("Cannot record: {e}"));
-                    if let Some(c) = self.saved.set.find_mut(id) {
-                        c.recording = false;
-                    }
-                }
-            }
-        }
-    }
-
-    /// The channels for the engine (only the ones in the band).
-    fn specs(&self) -> Vec<ListenSpec> {
-        let s = &self.saved.set;
-        s.channels()
-            .iter()
-            .filter(|c| s.in_span(c.freq_hz, c.bandwidth_hz))
-            .filter_map(|c| {
-                let def = rusty_air_sdr_modes::registry::lookup(&c.mode)?;
-                Some(ListenSpec {
-                    id: c.id,
-                    mode: def.info.id,
-                    freq: c.freq_hz,
-                    play: s.audible(c.id),
-                    audio_out: self.recorders.get(&c.id).map(|(_, r)| r.sender()),
-                })
-            })
-            .take(MAX_LISTEN)
-            .collect()
-    }
-
-    /// Tell the engine when the channels changed.
-    fn send_specs(&mut self, cx: &mut PanelCtx<'_>) {
-        let specs = self.specs();
-        let key: Vec<_> = specs.iter().map(|s| (s.id, s.mode.0.to_owned(), s.freq.round() as i64, s.play, s.audio_out.is_some())).collect();
-        if key != self.sent && cx.send(Command::SetListen(specs)) {
-            self.sent = key;
         }
     }
 
@@ -367,7 +246,7 @@ impl Panel for ChannelsPanel {
         PanelGroup::Scan
     }
     fn attach(&mut self, _engine: &mut EngineHost<'_>) {
-        self.sent.clear(); // a new engine knows no channel
+        self.plan = ListenPlan::default(); // a new engine knows no channel
     }
     fn tick(&mut self, cx: &mut PanelCtx<'_>) {
         let now = self.now();
@@ -391,8 +270,9 @@ impl Panel for ChannelsPanel {
         set.tick(now);
         self.sh.get().listen = s.listen.clone();
         // A source that is opening can still have no sample rate. Keep an armed recorder until the band is known.
-        self.sync_recorders(s.running && s.sample_rate.is_finite() && s.sample_rate > 0.0 && s.center.is_finite());
-        self.send_specs(cx);
+        let known = s.running && s.sample_rate.is_finite() && s.sample_rate > 0.0 && s.center.is_finite();
+        self.bank.sync(&mut self.saved.set, known, &mut self.lines);
+        self.plan.update(&self.saved.set, &self.bank, |specs| cx.send(Command::SetListen(specs)));
     }
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
         let now = self.now();
@@ -480,14 +360,14 @@ impl Panel for ChannelsPanel {
                 c.recording = false;
             }
         }
-        self.sync_recorders(false);
+        self.bank.sync(&mut self.saved.set, false, &mut self.lines);
     }
     fn recording(&self) -> bool {
         // Rec on a stopped receiver waits for the start: nothing is recorded yet
-        (self.running && !self.recorders.is_empty()) || self.closing.iter().any(|item| !item.recorder.done())
+        self.bank.recording(self.running)
     }
     fn exit_wait(&mut self, end: Instant) {
-        self.closing.iter_mut().for_each(|item| item.recorder.finish_by(end));
+        self.bank.exit_wait(end);
     }
     fn save(&self) -> Option<String> {
         serde_json::to_string(&self.saved).ok()

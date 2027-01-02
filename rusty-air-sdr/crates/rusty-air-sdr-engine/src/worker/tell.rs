@@ -8,6 +8,20 @@
 use super::*;
 
 impl Worker {
+    /// Poll subscribers before consuming file data. The regular service
+    /// loop still drains injected wide decodes while a reader catches up.
+    pub(super) fn replay_limit(&mut self) -> usize {
+        let mut limit = self.buf.len();
+        if self.tap_mask.contains(TapMask::IQ) {
+            let first = !self.gave;
+            let err = pipeline::notify(&mut self.taps, TapMask::IQ, |tap| {
+                limit = limit.min(tap.replay_limit(limit, first));
+            });
+            self.after_dispatch(err);
+        }
+        limit
+    }
+
     /// Service the decode queue first. A wideband receiver can still be
     /// flushing its last audio after the source has reached EOF.
     pub(super) fn take_injected(&mut self) {

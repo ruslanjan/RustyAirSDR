@@ -4,6 +4,32 @@
 //! The wideband receivers: many channels of one capture.
 
 use super::*;
+use rusty_air_sdr_wide::WideStatus;
+use std::sync::{Arc, Weak};
+
+/// The smoothing clock is the worker's publication rate. A redraw does
+/// not represent another observation. A weak reference prevents pointer
+/// reuse without keeping old channel data alive.
+#[derive(Default)]
+struct QualityHistory {
+    last: Weak<WideStatus>,
+    meters: HashMap<ChannelId, (QualityMeter, bool)>,
+}
+
+impl QualityHistory {
+    fn observe(&mut self, snapshot: &Arc<WideStatus>) {
+        if self.last.as_ptr() == Arc::as_ptr(snapshot) {
+            return;
+        }
+        self.last = Arc::downgrade(snapshot);
+        for c in &snapshot.bank.channels {
+            let (meter, seen) = self.meters.entry(c.id).or_default();
+            meter.update(&c.status);
+            *seen = true;
+        }
+        self.meters.retain(|_, (_, seen)| std::mem::take(seen));
+    }
+}
 
 pub(super) struct Receivers {
     wide: Rc<Wide>,
@@ -13,7 +39,7 @@ pub(super) struct Receivers {
     search: String,
     selected: Option<ChannelId>,
     station: Option<Station>,
-    quality: HashMap<ChannelId, QualityMeter>,
+    quality: QualityHistory,
     error: String,
     /// Loaded channels that the worker has not shown yet (saved as they are).
     pending: Vec<ChannelSpec>,
@@ -29,7 +55,7 @@ impl Receivers {
             search: String::new(),
             selected: None,
             station: None,
-            quality: HashMap::new(),
+            quality: QualityHistory::default(),
             error: String::new(),
             pending: Vec::new(),
         }
@@ -77,13 +103,7 @@ impl Panel for Receivers {
         if !st.bank.channels.is_empty() {
             self.pending.clear();
         }
-        for c in &st.bank.channels {
-            self.quality.entry(c.id).or_default().update(&c.status);
-        }
-        if self.quality.len() > st.bank.channels.len() {
-            self.quality
-                .retain(|i, _| st.bank.channels.iter().any(|c| c.id == *i));
-        }
+        self.quality.observe(&st);
     }
 
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelCtx<'_>) {
@@ -191,7 +211,7 @@ impl Panel for Receivers {
                                     .map(|s| format!("{s:.1} dB"))
                                     .unwrap_or_else(|| "-".into()),
                             );
-                            let q = self.quality.get(&c.id).map(|q| q.report().clone());
+                            let q = self.quality.meters.get(&c.id).map(|(q, _)| q.report().clone());
                             ui.label(q.map_or("-".to_owned(), |q| {
                                 if q.valid {
                                     format!("{} ({:.0} %)", q.label, q.percent)
@@ -234,7 +254,7 @@ impl Panel for Receivers {
             });
         if let Some(id) = remove {
             self.wide.remove(id);
-            self.quality.remove(&id);
+            self.quality.meters.remove(&id);
         }
         if let Some((id, on)) = toggle
             && let Some(c) = b.channels.iter().find(|c| c.id == id)
@@ -335,4 +355,33 @@ impl Panel for Receivers {
             }
         }
     }
+}
+
+#[test]
+fn redraws_do_not_resample_quality_or_keep_old_channel_data() {
+    let mut bank = rusty_air_sdr_wide::Bank::new();
+    let id = ChannelId(1);
+    bank.add(id, ChannelSpec::new(ModeId("pocsag"), 100e6)).unwrap();
+    let mut status = WideStatus { bank: bank.view(), ..WideStatus::default() };
+    status.bank.channels[0].status.locked = true;
+    status.bank.channels[0].status.snr_db = Some(50.);
+    let mut history = QualityHistory::default();
+    let initial = Arc::new(status.clone());
+    let weak = Arc::downgrade(&initial);
+    history.observe(&initial);
+    drop(initial);
+    assert!(weak.upgrade().is_none());
+    status.bank.channels[0].status.snr_db = Some(-50.);
+    let next = Arc::new(status);
+    history.observe(&next);
+    let quality = history.meters[&id].0.report().percent;
+    assert!(quality > 0. && quality < 100.);
+    for _ in 0..10 {
+        history.observe(&next);
+    }
+    assert_eq!(history.meters[&id].0.report().percent, quality);
+    history.observe(&Arc::new((*next).clone()));
+    assert!(history.meters[&id].0.report().percent < quality);
+    history.observe(&Arc::new(WideStatus::default()));
+    assert!(history.meters.is_empty());
 }

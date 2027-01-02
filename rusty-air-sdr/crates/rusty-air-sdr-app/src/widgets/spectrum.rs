@@ -18,6 +18,7 @@ use crate::format::format_freq;
 use egui::{Color32, Rect, Stroke, Ui, pos2};
 use egui_plot::{HLine, HoverPosition, Line, Plot, PlotPoint, PlotPoints, Span, Text, VLine};
 use rusty_air_sdr_core::{Hz, ModeId};
+pub use rusty_air_sdr_core::tuning::{INSIDE_FRAC, TunePlan, tune_plan};
 use rusty_air_sdr_engine::SpectrumDetail;
 
 /// Frequency span of the plot: the source's band.
@@ -47,29 +48,6 @@ pub fn axis_decimals(step: f64) -> usize {
         return 3;
     }
     (-step.log10() - 1e-9).ceil().clamp(3.0, 7.0) as usize
-}
-
-/// Part of the band on each side of the centre where a click only moves the
-/// channel (as the C++ `tunedrag::clickPlan`). A click farther out retunes
-/// the radio.
-pub const INSIDE_FRAC: f64 = 0.45;
-
-/// What a click or a typed frequency does.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum TunePlan {
-    /// Only the channel moves: the new offset from the radio's centre.
-    Offset(Hz),
-    /// The radio retunes: the new centre (the offset becomes 0).
-    Center(Hz),
-}
-
-/// Where a click on `target` (Hz, absolute) tunes, as the C++
-/// `spectrumTune`: inside [`INSIDE_FRAC`] of the band only the channel
-/// moves; outside it, the radio centre goes to the target. A source that
-/// cannot retune (a file) always moves the channel only.
-pub fn tune_plan(target: Hz, center: Hz, rate: f64, can_retune: bool) -> TunePlan {
-    let offset = target - center;
-    if !can_retune || !rate.is_finite() || offset.abs() < rate * INSIDE_FRAC { TunePlan::Offset(offset) } else { TunePlan::Center(target) }
 }
 
 #[derive(Default)]

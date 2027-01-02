@@ -21,6 +21,8 @@
 //! `all`; `lite` is the small build for single-board computers. See
 //! `docs/BUILD_FEATURES.md`.
 
+pub mod channel_edges;
+pub mod channel_width;
 mod extra;
 pub mod margin;
 pub mod outputs;

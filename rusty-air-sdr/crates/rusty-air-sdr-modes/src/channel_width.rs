@@ -1,11 +1,40 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-//! Which settings of a mode are the width of its channel: for the marker on the spectrum, and for the control that
-//! works while it is moved. No egui here.
+//! The effective passband of a receiver and the settings that change its width while running.
 
 use rusty_air_sdr_core::{Hz, ModeId, Param, ParamKind};
 use std::borrow::Cow;
+
+/// Tuning step of a mode when clicking on the spectrum (from its bandwidth).
+pub fn tuning_step(mode: ModeId) -> Hz {
+    crate::registry::info(mode).map_or(1_000.0, |i| i.tuning_step())
+}
+
+/// The channel the mode listens to, as (low, high) edges relative to the
+/// channel offset, in Hz. Used for the marker on the spectrum.
+pub fn mode_band(mode: ModeId) -> (Hz, Hz) {
+    crate::registry::info(mode).map_or((-5_000.0, 5_000.0), |i| i.band())
+}
+
+/// The effective edges in Hz relative to the dial. Mode-specific filters take precedence over
+/// a generic width or sideband cuts. With no usable settings the receiver uses [`mode_band`].
+pub fn channel_band(mode: ModeId, params: &[Param]) -> (Hz, Hz) {
+    let (lo, hi) = mode_band(mode);
+    if let Some(band) = of_mode(mode, params, (lo, hi)) {
+        return band;
+    }
+    let num = |key: &str| params.iter().find(|p| p.key == key).and_then(|p| p.value.trim().parse::<f64>().ok()).filter(|v| v.is_finite());
+    if let Some(khz) = num("bandwidth_khz").filter(|v| *v > 0.0) {
+        let c = (lo + hi) / 2.0;
+        return (c - khz * 500.0, c + khz * 500.0);
+    }
+    if let Some(high) = num("high_cut_hz").filter(|v| *v >= 1.0) {
+        let low = num("low_cut_hz").unwrap_or(0.0).clamp(0.0, high - 1.0);
+        return if hi <= 0.0 { (-high, -low) } else { (low, high) };
+    }
+    (lo, hi)
+}
 
 /// The settings that move the edges of the receiver's filter and nothing else. The receiver goes over to the new
 /// filter without a click (`live.rs` in the dsp crate), so a control of one of them sends while it is held.
@@ -66,7 +95,8 @@ pub fn listens_at(mode: ModeId, params: &[Param]) -> Hz {
     if mode.0 == "shortwave" { number(params, "channel").unwrap_or(0.0) } else { 0.0 }
 }
 
-pub(crate) fn text<'a>(params: &'a [Param], key: &str) -> Option<&'a str> {
+/// The trimmed value of the first setting with this key.
+pub fn text<'a>(params: &'a [Param], key: &str) -> Option<&'a str> {
     params.iter().find(|p| p.key == key).map(|p| p.value.trim())
 }
 
@@ -77,7 +107,7 @@ fn number(params: &[Param], key: &str) -> Option<f64> {
 
 /// The edges of the channel (Hz from the tuned frequency) by the settings that are special to a mode. `band` is the
 /// mode's own. `None`: the mode has none, or it is automatic.
-pub fn of_mode(mode: ModeId, params: &[Param], band: (Hz, Hz)) -> Option<(Hz, Hz)> {
+fn of_mode(mode: ModeId, params: &[Param], band: (Hz, Hz)) -> Option<(Hz, Hz)> {
     let num = |key: &str| number(params, key).filter(|v| *v > 0.0);
     let around = |width: f64| (-width / 2.0, width / 2.0);
     let part = |k: f64| (band.0 * k, band.1 * k);
@@ -111,11 +141,40 @@ pub fn of_mode(mode: ModeId, params: &[Param], band: (Hz, Hz)) -> Option<(Hz, Hz
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::format::{channel_band, mode_band};
+
+    #[test]
+    fn bands_are_ordered() {
+        for d in crate::registry::all() {
+            let m = d.info.id;
+            let (lo, hi) = mode_band(m);
+            assert!(lo < hi, "{m:?}");
+            assert!(tuning_step(m) > 0.0);
+        }
+        assert_eq!(tuning_step(ModeId("fm")), 10_000.0);
+        assert_eq!(tuning_step(ModeId("usb")), 100.0);
+        assert_eq!(tuning_step(ModeId("adsb")), 100_000.0);
+        assert_eq!(mode_band(ModeId("lsb")), (-2_800.0, 0.0));
+        assert_eq!(mode_band(ModeId("no-such-mode")), (-5_000.0, 5_000.0));
+    }
+
+    #[test]
+    fn the_marker_follows_the_settings() {
+        let p = |k: &str, v: &str| Param { key: k.into(), label: k.into(), value: v.into(), kind: ParamKind::Text };
+        assert_eq!(channel_band(ModeId("nfm"), &[]), (-6_250.0, 6_250.0));
+        assert_eq!(channel_band(ModeId("nfm"), &[p("bandwidth_khz", "25")]), (-12_500.0, 12_500.0));
+        assert_eq!(channel_band(ModeId("nfm"), &[p("bandwidth_khz", "x")]), (-6_250.0, 6_250.0));
+        let cuts = [p("low_cut_hz", "100"), p("high_cut_hz", "2400")];
+        assert_eq!(channel_band(ModeId("usb"), &cuts), (100.0, 2_400.0));
+        assert_eq!(channel_band(ModeId("lsb"), &cuts), (-2_400.0, -100.0));
+        // The two cuts must be at least 1 Hz apart even while a value is being edited.
+        for invalid in ["NaN", "inf", "-1", "0.5"] {
+            assert_eq!(channel_band(ModeId("lsb"), &[p("high_cut_hz", invalid)]), mode_band(ModeId("lsb")));
+        }
+    }
 
     /// The settings of the real receiver of a mode, some of them changed.
     fn params(mode: &'static str, sets: &[(&str, &str)]) -> Vec<Param> {
-        let mut rx = rusty_air_sdr_modes::registry::receiver(ModeId(mode)).unwrap();
+        let mut rx = crate::registry::receiver(ModeId(mode)).unwrap();
         for (k, v) in sets {
             rx.set_param(k, v).unwrap_or_else(|e| panic!("{mode} {k}={v}: {e}"));
         }
@@ -148,6 +207,9 @@ mod tests {
             ("dtmb", &[("bandwidth", "6 MHz")], (-2_977_500.0, 2_977_500.0)),
             ("dvb_sh", &[("bandwidth", "1.7 MHz")], (-0.85e6, 0.85e6)),
         ] {
+            if !cfg!(feature = "all") && crate::registry::info(ModeId(mode)).is_none() {
+                continue;
+            }
             let got = channel_band(ModeId(mode), &params(mode, sets));
             assert!((got.0 - want.0).abs() < 0.1 && (got.1 - want.1).abs() < 0.1, "{mode} {sets:?}: {got:?}, not {want:?}");
         }
@@ -161,10 +223,13 @@ mod tests {
             ("dtmb", &[("bandwidth", "auto")]),
             ("cquam", &[("width", "3000")]),
         ] {
+            if !cfg!(feature = "all") && crate::registry::info(ModeId(mode)).is_none() {
+                continue;
+            }
             assert_eq!(channel_band(ModeId(mode), &params(mode, sets)), mode_band(ModeId(mode)), "{mode}");
         }
         // with its first settings a mode has its own band (the sideband modes begin at 200 Hz)
-        for d in rusty_air_sdr_modes::registry::all().iter().filter(|d| !matches!(d.info.id.0, "usb" | "lsb")) {
+        for d in crate::registry::all().iter().filter(|d| !matches!(d.info.id.0, "usb" | "lsb")) {
             let m = d.info.id.0;
             assert_eq!(channel_band(d.info.id, &params(m, &[])), mode_band(d.info.id), "{m}");
         }
@@ -177,6 +242,16 @@ mod tests {
         assert_eq!(keys("nfm", &[]), ["bandwidth_khz"]);
         assert_eq!(keys("usb", &[]), ["low_cut_hz", "high_cut_hz"]);
         assert_eq!(keys("lsb", &[("detector", "CW")]), ["cw_width_hz"]);
+        assert_eq!(keys("fm", &[]), ["bandwidth_khz"]);
+        #[cfg(feature = "ham")]
+        assert_eq!(keys("simplex_fm", &[]), ["width"]);
+        #[cfg(feature = "tv")]
+        assert!(keys("dvb", &[]).is_empty());
+    }
+
+    #[cfg(feature = "hf")]
+    #[test]
+    fn shortwave_controls_follow_the_demodulator() {
         let sw = in_use(ModeId("shortwave"), &params("shortwave", &[("demod", "usb")]));
         assert_eq!((sw[0].key.as_str(), sw[0].value.as_str()), ("bandwidth", "2700"));
         // the same name and number in the Settings tab, and a width that is too small is the one in use
@@ -187,8 +262,5 @@ mod tests {
             assert_eq!((row.label.as_str(), row.value.as_str()), ("Filter (Hz)", want));
             assert_eq!((&in_use(ModeId("shortwave"), &p)[0].label, &in_use(ModeId("shortwave"), &p)[0].value), (&row.label, &row.value));
         }
-        assert_eq!(keys("fm", &[]), ["bandwidth_khz"]);
-        assert_eq!(keys("simplex_fm", &[]), ["width"]);
-        assert!(keys("dvb", &[]).is_empty());
     }
 }

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-//! Pure helpers: frequency text, parsing, pixel mapping, time text and the
-//! channel width of each mode. No egui here, so all of it is unit tested.
+//! Frequency and time formatting, parsing and digit controls.
 
-use rusty_air_sdr_core::{Hz, ModeId};
+use rusty_air_sdr_core::Hz;
+pub use rusty_air_sdr_core::tuning::{drag_step, snap_offset};
+pub use rusty_air_sdr_modes::channel_width::{channel_band, tuning_step};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Count of digits in the big frequency display (up to 999.999999999 GHz).
@@ -108,56 +109,6 @@ pub fn step_digit(hz: Hz, index: usize, steps: i32) -> Hz {
     (hz.round() + f64::from(steps) * 10f64.powi(pow)).clamp(0.0, max)
 }
 
-/// Round an offset to a sensible tuning step for the mode.
-pub fn snap_offset(offset: Hz, step: Hz) -> Hz {
-    if step <= 0.0 {
-        offset
-    } else {
-        (offset / step).round() * step
-    }
-}
-
-/// The step for a drag, where the mode's own step would move the channel in jumps of more than `most` Hz: a tenth of it,
-/// a hundredth and so on.
-pub fn drag_step(step: Hz, most: Hz) -> Hz {
-    let mut s = step;
-    while s > most && s >= 10.0 {
-        s /= 10.0;
-    }
-    s
-}
-
-/// Tuning step of a mode when clicking on the spectrum (from its bandwidth).
-pub fn tuning_step(mode: ModeId) -> Hz {
-    rusty_air_sdr_modes::registry::info(mode).map_or(1_000.0, |i| i.tuning_step())
-}
-
-/// The channel the mode listens to, as (low, high) edges relative to the
-/// channel offset, in Hz. Used for the marker on the spectrum.
-pub fn mode_band(mode: ModeId) -> (Hz, Hz) {
-    rusty_air_sdr_modes::registry::info(mode).map_or((-5_000.0, 5_000.0), |i| i.band())
-}
-
-/// The channel marker with the receiver's own settings: a `bandwidth_khz`
-/// setting gives the width, `low_cut_hz` / `high_cut_hz` give a sideband.
-/// Some modes have a width of their own (`channel_width`). Without them it is [`mode_band`].
-pub fn channel_band(mode: ModeId, params: &[rusty_air_sdr_core::Param]) -> (Hz, Hz) {
-    let (lo, hi) = mode_band(mode);
-    if let Some(band) = crate::channel_width::of_mode(mode, params, (lo, hi)) {
-        return band;
-    }
-    let num = |key: &str| params.iter().find(|p| p.key == key).and_then(|p| p.value.trim().parse::<f64>().ok()).filter(|v| v.is_finite());
-    if let Some(khz) = num("bandwidth_khz").filter(|v| *v > 0.0) {
-        let c = (lo + hi) / 2.0;
-        return (c - khz * 500.0, c + khz * 500.0);
-    }
-    if let Some(high) = num("high_cut_hz").filter(|v| *v > 0.0) {
-        let low = num("low_cut_hz").unwrap_or(0.0).clamp(0.0, high - 1.0);
-        return if hi <= 0.0 { (-high, -low) } else { (low, high) };
-    }
-    (lo, hi)
-}
-
 /// Days since 1970-01-01 to (year, month, day), proleptic Gregorian
 /// (H. Hinnant's civil_from_days).
 pub fn civil_from_days(z: i64) -> (i64, u32, u32) {
@@ -253,42 +204,6 @@ mod tests {
         assert_eq!(step_digit(100.0e6, 6, -3), 99.7e6);
         assert_eq!(step_digit(5.0, 11, -10), 0.0);
         assert_eq!(freq_digits(-1.0), [0; FREQ_DIGITS]);
-    }
-
-    #[test]
-    fn snapping() {
-        assert_eq!(snap_offset(12_345.0, 1000.0), 12_000.0);
-        assert_eq!(snap_offset(12_345.0, 0.0), 12_345.0);
-        assert_eq!(drag_step(10e3, 500.0), 100.0);
-        assert_eq!(drag_step(10e3, 40e3), 10e3);
-        assert_eq!(drag_step(0.0, 1.0), 0.0);
-        assert_eq!(drag_step(5.0, 1e-9), 5.0);
-    }
-
-    #[test]
-    fn bands_are_ordered() {
-        for d in rusty_air_sdr_modes::registry::all() {
-            let m = d.info.id;
-            let (lo, hi) = mode_band(m);
-            assert!(lo < hi, "{m:?}");
-            assert!(tuning_step(m) > 0.0);
-        }
-        assert_eq!(tuning_step(ModeId("fm")), 10_000.0);
-        assert_eq!(tuning_step(ModeId("usb")), 100.0);
-        assert_eq!(tuning_step(ModeId("adsb")), 100_000.0);
-        assert_eq!(mode_band(ModeId("lsb")), (-2_800.0, 0.0));
-        assert_eq!(mode_band(ModeId("no-such-mode")), (-5_000.0, 5_000.0));
-    }
-
-    #[test]
-    fn the_marker_follows_the_settings() {
-        let p = |k: &str, v: &str| rusty_air_sdr_core::Param { key: k.into(), label: k.into(), value: v.into(), kind: rusty_air_sdr_core::ParamKind::Text };
-        assert_eq!(channel_band(ModeId("nfm"), &[]), (-6_250.0, 6_250.0));
-        assert_eq!(channel_band(ModeId("nfm"), &[p("bandwidth_khz", "25")]), (-12_500.0, 12_500.0));
-        assert_eq!(channel_band(ModeId("nfm"), &[p("bandwidth_khz", "x")]), (-6_250.0, 6_250.0));
-        let cuts = [p("low_cut_hz", "100"), p("high_cut_hz", "2400")];
-        assert_eq!(channel_band(ModeId("usb"), &cuts), (100.0, 2_400.0));
-        assert_eq!(channel_band(ModeId("lsb"), &cuts), (-2_400.0, -100.0));
     }
 
     #[test]

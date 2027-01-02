@@ -12,6 +12,7 @@ pub mod maker_lib;
 pub mod quality;
 pub mod radio;
 pub mod rawhex;
+pub mod tuning;
 mod serial;
 pub use radio::{
     CONVERTER_PRESETS, Converter, ConverterMode, ConverterPreset, DirectSampling, RadioSettings,

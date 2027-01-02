@@ -7,7 +7,7 @@
 
 use super::super::RustyAirSdrApp;
 use super::super::central::Axis;
-use crate::format::{drag_step, snap_offset};
+use rusty_air_sdr_core::tuning::{drag_step, held_offset};
 use crate::widgets::spectrum::{Band, CHANNEL_COLOR};
 use egui::{Color32, Painter, PointerButton, Rect, Response, Stroke, StrokeKind, Ui, pos2, vec2};
 use rusty_air_sdr_core::Hz;
@@ -35,15 +35,6 @@ pub(in crate::app) enum Grab {
     Marker(Hz),
     /// An edge of the channel (`plot_mouse::edges`).
     Edge,
-}
-
-/// The offset for a finger that has the marker at `raw`: on the tuning step, inside `lo..hi`.
-pub(super) fn held_offset(raw: Hz, step: Hz, lo: Hz, hi: Hz) -> Hz {
-    let kept = raw.clamp(lo, hi.max(lo));
-    let on = snap_offset(kept, step);
-    // the step at an edge can be outside; a view narrower than a step has none
-    let inside = [on, on - step, on + step].into_iter().find(|o| (lo..=hi).contains(o));
-    inside.unwrap_or(kept.round())
 }
 
 impl RustyAirSdrApp {
@@ -120,22 +111,5 @@ impl RustyAirSdrApp {
             painter.add(egui::Shape::convex_polygon(vec![pos2(a, c.y), pos2(b, c.y - h), pos2(b, c.y + h)], ink, Stroke::NONE));
         }
         Some(r)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::held_offset;
-
-    #[test]
-    fn the_marker_stays_on_the_step_and_in_the_view() {
-        assert_eq!(held_offset(12_400.0, 5_000.0, -50e3, 50e3), 10_000.0);
-        assert_eq!(held_offset(12_600.0, 5_000.0, -50e3, 50e3), 15_000.0);
-        // past an edge that is not on the step
-        assert_eq!(held_offset(90e3, 5_000.0, -48e3, 48e3), 45_000.0);
-        assert_eq!(held_offset(-90e3, 5_000.0, -48e3, 48e3), -45_000.0);
-        // a view narrower than a step: a plain frequency in it
-        assert_eq!(held_offset(12_345.6, 100e3, 10e3, 20e3), 12_346.0);
-        assert_eq!(held_offset(12_345.6, 0.0, 10e3, 20e3), 12_345.6);
     }
 }

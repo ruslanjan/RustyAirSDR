@@ -20,8 +20,7 @@ mod colors;
 mod dock;
 #[cfg(windows)]
 mod cpu_windows;
-mod channel_edges;
-mod channel_width;
+use rusty_air_sdr_modes::{channel_edges, channel_width};
 mod engine_slot;
 pub mod codec_import;
 mod filedlg;

@@ -4,10 +4,10 @@
 //! What the user listens to while a drag of the picture moves the radio: the channel stays on its frequency. At the
 //! edge of the band it can stay no longer: there it rests, the edge takes it along, and a line on the picture says so.
 //! The frequency that it had when the finger or the button came down is remembered until it is up: when that is in the
-//! band again, the channel is there again. All of the rule is in this file.
+//! band again, the channel is there again.
 
 use super::super::RustyAirSdrApp;
-use crate::widgets::spectrum::INSIDE_FRAC;
+use rusty_air_sdr_core::tuning::{INSIDE_FRAC, kept_offset, room_for};
 use egui::{Align2, Color32, FontId, Painter, Rect, pos2};
 use rusty_air_sdr_core::Hz;
 
@@ -56,18 +56,6 @@ impl Kept {
             h.last = to;
         }
     }
-}
-
-/// The offset of a channel that wants to be at `want` from the centre: there, but inside `lo..hi`. A channel that was
-/// farther out when the drag began (at `from`) is not pushed in, and can come in.
-fn kept_offset(want: Hz, from: Hz, (lo, hi): (Hz, Hz)) -> Hz {
-    want.clamp(lo.min(from), hi.max(from))
-}
-
-/// The part `lo..hi` of the band for the line of a channel that reaches from `b_lo` to `b_hi` around it: all of the
-/// channel is in it. One as wide as the band stays in the middle.
-fn room_for((lo, hi): (Hz, Hz), (b_lo, b_hi): (Hz, Hz)) -> (Hz, Hz) {
-    ((lo - b_lo.min(0.0)).min(0.0), (hi - b_hi.max(0.0)).max(0.0))
 }
 
 impl RustyAirSdrApp {
@@ -159,36 +147,5 @@ impl RustyAirSdrApp {
         }
         painter.rect_filled(place.expand(4.0), 3.0, Color32::from_black_alpha(190));
         painter.galley(place.min, text, Color32::WHITE);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{kept_offset, room_for};
-
-    #[test]
-    fn the_channel_keeps_its_frequency_until_the_edge_of_the_band() {
-        let room = (-1.08e6, 1.08e6);
-        assert_eq!(kept_offset(150e3, 200e3, room), 150e3);
-        assert_eq!(kept_offset(700e3, 200e3, room), 700e3);
-        // the edge takes it along, on both sides
-        assert_eq!(kept_offset(-1.3e6, 200e3, room), -1.08e6);
-        assert_eq!(kept_offset(1.09e6, 1.08e6, room), 1.08e6);
-        // a channel nearer to the end of the band is not pushed in, and can come in
-        assert_eq!(kept_offset(1.16e6, 1.15e6, room), 1.15e6);
-        assert_eq!(kept_offset(1.14e6, 1.15e6, room), 1.14e6);
-        // the filter of the radio is not even
-        assert_eq!(kept_offset(-300e3, 200e3, (-100e3, 300e3)), -100e3);
-    }
-
-    #[test]
-    fn all_of_a_wide_channel_stays_in_the_band() {
-        let room = (-1.08e6, 1.08e6);
-        assert_eq!(room_for(room, (-100e3, 100e3)), (-980e3, 980e3));
-        // one sideband
-        assert_eq!(room_for(room, (0.0, 2_800.0)), (-1.08e6, 1_077_200.0));
-        // nearly as wide as the band, and wider
-        assert_eq!(room_for(room, (-1e6, 1e6)), (-80e3, 80e3));
-        assert_eq!(room_for(room, (-3e6, 3e6)), (0.0, 0.0));
     }
 }

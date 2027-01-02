@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-//! The edges of the channel marker as controls: which setting of a mode an edge belongs to, and the value for a place
-//! of it. Only for the settings that the receiver takes while one listens (`channel_width::is_live`). A mode that is
-//! not in [`rule`] has no edges to drag: its width is fixed, describes the signal (a TV channel), or starts the
-//! receiver again (the link of STL loses its pilot). No egui here.
+//! Map a passband edge in Hz to a live receiver setting. Fixed widths, signal descriptions
+//! and settings that restart the receiver have no draggable edges.
 
 use crate::channel_width::{is_live, listens_at, text};
 use rusty_air_sdr_core::{Hz, ModeId, Param, ParamKind};
@@ -73,6 +71,21 @@ pub fn setting(mode: ModeId, params: &[Param], side: Side) -> Option<&Param> {
 /// The value of the setting (its key first) that brings the edge to `at`, Hz from the channel line: inside the limits
 /// of the setting, and a round number (10 Hz, or 100 Hz from a width of 5 kHz on).
 pub fn value_at(mode: ModeId, params: &[Param], side: Side, at: Hz) -> Option<(String, String)> {
+    let (r, width) = resolve(mode, params, side, at)?;
+    let value = match width {
+        Width::Number(value) => value.to_string(),
+        Width::Choice(label) => label.to_owned(),
+    };
+    Some((r.key.to_owned(), value))
+}
+
+// Reach needs a number, but a receiver command needs the original choice label.
+enum Width<'a> {
+    Number(f64),
+    Choice(&'a str),
+}
+
+fn resolve(mode: ModeId, params: &[Param], side: Side, at: Hz) -> Option<(Rule, Width<'_>)> {
     let r = rule(mode, params, side)?;
     let p = params.iter().find(|p| p.key == r.key)?;
     let at = at - listens_at(mode, params);
@@ -88,24 +101,29 @@ pub fn value_at(mode: ModeId, params: &[Param], side: Side, at: Hz) -> Option<(S
     let step = if hz < 5e3 { 10.0 } else { 100.0 };
     let hz = (hz / step).round() * step;
     let value = match &p.kind {
-        ParamKind::Float { min, max } => tidy((hz / r.unit).clamp(*min, *max)).to_string(),
+        ParamKind::Float { min, max } => Width::Number(tidy((hz / r.unit).clamp(*min, *max))),
         // a list of widths: the nearest one
         ParamKind::Choice(all) => {
-            let far = |c: &&String| width_value(c).map_or(f64::INFINITY, |c| (c * r.unit - away).abs());
-            all.iter().min_by(|a, b| far(a).total_cmp(&far(b)))?.clone()
+            let ranked = all.iter().map(|label| {
+                let distance = width_value(label).map_or(f64::INFINITY, |c| (c * r.unit - away).abs());
+                (label, distance)
+            });
+            Width::Choice(ranked.min_by(|a, b| a.1.total_cmp(&b.1))?.0)
         }
         _ => return None,
     };
-    Some((r.key.to_owned(), value))
+    Some((r, value))
 }
 
 /// The farthest place from the middle of the receiver's channel that the settings can give an edge, Hz. It is the same
 /// for each value of them. None when no edge can be dragged.
 pub fn reach(mode: ModeId, params: &[Param]) -> Option<Hz> {
     let far = |side: Side| {
-        let r = rule(mode, params, side)?;
-        let (_, most) = value_at(mode, params, side, side.sign() * 1e9)?;
-        let hz = width_value(&most)? * r.unit;
+        let (r, width) = resolve(mode, params, side, side.sign() * 1e9)?;
+        let hz = match width {
+            Width::Number(value) => value,
+            Width::Choice(label) => width_value(label)?,
+        } * r.unit;
         Some(match r.how {
             How::Both => hz / 2.0,
             How::Alone(base) => hz + base,
@@ -127,11 +145,11 @@ fn tidy(v: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::format::channel_band;
+    use crate::channel_width::channel_band;
     use Side::{High, Low};
 
     fn params(mode: &'static str, sets: &[(&str, &str)]) -> Vec<Param> {
-        let mut rx = rusty_air_sdr_modes::registry::receiver(ModeId(mode)).unwrap();
+        let mut rx = crate::registry::receiver(ModeId(mode)).unwrap();
         for (k, v) in sets {
             rx.set_param(k, v).unwrap();
         }
@@ -180,6 +198,9 @@ mod tests {
             (SW, &[("demod", "am"), ("channel", "2000")], Low, -500.0, "bandwidth", "5000"),
             (SW, &[("demod", "lsb"), ("channel", "-3000")], Low, -5_600.0, "bandwidth", "2400"),
         ] {
+            if !cfg!(feature = "all") && crate::registry::info(ModeId(mode)).is_none() {
+                continue;
+            }
             let p = params(mode, sets);
             assert_eq!(value_at(ModeId(mode), &p, side, at), Some((key.into(), value.into())), "{mode} {sets:?} {side:?} {at}");
         }
@@ -204,7 +225,10 @@ mod tests {
             ("shortwave", &[("demod", "usb"), ("channel", "2000")], High, 5_000.0),
             ("shortwave", &[("demod", "am"), ("channel", "-9000")], High, -6_000.0),
         ] {
-            let mut rx = rusty_air_sdr_modes::registry::receiver(ModeId(mode)).unwrap();
+            if !cfg!(feature = "all") && crate::registry::info(ModeId(mode)).is_none() {
+                continue;
+            }
+            let mut rx = crate::registry::receiver(ModeId(mode)).unwrap();
             for (k, v) in sets {
                 rx.set_param(k, v).unwrap();
             }
@@ -227,24 +251,47 @@ mod tests {
             ("usb", &[("low_cut_hz", "1000"), ("high_cut_hz", "1500")], 6e3),
             ("lsb", &[("high_cut_hz", "1500")], 6e3),
             ("usb", &[("detector", "CW"), ("cw_width_hz", "100")], 500.0),
+            #[cfg(feature = "hf")]
             ("shortwave", &[("bandwidth", "100"), ("channel", "9000")], 10e3),
         ] {
             assert_eq!(reach(ModeId(mode), &params(mode, narrow)), Some(want), "{mode}");
         }
         assert_eq!(reach(ModeId("fm"), &params("fm", &[])), Some(100e3));
+        #[cfg(feature = "ham")]
         assert_eq!(reach(ModeId("simplex_fm"), &params("simplex_fm", &[])), Some(12_500.0));
+    }
+
+    #[test]
+    fn equally_near_widths_keep_the_receivers_order_and_units() {
+        let mode = ModeId("simplex_fm");
+        let mut p = Param {
+            key: "width".into(),
+            label: "Width".into(),
+            value: "25 kHz".into(),
+            kind: ParamKind::Choice(vec!["12.5 kHz".into(), "25 kHz".into()]),
+        };
+        let params = std::slice::from_ref(&p);
+        assert_eq!(value_at(mode, params, High, 9_375.0), Some(("width".into(), "12.5 kHz".into())));
+        assert_eq!(value_at(mode, params, Low, -9_376.0), Some(("width".into(), "25 kHz".into())));
+        assert_eq!(reach(mode, params), Some(12_500.0));
+        p.kind = ParamKind::Choice(vec![]);
+        assert_eq!(reach(mode, &[p]), None);
     }
 
     #[test]
     fn only_a_live_width_can_be_dragged() {
         let both = |mode, sets: &[(&str, &str)]| [Low, High].map(|s| setting(ModeId(mode), &params(mode, sets), s).is_some());
-        assert_eq!(both("shortwave", &[("demod", "usb")]), [false, true]);
-        assert_eq!(both("shortwave", &[("demod", "lsb")]), [true, false]);
-        for d in rusty_air_sdr_modes::registry::all() {
+        #[cfg(feature = "hf")]
+        {
+            assert_eq!(both("shortwave", &[("demod", "usb")]), [false, true]);
+            assert_eq!(both("shortwave", &[("demod", "lsb")]), [true, false]);
+        }
+        for d in crate::registry::all() {
             let m = d.info.id.0;
             let can = matches!(m, "am" | "nfm" | "fm" | "simplex_fm" | "usb" | "lsb" | "shortwave");
             assert_eq!(both(m, &[]), [can; 2], "{m}");
         }
+        #[cfg(feature = "tools")]
         assert_eq!(both("stl", &[("auto_width", "false")]), [false; 2]);
         // before the receiver is there
         assert_eq!(value_at(ModeId("am"), &[], High, 1e3), None);

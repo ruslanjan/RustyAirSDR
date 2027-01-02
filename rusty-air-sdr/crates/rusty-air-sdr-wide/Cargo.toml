@@ -8,6 +8,7 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+rusty-air-sdr-analysis.workspace = true
 rusty-air-sdr-core.workspace = true
 rusty-air-sdr-dsp.workspace = true
 rusty-air-sdr-engine.workspace = true

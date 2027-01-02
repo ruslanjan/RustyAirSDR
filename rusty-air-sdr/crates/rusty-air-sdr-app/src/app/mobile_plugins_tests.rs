@@ -40,6 +40,9 @@ fn the_plugins_sheet_fits_a_finger_and_a_narrow_screen() {
     let y = |h: &Harness<'static, State>, text: &str| h.get_by_label_contains(text).rect().top();
     assert!(y(&h, "not used: abi is missing") < y(&h, "new: it loads at the next start"));
     // disable: the state and the file follow
+    // A long Windows plugin path can wrap and push the checkbox below the sheet.
+    h.get_by_label("Load good at the start").scroll_to_me();
+    h.run();
     h.get_by_label("Load good at the start").click();
     h.run();
     assert!(h.query_by_label("not loaded (disabled)").is_some());

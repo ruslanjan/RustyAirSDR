@@ -26,7 +26,7 @@ pub mod notch;
 pub mod pfb;
 pub mod quality;
 pub mod sigid;
-pub mod transponders;
+pub use rusty_air_sdr_analysis::{Search as TransponderSearch, transponders};
 pub mod widespan;
 mod worker;
 

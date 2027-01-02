@@ -25,12 +25,38 @@ fn scan_and_identify_on_the_phone_spectrum() {
     let snap = std::sync::Arc::make_mut(&mut h.state_mut().0.snap);
     snap.running = true;
     snap.center = 100e6;
+    snap.sample_rate = 2e6;
+    snap.spectrum = vec![-90.0; 512];
     h.run();
     h.get_by_label("Identify all").click();
     h.step();
     assert!(h.state().0.open_set().contains("wide_identify"));
     h.run();
     assert!(h.query_by_label_contains("Identifying all signals of the capture").is_some());
+    let find = h.get_by_label("Find transponders");
+    assert!(find.rect().height() >= 44.0 && find.rect().right() <= PHONE.x + 0.5);
+    find.click();
+    h.run_steps(2);
+    let until = Instant::now() + Duration::from_secs(5);
+    while h.query_by_label("No transponder in the spectrum.").is_none() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(5));
+        h.run_steps(1);
+    }
+    h.get_by_label("No transponder in the spectrum.");
+    let snap = std::sync::Arc::make_mut(&mut h.state_mut().0.snap);
+    snap.sample_rate = 10e6;
+    snap.spectrum = vec![-90.0; 4096];
+    snap.spectrum[2457..3276].fill(-40.0);
+    h.get_by_label("Find transponders").click();
+    h.run_steps(2);
+    let until = Instant::now() + Duration::from_secs(5);
+    while h.query_by_label_contains("MHz · SNR").is_none() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(5));
+        h.run_steps(1);
+    }
+    for label in ["MHz · SNR", "Roll-off"] {
+        assert!(h.get_by_label_contains(label).rect().right() <= PHONE.x + 0.5);
+    }
 }
 
 /// Sweep range on the phone (More > Scan): the buttons, the range and the preset are stacked and inside the screen,

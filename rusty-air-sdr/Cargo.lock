@@ -3765,6 +3765,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rusty-air-sdr-analysis"
+version = "0.2.0"
+dependencies = [
+ "rusty-air-sdr-ipc",
+ "serde",
+]
+
+[[package]]
 name = "rusty-air-sdr-android"
 version = "0.2.0"
 dependencies = [
@@ -3791,7 +3799,6 @@ dependencies = [
  "png",
  "rfd",
  "ron",
- "rustls",
  "rusty-air-sdr-audio",
  "rusty-air-sdr-codecs",
  "rusty-air-sdr-core",
@@ -3813,12 +3820,12 @@ dependencies = [
  "rusty-air-sdr-store",
  "rusty-air-sdr-tools",
  "rusty-air-sdr-tx",
+ "rusty-air-sdr-updates",
  "rusty-air-sdr-videogen",
  "rusty-air-sdr-voice",
  "rusty-air-sdr-wide",
  "serde",
  "serde_json",
- "ureq",
  "wat",
  "winit",
  "winresource",
@@ -3974,6 +3981,14 @@ dependencies = [
  "libloading 0.9.1",
  "log",
  "rusty-air-sdr-core",
+]
+
+[[package]]
+name = "rusty-air-sdr-ipc"
+version = "0.2.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -5112,6 +5127,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "rusty-air-sdr-updates"
+version = "0.2.0"
+dependencies = [
+ "rustls",
+ "rusty-air-sdr-core",
+ "rusty-air-sdr-ipc",
+ "serde",
+ "serde_json",
+ "ureq",
+]
+
+[[package]]
 name = "rusty-air-sdr-vendor"
 version = "0.2.0"
 dependencies = [
@@ -5157,6 +5184,7 @@ dependencies = [
  "crossbeam-channel",
  "log",
  "rustfft",
+ "rusty-air-sdr-analysis",
  "rusty-air-sdr-core",
  "rusty-air-sdr-dsp",
  "rusty-air-sdr-engine",

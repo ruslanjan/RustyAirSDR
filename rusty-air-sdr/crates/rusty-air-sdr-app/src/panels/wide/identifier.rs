@@ -11,6 +11,8 @@
 //! Tune, Decode and Add wide channel move the receiver. The list and the
 //! detail are drawn by `identifier_ui`.
 
+mod transponders;
+
 use super::identifier_ui::{Act, Asked, Row, engine_center, rows_of};
 use super::*;
 use crate::panels::IdentifyAsk;
@@ -29,7 +31,9 @@ pub(super) struct Identifier {
     pub(super) cap: Capture,
     seconds: f64,
     /// The transponders found, and the centre of the spectrum they were found in.
-    tps: Option<(f64, Vec<Transponder>)>,
+    pub(super) tps: TransponderSearch,
+    tp_error: Option<String>,
+    tp_page: usize,
     pub(super) tp_min_rs: f64,
     note: String,
     /// The note is an error (red), not a confirmation.
@@ -52,7 +56,9 @@ impl Identifier {
             wide,
             cap: Capture::new(),
             seconds: 0.0,
-            tps: None,
+            tps: TransponderSearch::default(),
+            tp_error: None,
+            tp_page: 0,
             tp_min_rs: 1e6,
             note: String::new(),
             note_bad: false,
@@ -448,56 +454,6 @@ impl Identifier {
                 }
             }
             Some(Act::Retry(_)) | None => {}
-        }
-    }
-
-    /// The transponders (from the engine's spectrum: cheap, on the UI thread).
-    fn transponders_ui(&mut self, ui: &mut Ui, cx: &PanelCtx<'_>) {
-        let snap = cx.snapshot;
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("Find transponders").clicked() {
-                let p = TransponderParams {
-                    min_rs_hz: self.tp_min_rs,
-                    ..TransponderParams::default()
-                };
-                self.tps = Some((snap.picture().center, detect_transponders(&snap.spectrum, snap.sample_rate, &p)));
-            }
-            ui.label("narrowest");
-            ui.add(
-                egui::DragValue::new(&mut self.tp_min_rs)
-                    .range(10e3..=50e6)
-                    .speed(1e4)
-                    .suffix(" Bd"),
-            );
-        });
-        if let Some((center, t)) = &self.tps {
-            if t.is_empty() {
-                ui.label("No transponder in the spectrum.");
-            }
-            egui::Grid::new("wide-tp-grid")
-                .striped(true)
-                .show(ui, |ui| {
-                    for h in ["MHz", "Symbol rate", "Width", "Roll-off", "SNR"] {
-                        ui.strong(h);
-                    }
-                    ui.end_row();
-                    for x in t {
-                        ui.monospace(mhz(center + x.center_hz));
-                        ui.monospace(sigid::rate_text(x.rs_hz));
-                        ui.monospace(sigid::hz_text(x.bw_hz));
-                        ui.monospace(if x.roll_off > 0.0 {
-                            format!("{:.2}", x.roll_off)
-                        } else {
-                            "-".into()
-                        });
-                        ui.monospace(format!(
-                            "{:.1} dB{}",
-                            x.snr_db,
-                            if x.clipped { " (edge)" } else { "" }
-                        ));
-                        ui.end_row();
-                    }
-                });
         }
     }
 }

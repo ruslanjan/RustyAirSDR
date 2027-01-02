@@ -19,7 +19,7 @@ use rusty_air_sdr_wide::auto::{AUTO_ID_BASE, AutoConfig, AutoState};
 use rusty_air_sdr_wide::capture::{Capture, CaptureState, Cut, Job, plan_seconds};
 use rusty_air_sdr_wide::quality::QualityMeter;
 use rusty_air_sdr_wide::sigid::{self, Verdict};
-use rusty_air_sdr_wide::transponders::{Transponder, TransponderParams, detect_transponders};
+use rusty_air_sdr_wide::TransponderSearch;
 use rusty_air_sdr_wide::{ChannelId, ChannelSpec, ChannelState, Wide, WideConfig};
 use std::collections::HashMap;
 use std::rc::Rc;

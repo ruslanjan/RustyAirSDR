@@ -13,7 +13,7 @@
 //! is removed before the search.
 
 /// One transponder (frequencies from the centre of the capture).
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Transponder {
     pub center_hz: f64,
     /// Occupied bandwidth, Rs (1 + roll-off).

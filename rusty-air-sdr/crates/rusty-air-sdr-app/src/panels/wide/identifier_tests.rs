@@ -148,6 +148,11 @@ fn the_transponders_stay_at_their_frequencies_when_the_radio_moves() {
     h.run_steps(2);
     h.get_by_label("Find transponders").click();
     h.run_steps(2);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while h.state_mut().panel.tps.busy() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        h.run_steps(1);
+    }
     h.get_by_label_contains("393.049");
     h.state_mut().spectrum.1 = CENTER + 1e6;
     h.run_steps(2);

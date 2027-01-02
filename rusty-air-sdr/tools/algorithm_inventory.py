@@ -9,13 +9,16 @@ ROOT = Path(__file__).resolve().parents[1]
 DOC = ROOT / "docs" / "complexity"
 REPORT = DOC / "packages.tsv"
 GROUPS = {
-    "radio": "ais-phy audio engine scan tools wide",
+    "radio": "ais-phy scan tools",
     "platform": "android app bladerf cli fobos hydrasdr libiio lime plugin remote rig sdr sdrplay soapy source store uhd vendor",
     "services": "analysis updates",
     "reports": "reports",
     "service-bounds": "calls ipc",
     "dsp-bounds": "dsp",
     "core-bounds": "core",
+    "engine-bounds": "engine",
+    "audio-bounds": "audio",
+    "wide-bounds": "wide",
     "voice-bounds": "fec",
     "media": "ac4 codec-fake codecs geo ham prop tx videogen voice",
     "receiver-modes": "modes",

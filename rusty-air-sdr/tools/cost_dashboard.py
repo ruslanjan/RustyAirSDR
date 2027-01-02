@@ -36,6 +36,8 @@ label{display:block;font:13px system-ui;color:#526e7c}footer{gap:6px}output{widt
 <main><header><svg viewBox="0 0 45 29" aria-hidden="true"><path d="M0 16H9L13 6L18 26L24 2L29 21L33 12L36 16H45" stroke="#08766e" stroke-width="3" fill="none"/></svg>RustyAirSDR</header>
 <h1>Function costs</h1>
 <p>Search production candidates by function or file. Reviewed estimates use the input dimensions in the named review. Open entries still need analysis. Declarations and tests are excluded.</p>
+<div style="display:flex;gap:10px;margin-bottom:18px;flex-wrap:wrap">
+<button id="timings">Lag measurements</button><button id="scores">Weighted decisions</button></div>
 <nav aria-label="Review status"></nav>
 <section><input id="query" aria-label="Search functions and paths" placeholder="Search function or path">
 <select id="pkg" aria-label="Package"><option value="">All packages</option></select>
@@ -70,6 +72,14 @@ function refresh(){
  if(order.selectedIndex===2)filtered.sort((a,b)=>a[2].localeCompare(b[2]));
  start=0;render();
 }
+function showReview(name, heading, content) {
+ const doc=docs[name], first=heading?doc.indexOf(heading):-1;
+ $('#docname').textContent=content || name;
+ $('dialog pre').textContent=first<0?doc:doc.slice(first).split('\\n## ')[0];
+ $('dialog').showModal();$('dialog').scrollTop=0;
+}
+$('#timings').onclick=()=>showReview('responsiveness.md',null,'Lag measurements');
+$('#scores').onclick=()=>showReview('README.md','## Weighted decisions','Weighted decisions');
 function render(){
  const list=$('#list');list.replaceChildren();
  const n=filtered.length;
@@ -83,11 +93,7 @@ function render(){
   }
   const info=element('div',names[status]),link=element('button',doc);
   link.className='doc';
-  link.onclick=()=>{
-   $('#docname').textContent=doc;
-   $('dialog pre').textContent=docs[doc];
-   $('dialog').showModal();$('dialog').scrollTop=0;
-  };
+  link.onclick=()=>showReview(doc);
   info.append(link);row.append(info);list.append(row);
  }
 }
@@ -116,7 +122,7 @@ if __name__ == "__main__":
         rows = list(records(source))
     root = Path(__file__).resolve().parents[1] / "docs" / "complexity"
     pages = {p.name: p for p in root.glob("*.md")}
-    docs = {name: pages[name].read_text(encoding="utf8") for name in sorted({r[6] for r in rows})}
+    docs = {name: pages[name].read_text(encoding="utf8") for name in sorted({r[6] for r in rows} | {"README.md", "responsiveness.md"})}
 
     def js(value):
         return json.dumps(value, separators=(",", ":")).replace("<", r"\u003c")

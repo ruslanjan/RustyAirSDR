@@ -7,7 +7,7 @@ python -B tools/test_function_audit.py
 python -B tools/function_audit.py --output ../../RustyAirSDR-functions.tsv --coverage docs/complexity/coverage.tsv --check
 ```
 
-[Package coverage](coverage.tsv) separates tests, declarations and production candidates. The manual, primitive rule, open and declaration columns add up to the candidate count. The check fails on missing packages or any production body without manual review in calls, reports, IPC, analysis, updates, core, DSP, FEC or the sibling TETRA signalling package. A change to an unreviewed package still appears in the report.
+[Package coverage](coverage.tsv) separates tests, declarations and production candidates. The manual, primitive rule, open and declaration columns add up to the candidate count. The check fails on missing packages or any production body without manual review in calls, reports, IPC, analysis, updates, core, DSP, engine, audio, wide, FEC or the sibling TETRA signalling package. The check also covers the spectrum and waterfall widget files plus view.rs, auto_levels.rs and band_edges.rs within the app widgets directory. It checks the [application flow](flow-bounds.md) files as well. A change to an unreviewed package still appears in the report.
 
 The summary also works without `--output`. Each row has a source path relative to this workspace, 1-based line and character column of the `fn` token, inclusive end line, name, estimated source category, tokenised inputs, time and memory terms, status, loop sites, cost evidence, open dependencies and a package review link relative to this directory. A column distinguishes definitions on a shared line. Names can repeat. Compare the source at the relevant revision before reusing a row.
 
@@ -41,7 +41,7 @@ For example, `O(1+L+C+X)` and `O(F+A+P)` are conditional cost expressions. They 
 
 ## Locally reviewed bounds
 
-See the [core](core-bounds.md), [DSP](dsp-bounds.md), [signalling and FEC](voice-bounds.md), [calls, reports and IPC](service-bounds.md) and [analysis and updates](services.md#function-register) reviews for additional manual-local rows and their dimensions. The table below covers the original call history and app review. A token checksum reopens the row if the local function text changes. Reviewers must separately revisit called functions, type changes and invariants. The following symbols are local to this section. Hash lookups use expected costs and growth is amortised. Release of fixed-element buffers assumes constant-time allocator bookkeeping. Input rows and retained audio are excluded from auxiliary memory. See also [TETRA receiver costs](tetra.md).
+See the [core](core-bounds.md), [DSP](dsp-bounds.md), [engine](engine-bounds.md), [audio](audio-bounds.md), [whole-span receivers](wide-bounds.md), [display](display-bounds.md), [signalling and FEC](voice-bounds.md), [calls, reports and IPC](service-bounds.md) and [analysis and updates](services.md#function-register) reviews for additional manual-local rows and their dimensions. The table below covers the original call history and app review. A token checksum reopens the row if the local function text changes. Reviewers must separately revisit called functions, type changes and invariants. The following symbols are local to this section. Hash lookups use expected costs and growth is amortised. Release of fixed-element buffers assumes constant-time allocator bookkeeping. Input rows and retained audio are excluded from auxiliary memory. See also [TETRA receiver costs](tetra.md).
 
 | Source and operation | Derivation |
 |---|---|

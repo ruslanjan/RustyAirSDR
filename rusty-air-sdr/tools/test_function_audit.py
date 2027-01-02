@@ -104,6 +104,15 @@ class AuditTests(unittest.TestCase):
         self.assertEqual(parse(src, path)[0]["status"], "manual-local")
         self.assertEqual(parse(src.replace("row_index", "other"), path)[0]["status"], "open")
 
+    def test_display_review_scope(self):
+        from function_audit import display_path
+        root = "crates/rusty-air-sdr-app/src/widgets/"
+        for suffix in ["waterfall.rs", "spectrum/axis.rs", "spectrum_avg.rs",
+                       "waterfall/columns.rs", "view.rs", "auto_levels.rs", "band_edges.rs"]:
+            self.assertTrue(display_path(root + suffix))
+        self.assertFalse(display_path(root + "calls/view.rs"))
+        self.assertFalse(display_path("crates/rusty-air-sdr-dsp/src/spectrum.rs"))
+
     def test_raw_string_changes_are_visible_to_review(self):
         from function_audit import lex
         self.assertNotEqual(lex('r#"first"#')[0], lex('r#"second"#')[0])

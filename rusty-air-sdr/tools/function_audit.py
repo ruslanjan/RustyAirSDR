@@ -13,12 +13,22 @@ from service_bounds import CHECKED as SERVICE_CHECKED
 from worker_bounds import CHECKED as WORKER_CHECKED
 from dsp_bounds import CHECKED as DSP_CHECKED
 from core_bounds import CHECKED as CORE_CHECKED
+from engine_bounds import CHECKED as ENGINE_CHECKED
+from audio_bounds import CHECKED as AUDIO_CHECKED
+from wide_bounds import CHECKED as WIDE_CHECKED
+from display_bounds import CHECKED as DISPLAY_CHECKED
+from flow_bounds import CHECKED as FLOW_CHECKED
 from voice_bounds import CHECKED as VOICE_CHECKED
 
 MANUAL = {path: (doc, entries)
           for source, doc in [(SERVICE_CHECKED, "service-bounds.md"),
                               (WORKER_CHECKED, "services.md"),
                               (CORE_CHECKED, "core-bounds.md"),
+                              (ENGINE_CHECKED, "engine-bounds.md"),
+                              (AUDIO_CHECKED, "audio-bounds.md"),
+                              (WIDE_CHECKED, "wide-bounds.md"),
+                              (DISPLAY_CHECKED, "display-bounds.md"),
+                              (FLOW_CHECKED, "flow-bounds.md"),
                               (VOICE_CHECKED, "voice-bounds.md"),
                               (DSP_CHECKED, "dsp-bounds.md")]
           for path, entries in source.items()}
@@ -352,9 +362,19 @@ def package_rows(prefix, root, doc):
         yield from items
 
 
+def display_path(path):
+    prefix = "crates/rusty-air-sdr-app/src/widgets/"
+    if not path.startswith(prefix):
+        return False
+    widget = path.removeprefix(prefix)
+    return (widget.startswith(("spectrum", "waterfall")) or
+            widget in {"view.rs", "auto_levels.rs", "band_edges.rs"})
+
+
 def audit(out, coverage=None, check=False):
-    required = {"analysis", "calls", "core", "dsp", "fec", "../rust/rusty_air_sdr_tetra", "ipc", "reports", "updates"}
-    gaps = []
+    required = {"analysis", "audio", "calls", "core", "dsp", "engine", "fec", "../rust/rusty_air_sdr_tetra", "ipc", "reports", "updates", "wide"}
+    gaps = set()
+    missing = set(DISPLAY_CHECKED) | set(FLOW_CHECKED)
     if coverage:
         coverage.write("package\tproduction_candidates\tmanual\tprimitive_rule\topen\tdeclarations\ttests\n")
     counts, categories = Counter(), Counter()
@@ -365,6 +385,12 @@ def audit(out, coverage=None, check=False):
         count_packages += 1
         local = Counter()
         for item in package_rows(prefix, root, doc):
+            key = item[0].removeprefix("crates/rusty-air-sdr-")
+            if item[5] != "test" and (display_path(item[0]) or key in FLOW_CHECKED):
+                if item[9] == "manual-local":
+                    missing.discard(key)
+                elif item[9] != "declaration":
+                    gaps.add(item[0])
             counts[item[9]] += 1
             local["test" if item[5] == "test" else item[9]] += 1
             categories[item[5]] += 1
@@ -382,10 +408,11 @@ def audit(out, coverage=None, check=False):
         if name in required:
             required.remove(name)
             if not manual or manual + decl != size:
-                gaps.append(name)
+                gaps.add(name)
     print(count_packages, "packages,", sum(counts.values()), "function sites")
     print("Categories", dict(sorted(categories.items())))
     print("Status", dict(sorted(counts.items())))
+    gaps.update(missing)
     if check and (gaps or required):
         raise SystemExit("Manual review missing for " + ", ".join(sorted(required.union(gaps))))
 
@@ -394,7 +421,7 @@ if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, help="write detailed TSV, preferably outside the checkout")
     parser.add_argument("--coverage", type=Path, help="write per-package coverage as TSV")
-    parser.add_argument("--check", action="store_true", help="require manual bounds in fully reviewed packages")
+    parser.add_argument("--check", action="store_true", help="require manual bounds in reviewed packages, app flow and display modules")
     args = parser.parse_args()
     from contextlib import ExitStack
     with ExitStack() as files:

@@ -7,6 +7,10 @@
 | Review | Scope |
 |---|---|
 | [Function register](function-audit.md) and [coverage](coverage.tsv) | Manual bounds, conditional rules, unresolved dependencies and counts by package |
+| [Lag measurements](responsiveness.md) | Detector, zoom, audio batches and whole-span shutdown with test commands |
+| [Application flow](flow-bounds.md) | Desktop, phone, engine settings synchronization and RF geometry |
+| [Engine](engine-bounds.md) and [audio](audio-bounds.md) | Source and receiver work, audio callbacks, storage, recording and queues |
+| [Spectrum display](display-bounds.md) and [whole-span receivers](wide-bounds.md) | Resolution policy, histories, classifiers, channels and automatic scanning |
 | [Core](core-bounds.md) and [DSP](dsp-bounds.md) | Data structures, tuning, filters, spectral analysis and demodulation |
 | [FEC and TETRA signalling](voice-bounds.md) | Correction algorithms and the sibling protocol library |
 | [Call history and IPC](service-bounds.md) and [reports](reports.md) | History, routes, CSV processing, launcher and transport |
@@ -19,9 +23,9 @@
 | [Protocol helpers](protocols.md) | 29 sibling packages, including four absent from the app lockfile |
 | [Service contracts and measurements](services.md) | Framing, costs, limits, deployment, smoke timings and rollback |
 
-The [package index](packages.tsv) covers all 42 main crates, 67 ported packages and 29 helper packages. The [mode index](modes.tsv) accounts for all 409 catalog IDs. There are 4,151 Rust files under package source directories, with 40,053 source lines matching function declarations. Those counts include tests and conditional code. A package link points to a review of selected algorithms within it. It does **not** certify every function, branch, generated mode, optional plugin or third-party library. The legacy C++ tree is outside the active application. A complete per-algorithm audit remains open.
+The [package index](packages.tsv) covers all 42 main crates, 67 ported packages and 29 helper packages. The [mode index](modes.tsv) accounts for all 409 catalog IDs. There are 4,161 Rust files under package source directories, with 40,072 source lines matching function declarations. Those counts include tests and conditional code. A package link points to a review of selected algorithms within it. It does **not** certify every function, branch, generated mode, optional plugin or third-party library. The legacy C++ tree is outside the active application. A complete per-algorithm audit remains open.
 
-The token-based register finds 40,074 sites, including multiple declarations on one line. Of 32,360 production candidates, 255 are declarations without a body. The remaining 32,105 comprise 695 individually reviewed bodies, 190 conditional primitive cases and 31,220 open bodies. Reviews of algorithm families above can cover a subset of paths through those open bodies. Test code accounts for another 7,714 sites.
+The token-based register finds 40,093 sites, including multiple declarations on one line. Of 32,363 production candidates, 255 are declarations without a body. The remaining 32,108 comprise 1,774 individually reviewed bodies, 189 conditional primitive cases and 30,145 open bodies. Reviews of algorithm families above can cover a subset of paths through those open bodies. Test code accounts for another 7,730 sites.
 
 Here **Big O** bounds work per operation. **Big M** means an asymptotic bound on peak live memory, also expressed using O notation. Each section defines its own input dimensions. Variable names are local to the table. Bounds count fixed-size elements unless bytes are specified. Include the maximum simultaneous capacity of buffers and queues when sizing a deployment. Constant-time operations on fixed-width fields can still have large constants. Bounds alone cannot diagnose the observed lag.
 
@@ -48,6 +52,13 @@ Weights for these changes reflect the reported lag and the need for independent 
 | Offer the CSV formatter as a separate process | 3 | 3 | 5 | 3 | 3.50 | The destination stays private. Export contents cross loopback, subject to message limits. |
 | Manage three optional services with one launcher | 3 | 3 | 5 | 4 | 3.70 | Startup and shutdown checks require extra processes. No background restarts. |
 | Track reviewed function costs, reopen changed bodies and provide a searchable report | 3 | 4 | 5 | 4 | 3.90 | Offline only. A token change invalidates a local review. Callee changes still require inspection. |
+| Index possible comb teeth in the detector | 5 | 3 | 4 | 4 | 4.15 | Extra table per dense search. Preserves centre and tolerance tests. |
+| Separate live zoom policy and defer history expansion during motion | 5 | 4 | 5 | 4 | 4.60 | Lower texture traffic during motion. A settled view gets a final redraw after 120 ms. |
+| Process recorder batches in place and finalize a full file without recursion | 4 | 5 | 4 | 5 | 4.40 | Pre-roll still owns queued blocks. Tests verify chunk boundaries and rollover. |
+| Compute the FSK energy threshold once per candidate pair | 4 | 5 | 3 | 5 | 4.15 | Removes repeated allocation and selection with unchanged sample comparisons. |
+| Wait for the whole-span stop request to enter a busy queue | 4 | 5 | 4 | 4 | 4.20 | Normal commands remain nonblocking. Shutdown waits for the worker to make progress. |
+| Synchronize active engine settings and compare the current parameter map by reference | 5 | 5 | 4 | 4 | 4.55 | Unchanged frames avoid a deep copy of every saved mode. Changed parameters still require an owned update. |
+| Separate RF view calculations, startup options and identifier tap handling | 3 | 4 | 5 | 5 | 4.10 | Keeps command-line, sample geometry and worker plumbing outside the rendering methods. No IPC or extra runtime buffers. |
 | Split the live DSP chain into network services per stage, deferred | 1 | 1 | 5 | 1 | 2.00 | Adds queue jitter and copies at every stage. At 1.475 MS/s each f32 complex stream alone is 11.8 MB/s. No measured benefit to justify deployment. |
 
 ## Independent review
@@ -67,6 +78,12 @@ Weights for these changes reflect the reported lag and the need for independent 
 | DSP and workers | dsp_audit | dsp_review | Verified 369 DSP bodies and reviewed 31 analysis and release operations. Accounted for SSB filter taps. |
 | Core estimates | core_costs | core_review | Verified 145 bodies and invalidation after edits. Clarified callback and filesystem assumptions. |
 | Signalling and FEC estimates | voice_bounds | voice_review | Covers the sibling TETRA package and FEC crate. |
+| Engine costs | engine_costs | engine_supervisor | Checked callbacks, shared state, device discovery and queue lifetimes. |
+| Zoom rendering | waterfall | waterfall_supervisor | Checked invalidation, frame measurements and detector equivalence. |
+| Audio costs | audio_costs | audio_supervisor | Verified the recorder batch and full-file fixes, retention and backend costs. |
+| Display costs | waterfall_bounds | display_supervisor | Checked whole-band and finer history storage and per-frame costs. |
+| Whole-span costs | wide_bounds | wide_supervisor | Reviewed automatic identification, dispatch and worker shutdown. |
+| Application flow | app_flow | app_flow_supervisor | Investigated per-frame settings clones and checked dispatch and geometry. |
 
 **Standards review.** The receiver supervisor reviewed changes against the repository rules and UI guidance. Analysis and updates expose attribution through help. The transponder action explains disabled state, keeps errors local and uses a compact phone result. Service startup parsing is shared. A Windows phone test scrolls to the plugin checkbox before clicking it.
 

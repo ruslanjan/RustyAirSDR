@@ -11,6 +11,7 @@ use rusty_air_sdr_voice::captions::{
     caption_standard_of,
 };
 use rusty_air_sdr_voice::models::{ModelDownloader, auto_pick_model, model_file, model_present};
+use rusty_air_sdr_voice::program::ProgramProbe;
 use rusty_air_sdr_voice::transcribe::TranscriberStats;
 use rusty_air_sdr_voice::{Route, TranscriptStore, WhisperCli};
 use std::sync::Mutex;
@@ -122,20 +123,6 @@ impl SttSaved {
 
 pub(super) fn models_dir() -> PathBuf {
     user_dir().join("models")
-}
-
-/// True when a program name is a file, or is found in the PATH folders.
-pub(super) fn program_found(name: &str) -> bool {
-    let name = name.trim();
-    if name.is_empty() {
-        return false;
-    }
-    let p = Path::new(name);
-    let exe = |p: &Path| p.is_file() || (cfg!(windows) && p.with_extension("exe").is_file());
-    if p.components().count() > 1 {
-        return exe(p);
-    }
-    std::env::var_os("PATH").is_some_and(|v| std::env::split_paths(&v).any(|d| exe(&d.join(name))))
 }
 
 /// What the other windows read each frame.
@@ -264,7 +251,9 @@ pub(super) struct SttRun {
     cap_ctx: (String, f64),
     seg_seen: u64,
     seg_at: Option<Instant>,
-    pub program_ok: bool,
+    pub whisper: ProgramProbe,
+    pub custom: ProgramProbe,
+    program_ok: Option<bool>,
 }
 
 impl SttRun {
@@ -278,7 +267,9 @@ impl SttRun {
             cap_ctx: (String::new(), 0.0),
             seg_seen: 0,
             seg_at: None,
-            program_ok: false,
+            whisper: ProgramProbe::default(),
+            custom: ProgramProbe::default(),
+            program_ok: None,
         }
     }
 
@@ -336,9 +327,10 @@ impl SttRun {
             (true, EngineKind::Whisper) => format!("w|{}|{}", s.whisper_program, s.model),
             (true, EngineKind::Custom) => format!("c|{}|{}", s.custom_program, s.custom_args),
         };
-        self.program_ok = match s.engine {
-            EngineKind::Whisper => program_found(&s.whisper_program),
-            EngineKind::Custom => program_found(&s.custom_program),
+        self.program_ok = match (want, s.engine) {
+            (false, _) => None,
+            (true, EngineKind::Whisper) => self.whisper.poll(&s.whisper_program),
+            (true, EngineKind::Custom) => self.custom.poll(&s.custom_program),
         };
         if key == self.engine_key {
             return;
@@ -458,7 +450,7 @@ impl SttRun {
                 EngineKind::Custom => "No speech program: set one (Show settings > Speech model).".into(),
             });
         }
-        if !self.program_ok {
+        if self.program_ok == Some(false) {
             let p = if s.engine == EngineKind::Whisper { &s.whisper_program } else { &s.custom_program };
             return (2, format!("The speech program \"{}\" was not found: install it or set its path (Show settings > Speech model).", p.trim()));
         }
@@ -489,6 +481,9 @@ impl SttRun {
         if a.segments + b.segments > 0 && a.kept + b.kept == 0 && recent {
             let why = if a.last_filter.is_empty() { "noise" } else { &a.last_filter };
             return (0, format!("Speech heard, nothing readable in it yet ({why})"));
+        }
+        if self.program_ok.is_none() {
+            return (0, "Checking the speech program...".into());
         }
         if !recent {
             return (0, "No speech heard in the last 10 s.".into());

@@ -79,3 +79,39 @@ fn measure_setting_sync() {
     }
     assert!(medians[2] < 10 * medians[0] + 10_000, "sync still scales with inactive modes");
 }
+
+/// Exercise UI updates with history, a text filter and changing receiver events.
+#[test]
+#[ignore = "manual live call frame timings"]
+fn measure_call_frames() {
+    use rusty_air_sdr_core::Decode;
+    for n in [100, 2000] {
+        let mut r = Rig::new();
+        r.app.show_tab(Some("calls:tetra"));
+        Arc::make_mut(&mut r.app.snap).mode = Some(ModeId("tetra"));
+        let event = |id| Decode::new(ModeId("tetra"), "call").field("call_id", id)
+            .field("talkgroup", id).field("network", "test").field("timeslot", 3)
+            .field("voice_frames", 25).field("duration_s", "1.0")
+            .field("wide_freq_hz", 394000000);
+        for id in 1..=n {
+            r.app.calls.push(&[event(id)]);
+        }
+        r.app.calls.search = "tetra ended".into();
+        assert_eq!(r.app.calls.len(), n as usize);
+        for live in [false, true] {
+            let mut times = Vec::new();
+            for i in 1..=110 {
+                let start = Instant::now();
+                if live {
+                    r.app.calls.push(&[event(n + i)]);
+                }
+                r.run(vec![]);
+                if i > 10 {
+                    times.push(start.elapsed().as_micros());
+                }
+            }
+            times.sort_unstable();
+            println!("calls {n} incoming {live} us p50 {} p95 {} p99 {}", times[49], times[94], times[98]);
+        }
+    }
+}

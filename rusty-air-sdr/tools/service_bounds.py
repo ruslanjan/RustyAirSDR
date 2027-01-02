@@ -15,7 +15,7 @@ CHECKED = {
         ("words", 0x634ab228): ("1+N", "1"),
     },
     "calls/src/ingest.rs": {
-        ("push_one", 0x5243c32f): ("(1+R)*(1+F+W+D)+Y", "1+R+F"),
+        ("push_one", 0x4fb05128): ("(1+R)*(1+F+W+D)+Y", "1+R+F"),
     },
     "calls/src/lib.rs": {
         ("known", 0x77e7e57b): ("1+W", "1"),
@@ -32,7 +32,7 @@ CHECKED = {
         ("is_empty", 0xfd3f126f): ("1", "1"),
         ("len", 0x15bd4864): ("1", "1"),
         ("calls", 0xe4287275): ("1", "1"),
-        ("clear_matching", 0x149fa857): ("1+R+Y", "1"),
+        ("clear_matching", 0x6554ceb4): ("1+R+Y", "1"),
         ("push", 0x583d5acd): ("1+(1+R)*(A*(1+F+W)+D)+Y", "1+R+A*(1+F)"),
         ("scope", 0x4a413f75): ("1+G+R", "1"),
         ("publish", 0x82be3489): ("1+R+Y", "1+R+Y"),
@@ -70,8 +70,9 @@ CHECKED = {
     "calls/src/view.rs": {
         ("in_view", 0xc5da3d2c): ("1", "1"),
         ("count", 0x6d182e0d): ("1+R", "1"),
-        ("displayed_ids", 0xdc03e7bc): ("1+Z+R*(1+G+W)*(1+Z)+V*log(V+2)", "1+Z+R+W"),
-        ("visible_ids", 0x33d7670f): ("1+Z+R*(1+G+W)*(1+Z)+V*log(V+2)", "1+Z+R+W"),
+        ("displayed_ids", 0xf8a2063d): ("1+Z+R*(1+G+W)*(1+Z)+V*log(V+2)", "1+Z+R+W"),
+        ("select", 0x6089fbb1): ("1+Z+R*(1+G+W)*(1+Z)+V*log(V+2)", "1+Z+R+W"),
+        ("visible_ids", 0x5e8ca44f): ("1+Z+R*(1+G+W)*(1+Z)+V*log(V+2)", "1+Z+R+W"),
     },
     "ipc/src/lib.rs": {
         ("configured_port", 0x8b02f003): ("1+E", "1+E"),

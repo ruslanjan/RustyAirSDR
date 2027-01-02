@@ -93,8 +93,9 @@ impl ClipRing {
         if rate == 0 {
             return 0.0;
         }
-        let n =
-            (r.w.load(Ordering::Acquire) - r.start.load(Ordering::Acquire)).min(r.buf.len() as u64);
+        // A restart can publish a newer start between the two loads.
+        let w = r.w.load(Ordering::Acquire);
+        let n = w.saturating_sub(r.start.load(Ordering::Acquire)).min(r.buf.len() as u64);
         n as f64 / f64::from(rate)
     }
 
@@ -119,7 +120,8 @@ impl ClipRing {
         }
         let cap = r.buf.len() as u64;
         let w0 = r.w.load(Ordering::Acquire);
-        let have = (w0 - r.start.load(Ordering::Acquire)).min(cap);
+        let start = r.start.load(Ordering::Acquire);
+        let have = w0.saturating_sub(start).min(cap);
         let b0 = (back0 * f64::from(rate)).round() as u64;
         let b1 = (back1 * f64::from(rate)).round() as u64;
         if b1 >= have {
@@ -133,6 +135,10 @@ impl ClipRing {
             .map(|i| r.buf[(i % cap) as usize].load(Ordering::Relaxed))
             .collect();
         let w1 = r.w.load(Ordering::Acquire);
+        // A pause or sample-rate change invalidates the old range.
+        if r.start.load(Ordering::Acquire) != start || r.rate.load(Ordering::Acquire) != rate {
+            return None;
+        }
         if w1 > w0 && w1 - from > cap {
             let bad = (w1 - from - cap) as usize;
             if bad >= out.len() {

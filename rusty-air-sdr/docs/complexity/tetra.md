@@ -118,3 +118,16 @@ At 2,000 rows the median time fell by a factor of 11.7 for unchanged publication
 ```text
 cargo test --locked --release -p rusty-air-sdr-calls --lib -- time_call_history --ignored --nocapture --test-threads=1
 ```
+
+## Why the first row had no replay
+
+A 40.84-second whole-span run at 391.447 MHz and 6 MS/s used the installed speech codec. The [replay test](../../crates/rusty-air-sdr-app/src/panels/audio/wide_call_tests.rs) groups the receiver's call identifiers by first appearance in its diagnostic output. It compares each filtered display with a fresh query. Times below are approximate engine positions at collection, including block and UI polling delays.
+
+| Observed row | Setup | Voice evidence | End | Replay |
+| --- | --- | --- | --- | --- |
+| First, slot 2 | Four carriers near 1.06 s | No voice start, audio stream tag or positive voice-frame summary | Releases near 5.14 s | No buffered clip |
+| Second, slot 3 | Three carriers near 3.08 s | Three tagged starts near 3.78 s, then 75, 74 and 75 frames across the copies | Voice ends near 7.19 s reported 2.33 s each, releases near 10.59 s | One merged clip with a nonzero peak above the replay threshold |
+
+The first row's roughly four seconds are elapsed signalling time. All three observed streams belonged to the other call. There was no clip for the player to unmute on the first row. This identifies the boundary at which evidence stops. It cannot determine whether anyone spoke, whether the transmitter sent speech on an unobserved channel or whether the receiver failed to recover frames. No conclusion about intelligibility follows from a sample peak.
+
+One diagnostic run during compilation dropped 51 whole-span blocks. An isolated repeat dropped zero and gave the same two rows. The [call history](../../crates/rusty-air-sdr-calls/src/ingest.rs) now preserves evidence of a voice start or positive frame count across release. The timeline and details use that evidence so an ended signalling-only call can explain the missing replay, while an encrypted call, an unavailable clip after voice, and a playable recording remain distinct.

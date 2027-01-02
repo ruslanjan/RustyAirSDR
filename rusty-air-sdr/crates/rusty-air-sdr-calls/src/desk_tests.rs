@@ -232,3 +232,69 @@ fn measure_timeline_filter() {
         println!("{n} rows, p50/p95 ns {old:?} -> {:?}", (times[49].1, times[94].1));
     }
 }
+
+#[test]
+fn live_search_tracks_changes_on_old_rows() {
+    let mut h = history(20);
+    h.scope(true, Some(ModeId("tetra")), 390e6);
+    let event = || Decode::new(ModeId("tetra"), "voice").field("call_id", 80).field("voice", "on");
+    h.search = "active".into();
+    assert!(h.displayed_ids(true).is_empty());
+    h.push(&[event()]);
+    assert_eq!(&*h.displayed_ids(true), &[21]);
+    h.scope(false, None, 0.);
+    assert!(h.displayed_ids(true).is_empty());
+    h.scope(true, Some(ModeId("tetra")), 390e6);
+    h.push(&[event()]);
+    assert_eq!(&*h.displayed_ids(true), &[22]);
+    h.tick(SystemTime::now() + Duration::from_secs(3600));
+    assert!(h.displayed_ids(true).is_empty());
+    h.search = "ridge".into();
+    assert!(h.displayed_ids(true).is_empty());
+    h.annotations_mut(12).unwrap().2.push_str("RIDGE");
+    assert_eq!(&*h.displayed_ids(true), &[12]);
+    h.annotations_mut(12).unwrap().2.clear();
+    assert!(h.displayed_ids(true).is_empty());
+    h.push(&[event().field("talkgroup", "ridge")]);
+    assert_eq!(h.displayed_ids(true).len(), 1);
+    h.clear_matching(true);
+    assert!(h.displayed_ids(true).is_empty());
+}
+
+#[test]
+#[ignore = "manual live selection timings"]
+fn measure_live_search() {
+    let mut h = history(2000);
+    h.search = "tetra ended".into();
+    let mut times = Vec::new();
+    for i in 0..110 {
+        h.push(&[Decode::new(ModeId("tetra"), "call").field("call_id", 5000+i)
+            .field("talkgroup", i+1).field("duration_s", "1.0")]);
+        let t = Instant::now();
+        let cached = h.displayed_ids(true);
+        let elapsed = t.elapsed().as_nanos();
+        assert_eq!(cached.as_ref(), h.visible_ids(true));
+        if i >= 10 { times.push(elapsed); }
+    }
+    times.sort_unstable();
+    println!("live search p50 {} p95 {} ns", times[49], times[94]);
+}
+
+#[test]
+fn release_preserves_voice_evidence_without_claiming_replay() {
+    use crate::activity::Reception;
+    let mut h = CallHistory::default();
+    let event = || Decode::new(ModeId("tetra"), "call").field("call_id", 7).field("timeslot", 2);
+    h.push(&[event().field("event", "set-up")]);
+    assert_eq!(h.find(1).unwrap().reception(false), Reception::Signalling);
+    h.push(&[event().field("voice", "on"), event().field("released", "yes")]);
+    let row = h.find(1).unwrap();
+    assert!(!row.voice && !row.active);
+    assert_eq!(row.reception(false), Reception::Voice);
+    assert_eq!(row.reception(true), Reception::Replay);
+    h.push(&[Decode::new(ModeId("tetra"), "end").field("call_id", 8)
+        .field("duration_s", "1").field("voice_frames", 5)]);
+    assert_eq!(h.find(2).unwrap().reception(false), Reception::Voice);
+    h.push(&[Decode::new(ModeId("tetra"), "call").field("call_id", 9).field("encrypted", "yes")]);
+    assert_eq!(h.find(3).unwrap().reception(true), Reception::Encrypted);
+}

@@ -111,6 +111,7 @@ impl CallHistory {
                     end: End::Open,
                     setup: false,
                     voice: false,
+                    voice_seen: false,
                     channel: String::new(),
                     channel_hz: None,
                     wide_freq_hz: wide,
@@ -166,6 +167,7 @@ impl CallHistory {
         }
         c.setup |= setup;
         c.voice |= voice_on;
+        c.voice_seen |= voice_on || get(d, "voice_frames").is_some_and(|n| n.parse::<u64>().is_ok_and(|n| n > 0));
         // a grant on the carrier the receiver hears (TETRA `this_carrier`) is a call heard here
         c.heard |= !grant || local_grant;
         if grant && c.wide_freq_hz == wide && let Some(ch) = CHANNEL_KEYS.iter().find_map(|k| get(d, k)).filter(|v| known(v)) {

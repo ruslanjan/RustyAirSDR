@@ -140,3 +140,47 @@ For the recording set `CALLREC_FILE` to the local CS16 path, `CALLREC_CENTER=391
 ```shell
 cargo test --locked --offline --release -p rusty-air-sdr-app --lib -- replay_real_tetra_whole_span --ignored --nocapture --test-threads=1
 ```
+
+## Live UI profile
+
+Baseline 6ee9449f on Windows x64. The [frame harness](../../crates/rusty-air-sdr-app/src/app/frame_bench.rs) drives the app through a 1400 by 840 egui window with a changing spectrum sequence. The Calls tab filters for `tetra ended`. Each workload starts with 100 or 2,000 synthetic completed calls. The incoming case pushes a new event before each frame, including its merge work in the timing. Each scenario discards ten warmup frames and measures 100. The high arrival rate is a stress case. The static case holds the call list still.
+
+The table reports the median of three release runs for each percentile. The sequence was baseline, changed, changed, baseline, baseline, changed. Both executables used the same benchmark source. A background build was running. Use the larger effects as leads and treat small differences as noise.
+
+| Initial rows | Arrival per frame | Before p50 / p95 ms | After p50 / p95 ms |
+| ---: | --- | ---: | ---: |
+| 100 | None | 1.528 / 1.713 | 1.624 / 1.805 |
+| 100 | One | 1.787 / 2.114 | 1.453 / 1.795 |
+| 2,000 | None | 1.563 / 1.825 | 1.613 / 1.788 |
+| 2,000 | One | 3.959 / 4.452 | 1.710 / 2.039 |
+
+The changing 2,000-row workload used about 54% less CPU frame time at p95. The [live search benchmark](../../crates/rusty-air-sdr-calls/src/desk_tests.rs) isolates selection after each arrival, comparing every ID list with a fresh query. This separate package-optimized run measured p50 / p95 of 945.4 / 1,534.4 us before and 82.3 / 151.0 us after. Text matching now scales with changed rows for a stable query. Filtering and ordering still visit the history. See [bounds and invalidation](call-panel.md).
+
+### Periodic speech program search
+
+Before the change, applying the speech settings looked up a missing executable on the UI thread every second, even with transcription and captions disabled or pending consent. The settings panel could perform the same search every repaint. The [benchmark](../../crates/rusty-air-sdr-app/src/panels/audio/stt_tests.rs) times 100 consecutive calls to apply with a missing program on the host PATH. The first pair of runs measured these times.
+
+| Speech settings | Before p50 / p95 ms | After p50 / p95 ms |
+| --- | ---: | ---: |
+| Disabled | 16.897 / 18.634 | 0.0016 / 0.0026 |
+| Enabled | 17.496 / 19.393 | 0.0033 / 0.0039 |
+
+A 60 Hz display has about 16.67 ms per frame. This periodic operation alone could consume that budget. The new measurements time UI submission and polling only. The [voice worker](../../crates/rusty-air-sdr-voice/src/program.rs) performs directory checks separately and retains one answer for three seconds per program. Measurements depend on the host and PATH contents. They exclude initial transcript loading and speech model discovery, which can still access disk synchronously.
+
+### Bandwidth drag and live receivers
+
+The [bandwidth test](../../crates/rusty-air-sdr-app/src/app/edge_mouse_tests.rs) moves the upper FM filter handle back and forth at 6x zoom. It checks every frame for a narrower filter and an unchanged view and tuned frequency. Receiver parameter acknowledgements occur outside the timer. One package-optimized run measured 2.304 / 2.718 ms p50 / p95 on the desktop and 0.512 / 0.701 ms in forced phone layout at the same window size. This measures the updated code only. The [gesture review](gesture-bounds.md) identifies repeated parameter copies worth checking under more complex modes.
+
+All these CPU frame timings exclude GPU presentation, USB and live DSP. The separate native [radio backlog test](#radio-backlog) again cleared the Mini queue from a median 458,752 samples to zero, with no overflow and a median first read of 7.105 ms at 6 MS/s. The HF+ returned its first nonzero read after a median 65.823 ms at 768 kS/s. Mini bias was on for the external LNA. HF+ bias was off.
+
+The [recording replay](tetra.md#why-the-first-row-had-no-replay) reproduced the missing stream with zero dropped whole-span blocks. The revised classification reported Signalling for slot 2 and Replay for slot 3. All 2,600 selections matched fresh results. This is a test of this recording with the installed codec.
+
+### Reproduce the profile
+
+Run from the Rust workspace. To measure the earlier implementation, apply only the benchmark functions to the baseline. The additional ignored tests run one at a time.
+
+```shell
+cargo test --offline --locked --release -p rusty-air-sdr-app --lib -- measure_call_frames --ignored --nocapture --test-threads=1
+cargo test --locked --offline --config profile.test.package.rusty-air-sdr-calls.opt-level=2 -p rusty-air-sdr-calls --lib -- measure_live_search --ignored --nocapture --test-threads=1
+cargo test --config profile.test.package.rusty-air-sdr-app.opt-level=2 --config profile.test.package.rusty-air-sdr-app.debug=0 --config profile.test.package.rusty-air-sdr-decodes.opt-level=2 --config profile.test.package.rusty-air-sdr-calls.opt-level=2 --offline --locked -p rusty-air-sdr-app --lib -- measure_bandwidth_frames measure_program_lookup --ignored --nocapture --test-threads=1
+```

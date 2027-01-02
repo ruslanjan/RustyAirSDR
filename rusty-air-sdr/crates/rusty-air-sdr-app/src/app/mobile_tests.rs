@@ -37,6 +37,8 @@ mod switch_tests;
 mod decode_tests;
 #[path = "mobile_list_tests.rs"]
 mod list_tests;
+#[path = "mobile_signal_tests.rs"]
+mod signal_tests;
 #[path = "mobile_width_tests.rs"]
 mod width_tests;
 

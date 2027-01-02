@@ -289,9 +289,7 @@ impl Tap for MonitorTap {
             TapEvent::Audio(a) if self.active => {
                 // audio is lost quietly when the worker is behind; it is counted
                 let m = Msg::Audio(a.samples.clone(), a.channels.max(1) as usize, a.rate);
-                if self.tx.try_send(m).is_err() {
-                    self.stats.dropped.fetch_add(1, Ordering::Relaxed);
-                }
+                send(&self.tx, &self.stats, m);
             }
             _ => {}
         }
@@ -301,6 +299,22 @@ impl Tap for MonitorTap {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_audio_counts_only_accepted_pending_messages() {
+        let (tx, rx) = bounded(1);
+        let stats = Arc::new(MonitorTapStats::default());
+        let mut tap = MonitorTap { mode: String::new(), tx, stats: stats.clone(), active: true };
+        let audio = AudioBlock { rate: 8000, channels: 1, samples: vec![0.5; 8] };
+        let mut ctx = TapCtx::default();
+        tap.event(&TapEvent::Audio(&audio), &mut ctx);
+        tap.event(&TapEvent::Audio(&audio), &mut ctx);
+        assert_eq!(rx.len(), 1);
+        assert_eq!(stats.dropped.load(Ordering::Relaxed), 1);
+        assert_eq!(stats.pending.load(Ordering::Acquire), 1);
+        assert_eq!(stats.calls.load(Ordering::Relaxed), 0);
+    }
+
     use rusty_air_sdr_core::ModeId;
     use std::time::SystemTime;
 

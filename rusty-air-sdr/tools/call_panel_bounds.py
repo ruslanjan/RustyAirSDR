@@ -24,7 +24,7 @@ CHECKED = {
         ("recorder_tools", 0x0ff7067d): ("W+I", "W+J"),
         ("sound_cell", 0xe4f4b02a): ("W+H+I", "W+H+J"),
         ("listen_row", 0xdeb544ab): ("1+G+R+W+L+I", "W+L+J"),
-        ("details", 0xda24dc65): ("DetailT", "DetailM"),
+        ("details", 0x7bdbd349): ("DetailT", "DetailM"),
         ("listenable", 0x7809ee11): ("W", "1"),
         ("elsewhere_text", 0x5b4c44a9): ("W", "W"),
     },
@@ -36,7 +36,7 @@ CHECKED = {
         ("tetra_view", 0xc7758e0a): ("1", "1"),
         ("show_timeline", 0x17cdcdee): ("1", "1"),
         ("timeline_button", 0xb52a807b): ("1+R+I", "1+J"),
-        ("draw_timeline", 0x0458ab17): ("LaneT", "LaneM"),
+        ("draw_timeline", 0x30881861): ("LaneT", "LaneM"),
     },
     "app/src/widgets/calls/replay.rs": {
         ("drop", 0xaee06f0a): ("1", "1"),

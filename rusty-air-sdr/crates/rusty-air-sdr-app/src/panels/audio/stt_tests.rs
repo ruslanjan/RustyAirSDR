@@ -176,6 +176,11 @@ fn status_routes_and_captions_beside_a_recording() {
     // a program that is not there
     s.custom_program = "/nonexistent/speech".into();
     let mut run = SttRun::new(hub.clone());
+    let start = std::time::Instant::now();
+    while run.custom.poll(&s.custom_program).is_none() {
+        assert!(start.elapsed().as_secs() < 5);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
     with_cx("fm", true, |cx| run.tick(&mut s, cx));
     assert!(hub.status().1.contains("was not found"));
     let _ = std::fs::remove_dir_all(&dir);
@@ -195,4 +200,44 @@ fn nothing_is_transcribed_before_the_privacy_text_is_accepted() {
     s.privacy_accepted = true;
     with_cx("fm", true, |cx| SttRun::new(hub.clone()).tick(&mut s, cx));
     assert!(hub.tr.has_engine() && hub.cap.has_engine() && hub.captions_now().is_some());
+}
+
+#[test]
+fn idle_transcription_skips_program_lookup() {
+    let hub = SttHub::new();
+    let mut run = SttRun::new(hub.clone());
+    let mut s = SttSaved {
+        engine: EngineKind::Custom,
+        custom_program: std::env::current_exe().unwrap().to_string_lossy().into_owned(),
+        ..SttSaved::default()
+    };
+    with_cx("fm", true, |cx| run.tick(&mut s, cx));
+    assert!(!run.custom.started(), "privacy-pending tick probed the program");
+    s.privacy_accepted = true;
+    s.enabled = false;
+    s.cap = false;
+    let mut run = SttRun::new(hub);
+    with_cx("fm", true, |cx| run.tick(&mut s, cx));
+    assert!(!run.custom.started(), "disabled tick probed the program");
+}
+
+#[test]
+#[ignore = "manual timing of recurring speech engine checks on the UI thread"]
+fn measure_program_lookup() {
+    let mut run = SttRun::new(SttHub::new());
+    for enabled in [false, true] {
+        let s = SttSaved {
+            enabled, cap: false, privacy_accepted: true, engine: EngineKind::Custom,
+            custom_program: "rusty-air-sdr-missing-program-test".into(),
+            ..SttSaved::default()
+        };
+        let mut ns = Vec::new();
+        for _ in 0..100 {
+            let start = std::time::Instant::now();
+            run.apply(&s);
+            ns.push(start.elapsed().as_nanos());
+        }
+        ns.sort_unstable();
+        println!("enabled {enabled} apply ns p50 {} p95 {} max {}", ns[49], ns[94], ns[99]);
+    }
 }

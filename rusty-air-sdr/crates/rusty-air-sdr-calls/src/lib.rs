@@ -121,6 +121,8 @@ pub struct Call {
     /// The receiver said it hears the voice of the call (`voice` "on") and will tell its end: no event in between
     /// is no end (see [`Call::idle_after`]).
     pub voice: bool,
+    /// Keep evidence of voice even after release clears the current voice flag.
+    pub voice_seen: bool,
     /// The channel a grant gave the call (the network's channel number), when one came.
     pub channel: String,
     /// The frequency of that channel, when the grant said it (Hz).
@@ -226,6 +228,7 @@ pub enum Sort {
 pub struct CallHistory {
     calls: VecDeque<Call>,
     view: Option<view::Selection>,
+    text_matches: view::TextMatches,
     next_id: u64,
     /// Counts the runs of the receiver; the mode and the frequency of this one.
     session: u64,
@@ -271,6 +274,7 @@ impl CallHistory {
     pub fn clear_matching(&mut self, tetra_only: bool) {
         let (mode, all) = (self.mode, self.all_modes);
         self.view = None;
+        self.text_matches = Default::default();
         self.calls.retain(|c| c.keep || (tetra_only && c.mode != ModeId("tetra")) || !(all || mode.is_none_or(|m| c.heard_in == m)));
     }
 
@@ -317,6 +321,7 @@ impl CallHistory {
         while self.calls.len() > MAX_CALLS {
             match self.calls.iter().position(|c| !c.keep && !c.active) {
                 Some(i) => {
+                    self.text_matches.rows.remove(&self.calls[i].id);
                     self.calls.remove(i);
                 }
                 None => break,
@@ -351,6 +356,7 @@ impl CallHistory {
     fn find_mut(&mut self, id: u64) -> Option<&mut Call> {
         let i = self.row_index(id)?;
         self.view = None;
+        self.text_matches.rows.remove(&id);
         self.calls.get_mut(i)
     }
 }

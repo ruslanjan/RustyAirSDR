@@ -20,7 +20,12 @@
 | [Tuning and bandwidth](channel.md) | Core tuning, drag bounds, sidebands, filter settings and registry costs |
 | [Radio processing](radio.md) | Signal chain, audio, FEC, scans, channelization and bearing estimates |
 | [Built-in receivers](modes-bounds.md) and [ported stages](receiver-modes.md) | 67 mode packages, two named source anchors per package, plus built-ins and registry operations |
+| [Live UI profile](responsiveness.md#live-ui-profile) | Speech program lookup, changing call lists and bandwidth drags |
 | [Responsiveness tests](responsiveness.md#retuning-and-call-history-measurements) | Real radio retuning, timeline reuse and whole-span replay measurements |
+| [Speech and caption costs](speech-bounds.md) | Transcription, segmentation, model management, transcripts and captions |
+| [Recorder panels](recorder-bounds.md) | Recorder queues, speech program checks, caption controls and playback |
+| [Voice monitor](monitor-bounds.md) | Audio tap, clip memory, conversations and callsign processing |
+| [Tuning and gestures](gesture-bounds.md) | Bandwidth drags, parameter updates, tuner and CPU reporting |
 | [Voice codecs](codec-bounds.md) | Loading, sample conversion, worker communication and blocking calls |
 | [Airspy and HydraSDR](radio-bounds.md) | USB, native conversion, shared streaming, retuning and radio control |
 | [TETRA receiver](tetra-bounds.md) and [Calls panel](call-panel.md) | Receiver work, shared call selection, rendering and replay |
@@ -30,9 +35,9 @@
 | [Protocol helpers](protocols.md) | 29 sibling packages, including four absent from the app lockfile |
 | [Service contracts and measurements](services.md) | Framing, costs, limits, deployment, smoke timings and rollback |
 
-The [package index](packages.tsv) covers all 43 main crates, 67 ported packages and 29 helper packages. The [mode index](modes.tsv) accounts for all 409 catalog IDs. There are 4,168 Rust files under package source directories, with 40,111 source lines matching function declarations. Those counts include tests and conditional code. A package link points to a review of selected algorithms within it. It does **not** certify every function, branch, generated mode, optional plugin or third-party library. The legacy C++ tree is outside the active application. A complete per-algorithm audit remains open.
+The [package index](packages.tsv) covers all 43 main crates, 67 ported packages and 29 helper packages. The [mode index](modes.tsv) accounts for all 409 catalog IDs. There are 4,170 Rust files under package source directories, with 40,130 source lines matching function declarations. Those counts include tests and conditional code. A package link points to a review of selected algorithms within it. It does **not** certify every function, branch, generated mode, optional plugin or third-party library. The legacy C++ tree is outside the active application. A complete per-algorithm audit remains open.
 
-The token-based register finds 40,132 sites, including multiple declarations on one line. Of 32,382 production candidates, 255 are declarations without a body. The remaining 32,127 comprise 3,669 individually reviewed bodies, 188 conditional primitive cases and 28,270 open bodies. Reviews of algorithm families above can cover a subset of paths through those open bodies. Test code accounts for another 7,750 sites.
+The token-based register finds 40,151 sites, including multiple declarations on one line. Of 32,387 production candidates, 255 are declarations without a body. The remaining 32,132 comprise 4,251 individually reviewed bodies, 187 conditional primitive cases and 27,694 open bodies. Reviews of algorithm families above can cover a subset of paths through those open bodies. Test code accounts for another 7,764 sites.
 
 Here **Big O** bounds work per operation. **Big M** means an asymptotic bound on peak live memory, also expressed using O notation. Each section defines its own input dimensions. Variable names are local to the table. Bounds count fixed-size elements unless bytes are specified. Include the maximum simultaneous capacity of buffers and queues when sizing a deployment. Constant-time operations on fixed-width fields can still have large constants. Bounds alone cannot diagnose the observed lag.
 
@@ -71,6 +76,10 @@ Weights for these changes reflect the reported lag and the need for independent 
 | Cache recording matches and probe candidates newest first | 4 | 4 | 4 | 4 | 4.00 | Removes repeated row clones. The directory scan and note loading can still block. |
 | Deliver the history stop request before joining | 4 | 5 | 4 | 4 | 4.20 | Avoids losing Stop during a slow write. Still waits for the writer to progress. |
 | Clear stale Airspy and HydraSDR samples after a successful frequency change | 5 | 4 | 4 | 4 | 4.35 | Avoids decoding queued data as a new band. A read may wait for a new transfer. Already submitted USB transfers can span the change. |
+| Move speech program lookup off the UI thread | 5 | 4 | 5 | 4 | 4.60 | Skips the disabled check. Two lazy workers allow independent program choices. Availability can lag installation by a refresh interval. |
+| Retain text matches across new call events | 5 | 3 | 5 | 4 | 4.40 | Avoids rebuilding unrelated searchable strings. Holds a table per history for one query, with expected constant-time lookup per row. |
+| Share reception evidence between timeline and details | 3 | 5 | 5 | 5 | 4.30 | Keeps one flag after release and explains a missing stream without labelling it as recorded voice. |
+| Count accepted monitor blocks and guard clip resets | 4 | 5 | 4 | 5 | 4.40 | Corrects queue accounting. An overlapping restart can reject a clip snapshot to avoid returning a stale range. |
 | Reuse filtered call order and separate timeline geometry | 5 | 4 | 5 | 4 | 4.60 | Shares one immutable ID slice across frames. The query is rebuilt on relevant edits and active transitions. Row counts and drawing still require work. |
 | Split the live DSP chain into network services per stage, deferred | 1 | 1 | 5 | 1 | 2.00 | Adds queue jitter and copies at every stage. At 1.475 MS/s each f32 complex stream alone is 11.8 MB/s. No measured benefit to justify deployment. |
 
@@ -102,6 +111,10 @@ Weights for these changes reflect the reported lag and the need for independent 
 | Source costs | source_costs | source_supervisor | Checked 249 bodies, callback work and stalls on input changes. |
 | Storage costs | store_costs | store_supervisor | Checked 403 bodies, the full-queue shutdown case and storage waits. |
 | Built-in receivers | modes_costs | modes_supervisor | Checked registry and built-in receiver work, including multiple passes over retained messages and signals. |
+| Recorder and program lookup | recorder_costs | recorder_supervisor | Verified 223 function bodies, reviewed queue risks and traced the signalling-only TETRA case. |
+| Speech, captions and transcripts | speech_costs | speech_supervisor | Verified 159 function bodies and reviewed lookup lifecycle and call query invalidation. |
+| Monitor and clip memory | monitor_costs | monitor_supervisor | Verified 134 function bodies, pending message counts and clip restart handling. |
+| Gesture and tuning controls | gesture_costs | gesture_supervisor | Verified 64 function bodies and identified repeated parameter copies during drags. |
 | Voice codecs | codec_costs | codec_supervisor | Verified 94 production functions and individually tested change detection. |
 | Radio input | radio_costs | radio_supervisor | Checked 387 radio functions, shared driver behaviour and retuning. |
 | Timeline and call selection | integration | call_supervisor | Checked invalidation, annotation edits, duration ordering and waveform boundaries. |

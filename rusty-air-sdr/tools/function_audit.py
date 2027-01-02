@@ -21,6 +21,10 @@ from store_bounds import CHECKED as STORE_CHECKED
 from call_panel_bounds import CHECKED as PANEL_CHECKED
 from tetra_bounds import CHECKED as TETRA_CHECKED
 from codec_bounds import CHECKED as CODEC_CHECKED
+from recorder_bounds import CHECKED as RECORDER_CHECKED
+from speech_bounds import CHECKED as SPEECH_CHECKED
+from gesture_bounds import CHECKED as GESTURE_CHECKED
+from monitor_bounds import CHECKED as MONITOR_CHECKED
 from radio_bounds import CHECKED as RADIO_CHECKED
 from source_bounds import CHECKED as SOURCE_CHECKED
 from audio_bounds import CHECKED as AUDIO_CHECKED
@@ -41,6 +45,10 @@ MANUAL = {path: (doc, entries)
                               (PANEL_CHECKED, "call-panel.md"),
                               (TETRA_CHECKED, "tetra-bounds.md"),
                               (CODEC_CHECKED, "codec-bounds.md"),
+                              (RECORDER_CHECKED, "recorder-bounds.md"),
+                              (SPEECH_CHECKED, "speech-bounds.md"),
+                              (GESTURE_CHECKED, "gesture-bounds.md"),
+                              (MONITOR_CHECKED, "monitor-bounds.md"),
                               (RADIO_CHECKED, "radio-bounds.md"),
                               (SOURCE_CHECKED, "source-bounds.md"),
                               (AUDIO_CHECKED, "audio-bounds.md"),
@@ -276,14 +284,15 @@ CHECKED = {
     "calls/src/lib.rs": {
         "row_index": (0x2a0f2398, "log(R+2)", "1"),
         "find": (0x15865ef5, "log(R+2)", "1"),
-        "find_mut": (0x4a8c33b3, "log(R+2)", "1"),
+        "find_mut": (0xc4a3c95a, "log(R+2)", "1"),
         "active_encrypted": (0x9809ba14, "1+R", "1"),
-        "trim": (0xe36c8d6d, "(D+1)*(R+1)+Y", "1"),
+        "trim": (0x81cbceaf, "(D+1)*(R+1)+Y", "1"),
     },
     "calls/src/desk.rs": {
         "update_rows": (0x0b502081, "1+R+Y", "1+R+Y"),
     },
     "calls/src/activity.rs": {
+        "reception": (0x966c5a58, "1", "1"),
         "elapsed": (0xdf0f8844, "1", "1"),
         "of": (0x68254cf3, "1+P", "1"),
         "interval": (0xae1dec37, "1", "1"),
@@ -381,7 +390,17 @@ def package_rows(prefix, root, doc):
 
 
 def display_path(path):
-    if path.startswith(("crates/rusty-air-sdr-app/src/panels/audio/rec_library/", "modes/dmr/src/tetra/")):
+    voice = path.removeprefix("crates/rusty-air-sdr-voice/src/")
+    if voice != path and (voice in {"program.rs", "models.rs", "tap.rs", "conversation.rs"} or
+                          voice.startswith(("captions/", "segmenter/", "transcribe/", "transcript/",
+                                            "callsign/", "clips/", "monitor/"))):
+        return True
+    app = path.removeprefix("crates/rusty-air-sdr-app/src/")
+    if app != path and (app in {"app/mobile/width.rs", "app/plot_mouse.rs", "app/status.rs",
+                                "cpu_windows.rs", "widgets/tuner.rs", "panels/tune_rf.rs"} or
+                        app.startswith(("app/plot_mouse/", "panels/audio/"))):
+        return True
+    if path.startswith("modes/dmr/src/tetra/"):
         return True
     prefix = "crates/rusty-air-sdr-app/src/widgets/"
     if not path.startswith(prefix):
@@ -394,7 +413,9 @@ def display_path(path):
 def audit(out, coverage=None, check=False):
     required = {"analysis", "audio", "calls", "codecs", "core", "dsp", "engine", "fec", "../rust/rusty_air_sdr_tetra", "hydrasdr", "ipc", "modes", "reports", "source", "store", "decodes", "updates", "wide"}
     gaps = set()
-    tracked = set(TETRA_CHECKED) | set(PANEL_CHECKED) | set(RADIO_CHECKED) | set(FLOW_CHECKED) | set(LIBRARY_CHECKED) | {k for k in DECODE_CHECKED if k.startswith("app/")}
+    tracked = set().union(RECORDER_CHECKED, SPEECH_CHECKED, MONITOR_CHECKED, TETRA_CHECKED,
+                          PANEL_CHECKED, RADIO_CHECKED, FLOW_CHECKED, LIBRARY_CHECKED, GESTURE_CHECKED)
+    tracked.update(k for k in DECODE_CHECKED if k.startswith("app/"))
     missing = set(DISPLAY_CHECKED) | tracked
     if coverage:
         coverage.write("package\tproduction_candidates\tmanual\tprimitive_rule\topen\tdeclarations\ttests\n")

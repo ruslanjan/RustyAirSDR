@@ -177,6 +177,7 @@ fn replay_real_tetra_whole_span() {
     let mut idle = None;
     let mut starts = 0;
     let mut annotated = 0;
+    let mut ids = std::collections::HashMap::new();
     let mut queries = Vec::new();
     rig.calls.show_mode(ModeId("tetra"));
     rig.calls.search = "tetra".into();
@@ -184,6 +185,20 @@ fn replay_real_tetra_whole_span() {
         assert!(Instant::now() < deadline, "timeout");
         let decodes = engine.take_decodes(10000);
         for d in &decodes {
+            // Show only timing and routing metadata. Never print subscriber IDs.
+            let get = |key: &str| d.fields.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str());
+            if get("wide_freq_hz").is_some() && ["call_id", "audio", "voice", "voice_frames"]
+                .iter().any(|k| get(k).is_some())
+            {
+                let group = get("call_id").map(|id| {
+                    let next = ids.len();
+                    *ids.entry(id.to_owned()).or_insert(next)
+                });
+                let routing: Vec<_> = d.fields.iter().filter(|(k, _)| matches!(k.as_str(),
+                    "timeslot" | "voice" | "audio" | "duration_s" | "voice_frames" | "encrypted"
+                    | "wide_freq_hz" | "wide_stream" | "errors_pct" | "event")).collect();
+                println!("{:.2}s call {group:?} {routing:?}", engine.stream_seconds());
+            }
             if d.fields.iter().any(|(k, _)| k == "wide_stream") {
                 annotated += 1;
             }
@@ -220,14 +235,16 @@ fn replay_real_tetra_whole_span() {
     rig.rec.flush();
     let status = wide.status();
     let desk = rig.calls.desk.as_ref().unwrap().lock();
-    let count = desk
-        .calls
-        .iter()
-        .filter(|c| c.wide_freq_hz.is_some())
-        .count();
-    let audible = desk
-        .calls
-        .iter()
+    for c in rig.calls.calls().filter(|c| c.wide_freq_hz.is_some()) {
+        let tape = desk.tapes.get(&c.id);
+        let clip = tape.and_then(|t| t.clip.as_ref());
+        let peak = clip.and_then(|v| v.pcm.iter().map(|x| x.unsigned_abs()).max());
+        println!("row {} events {} active {} reception {:?} slot {} carrier {:?} stream {} duration {:?} buffered {:?} peak {:?}",
+            c.id, c.events, c.active, c.reception(clip.is_some()), c.slot,
+            c.wide_freq_hz, c.wide_stream.is_some(), c.duration_s, tape.map(|t| t.secs), peak);
+    }
+    let count = rig.calls.calls().filter(|c| c.wide_freq_hz.is_some()).count();
+    let audible = rig.calls.calls()
         .filter(|c| {
             c.wide_freq_hz.is_some()
                 && !c.active

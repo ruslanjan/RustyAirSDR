@@ -5,6 +5,30 @@
 use super::Call;
 use std::time::SystemTime;
 
+/// What the receiver observed for a call. Voice frames alone do not
+/// guarantee that a decoder produced a playable clip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reception {
+    Signalling,
+    Voice,
+    Replay,
+    Encrypted,
+}
+
+impl Call {
+    pub fn reception(&self, replay: bool) -> Reception {
+        if self.encrypted {
+            Reception::Encrypted
+        } else if replay {
+            Reception::Replay
+        } else if self.voice_seen {
+            Reception::Voice
+        } else {
+            Reception::Signalling
+        }
+    }
+}
+
 pub struct Axis {
     pub start: SystemTime,
     pub span: f64,

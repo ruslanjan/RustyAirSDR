@@ -121,6 +121,16 @@ class AuditTests(unittest.TestCase):
             self.assertTrue(display_path(root + suffix))
         self.assertTrue(display_path(root + "decodes/another.rs"))
         self.assertTrue(display_path("crates/rusty-air-sdr-app/src/panels/audio/rec_library/another.rs"))
+        self.assertTrue(display_path("crates/rusty-air-sdr-app/src/panels/audio/call_rec.rs"))
+        voice = "crates/rusty-air-sdr-voice/src/"
+        for path in ("program.rs", "models.rs", "captions/mod.rs", "transcript/other.rs",
+                     "segmenter/file.rs", "transcribe/another.rs", "tap.rs", "conversation.rs",
+                     "callsign/mod.rs", "clips/other.rs", "monitor/other.rs"):
+            self.assertTrue(display_path(voice + path))
+        self.assertFalse(display_path(voice + "unreviewed.rs"))
+        for path in ("app/plot_mouse/another.rs", "app/mobile/width.rs", "widgets/tuner.rs",
+                     "app/plot_mouse.rs", "app/status.rs", "cpu_windows.rs", "panels/tune_rf.rs"):
+            self.assertTrue(display_path("crates/rusty-air-sdr-app/src/" + path))
         self.assertTrue(display_path(root + "calls/view.rs"))
         self.assertTrue(display_path("modes/dmr/src/tetra/channel.rs"))
         self.assertFalse(display_path(root + "unreviewed/view.rs"))

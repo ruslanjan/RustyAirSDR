@@ -481,3 +481,28 @@ fn an_edge_of_a_channel_beside_the_line() {
     let (lo, hi) = b.r.app.channel_band();
     assert!((lo + hi - 12_000.0).abs() < 1.0);
 }
+
+#[test]
+#[ignore = "manual bandwidth drag frame timings"]
+fn measure_bandwidth_frames() {
+    for phone in [false, true] {
+        let mut b = Bench::new("fm", &[], 6.0);
+        if phone { b.phone(); }
+        let place = b.place();
+        let from = b.handle(Side::High);
+        b.press(from);
+        let mut times = Vec::new();
+        let mut end = from;
+        for i in 0..110 {
+            end = from - vec2(8.0 + 3.0 * ((i % 20i32) - 10).abs() as f32, 0.0);
+            let start = std::time::Instant::now();
+            b.r.move_to(end);
+            if i >= 10 { times.push(start.elapsed().as_micros()); }
+            b.answer();
+            assert!(b.band().1 < 100e3 && b.place() == place);
+        }
+        b.release(end);
+        times.sort_unstable();
+        println!("bandwidth phone {phone} us p50 {} p95 {} p99 {}", times[49], times[94], times[98]);
+    }
+}

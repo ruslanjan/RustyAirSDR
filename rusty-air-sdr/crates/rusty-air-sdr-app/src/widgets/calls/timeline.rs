@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 //! TETRA call timeline, one selectable lane per merged call.
-use rusty_air_sdr_calls::activity::{Axis, amplitude};
+use rusty_air_sdr_calls::activity::{Axis, Reception, amplitude};
 use super::{
     CallsPanel,
     desk::RowAudio,
@@ -126,17 +126,11 @@ impl CallsPanel {
             };
             p.rect_filled(rect, 5., bg);
             let clip = self.clip(c);
-            let (state, color) = if c.encrypted {
-                ("Encrypted", crate::colors::attention(ui.visuals()))
-            } else if clip.is_some() {
-                ("Replay", wave)
-            } else if c.voice
-                || c.wide_stream.is_some()
-                || c.details.iter().any(|(k, _)| k == "voice_frames")
-            {
-                ("Voice", track)
-            } else {
-                ("Signal", weak)
+            let (state, color) = match c.reception(clip.is_some()) {
+                Reception::Encrypted => ("Encrypted", crate::colors::attention(ui.visuals())),
+                Reception::Replay => ("Replay", wave),
+                Reception::Voice => ("Voice", track),
+                Reception::Signalling => ("Signal", weak),
             };
             let slot = match c.slot.as_str() {
                 "1" | "2" | "3" | "4" => c.slot.as_str(),

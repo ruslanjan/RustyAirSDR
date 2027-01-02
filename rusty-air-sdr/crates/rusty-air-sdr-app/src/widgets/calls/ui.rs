@@ -4,6 +4,7 @@
 //! The Calls tab: the tool row, the list and the details pane.
 
 use super::desk::RowAudio;
+use rusty_air_sdr_calls::activity::Reception;
 use super::{Call, CallHistory, CallsPanel, Listen, ListenCaps, Sort, known};
 use crate::format::iso_utc;
 use crate::widgets::empty::Empty;
@@ -379,6 +380,10 @@ impl CallsPanel {
             ui.label(RichText::new(format!("{}{secs}", c.name())).strong());
             if let Some(hz) = c.wide_freq_hz {
                 ui.weak(format!("Whole span heard this call at {:.5} MHz.", hz / 1e6));
+            }
+            if c.mode.0 == "tetra" && !c.active && c.reception(playable.is_some()) == Reception::Signalling {
+                ui.weak("Only call signalling was received. No voice frames were decoded for replay.");
+            } else if c.wide_freq_hz.is_some() {
                 if c.active && c.has_audio_route() && !c.encrypted {
                     ui.weak("Live sound stays on the tuned channel. Replay is available after the call if speech was captured.");
                 } else if playable.is_none() && !c.encrypted {

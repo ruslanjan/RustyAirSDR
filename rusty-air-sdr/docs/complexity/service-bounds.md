@@ -1,6 +1,6 @@
 # Call history, reports and IPC costs
 
-The [function register](function-audit.md) includes **89 reviewed production sites** in these three crates. Call history has 61, reports 14, and IPC 14 including the stack launcher. Tests are excluded. Ten history and projection entries are documented in the [earlier manual review](function-audit.md#locally-reviewed-bounds). The [additional entries](../../tools/service_bounds.py) cover the other 79 sites. Run the register again after edits. Each entry depends on the token sequence of its own function. A change to a callee, constant, input contract or type requires separate review even if the caller did not change.
+The [function register](function-audit.md) includes **91 reviewed production sites** in these three crates. Call history has 63, reports 14, and IPC 14 including the stack launcher. Tests are excluded. Eleven history and projection entries are documented in the [earlier manual review](function-audit.md#locally-reviewed-bounds). The [additional entries](../../tools/service_bounds.py) cover the other 80 sites. Run the register again after edits. Each entry depends on the token sequence of its own function. A change to a callee, constant, input contract or type requires separate review even if the caller did not change.
 
 Each table shows upper bounds with the outer O omitted. Peak M counts additional live storage, including owned output, temporary buffers and additional retained state. Existing input, returned borrows and moved allocations already owned by the caller require no new storage. Hash costs are expected under ordinary dispersion. Capacity growth is geometric, and a standalone append can copy the existing allocation. Fixed-width operations, bounded mode IDs, allocator bookkeeping, local system call overhead and uncontended lock operations have constant cost. Time excludes waiting for I/O, child completion or a mutex. These are conditional work bounds, not latency guarantees.
 
@@ -23,10 +23,10 @@ Where an API accepts arbitrary callbacks, iterators or serializers, I means thei
 | has_audio_route, idle_after, elsewhere, state, length_s | 1 | 1 | Fixed checks, timestamp arithmetic or a static label. |
 | name, search_text | 1+G+W | 1+W | One mode-name lookup and a bounded number of text copies and case conversions. |
 | with_desk, is_empty, len, calls | 1 | 1 | Empty collections, length reads or creating a lazy iterator. Charge visits to the consumer. |
-| row_index, find, find_mut, annotations_mut | log(R+2) | 1 | Binary search of ordered IDs. Annotation editing returns three mutable field borrows. |
+| row_index, find, find_mut, annotations_mut | log(R+2) | 1 | Binary search of ordered IDs. Annotation editing evicts one cached text result and returns three mutable field borrows. |
 | active_encrypted | 1+R | 1 | Reverse search. |
 | clear_matching | 1+R+Y | 1 | In-place retain with metadata destruction. |
-| trim | (D+1)(R+1)+Y | 1 | Scan and shift per eviction, plus a possible unsuccessful search. |
+| trim | (D+1)(R+1)+Y | 1 | Scan, remove one cached text result and shift per eviction, plus a possible unsuccessful search. |
 | route | 1+F+W | 1 | Field lookup, split and parse, and a canonical key with fixed integer widths and one of four valid slots. |
 | tetra_call | 1+F+R(1+W) | 1 | Reverse search for the most recent compatible ID and network, followed by fixed field scans. |
 | goes_on | 1+F+W | 1 | Field lookup, frequency parsing and endpoint comparisons. |
@@ -54,8 +54,8 @@ P is the parameter count, Q the pending settings count, Z the query byte length,
 | held | 1+W | 1+W | Copy or compare the current selected values. |
 | tick_listen, tick | (1+R)(1+W)+Q | 1+Q+W | The timeout check can compare every slot, clone a slot and enqueue one reset. tick also visits row state and tape lookups. |
 | in_view, count | 1 for in_view, 1+R for count | 1 | Fixed mode predicate and its full traversal. |
-| displayed_ids | 1+Z on hit, visible_ids on miss | 1 on hit, visible_ids on miss | Compare the effective mode and all view controls. An unchanged result shares an immutable ID slice. Retain O(Z+V) per cached result plus any ID slices still referenced by consumers. |
-| visible_ids | 1+Z+R(1+G+W)(1+Z)+V log(V+2) | 1+Z+R+W | Split and lowercase the query, format names and match tokens, then stably sort references and collect IDs. Summed token lengths are O(Z). One formatted search string is live per predicate invocation. |
+| displayed_ids | 1+Z on hit, select on miss | 1 on hit, select on miss | Compare the effective mode and all view controls. An unchanged result shares an immutable ID slice. Retain O(Z+V) per cached order and a text match table for one query plus any ID slices still referenced by consumers. |
+| visible_ids, select | 1+Z+R(1+G+W)(1+Z)+V log(V+2) | 1+Z+R+W | Split and lowercase the query, format names and match tokens, then stably sort references and collect IDs. Summed token lengths are O(Z). One formatted search string is live per predicate invocation. The display can reuse matches on surviving rows as described in the [call panel](call-panel.md). The export query always rebuilds them. |
 | same, lock | 1 | 1 | Compare shared identities or obtain a guard, excluding waiting. |
 | CallHistory::publish, update_rows | 1+R+Y | 1+R+Y | Forward merge and full equality checks. Unchanged history uses constant scratch. A shifted suffix and new metadata can require copies. |
 | CallDesk::publish | 1+R+Y+I | 1+R+Y+J | Adds tape lookups and iterator costs. The regular caller supplies a deque iterator with constant work per step. |

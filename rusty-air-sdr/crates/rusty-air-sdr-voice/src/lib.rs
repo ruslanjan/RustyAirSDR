@@ -15,6 +15,7 @@ pub mod conversation;
 pub mod keys;
 pub mod models;
 pub mod monitor;
+pub mod program;
 pub mod segmenter;
 pub mod tap;
 pub mod transcribe;

@@ -280,11 +280,14 @@ impl TranscriptsPanel {
                 self.s.whisper_program = p.to_string_lossy().into_owned();
             }
         });
-        if program_found(&self.s.whisper_program) {
-            ui.colored_label(egui::Color32::LIGHT_GREEN, "The program was found.");
-        } else {
-            ui.colored_label(ui.visuals().warn_fg_color, "The program was not found. Install whisper.cpp (whisper-cli) or select its file.");
-        }
+        match self.run.whisper.poll(&self.s.whisper_program) {
+            Some(true) => ui.colored_label(egui::Color32::LIGHT_GREEN, "The program was found."),
+            Some(false) => ui.colored_label(ui.visuals().warn_fg_color, "The program was not found. Install whisper.cpp (whisper-cli) or select its file."),
+            None => {
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+                ui.weak("Checking the speech program...")
+            }
+        };
 
         ui.add_space(6.0);
         ui.horizontal(|ui| {

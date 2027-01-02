@@ -3,10 +3,10 @@ crates/rusty-air-sdr-ac4	63	19995	418	2	8	159	0	media.md
 crates/rusty-air-sdr-ais-phy	1	469	14	1	0	23	0	radio.md
 crates/rusty-air-sdr-analysis	3	577	20	4	0	24	0	services.md
 crates/rusty-air-sdr-android	1	15	1	0	0	0	0	platform.md
-crates/rusty-air-sdr-app	439	97775	4577	66	218	2472	613	platform.md
+crates/rusty-air-sdr-app	440	97925	4581	69	218	2481	612	platform.md
 crates/rusty-air-sdr-audio	28	6175	343	2	19	158	141	audio-bounds.md
 crates/rusty-air-sdr-bladerf	4	1066	43	0	0	31	10	platform.md
-crates/rusty-air-sdr-calls	11	1659	73	6	5	38	15	service-bounds.md
+crates/rusty-air-sdr-calls	11	1789	78	7	8	48	15	service-bounds.md
 crates/rusty-air-sdr-cli	6	757	24	0	1	14	12	platform.md
 crates/rusty-air-sdr-codec-fake	1	130	6	0	0	1	0	media.md
 crates/rusty-air-sdr-codecs	11	2399	110	0	2	58	43	codec-bounds.md
@@ -40,7 +40,7 @@ crates/rusty-air-sdr-uhd	9	1670	70	0	0	46	19	platform.md
 crates/rusty-air-sdr-updates	3	453	24	0	0	11	9	services.md
 crates/rusty-air-sdr-vendor	13	4002	223	4	0	87	30	platform.md
 crates/rusty-air-sdr-videogen	25	5681	202	3	5	109	13	media.md
-crates/rusty-air-sdr-voice	35	9054	437	14	44	264	137	media.md
+crates/rusty-air-sdr-voice	36	9241	447	14	44	266	139	media.md
 crates/rusty-air-sdr-wide	55	13352	462	21	28	304	33	wide-bounds.md
 modes/airband	33	9143	305	12	8	272	9	receiver-modes.md
 modes/atsc	13	3765	125	4	8	116	0	receiver-modes.md

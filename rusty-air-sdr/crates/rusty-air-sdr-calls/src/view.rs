@@ -5,7 +5,17 @@
 
 use super::{Call, CallHistory, Sort};
 use rusty_air_sdr_core::ModeId;
+use std::collections::HashMap;
 use std::sync::Arc;
+
+/// One search term set. Every merge increments events, expiry changes
+/// active, and annotation edits evict the entry before returning &mut.
+/// No other fields used by search_text change between decodes.
+#[derive(Default)]
+pub(super) struct TextMatches {
+    query: String,
+    pub(super) rows: HashMap<u64, (u32, bool, bool)>,
+}
 
 /// One immutable result shared with both layouts. Query fields are public on
 /// the history, so compare the complete query even when no event arrived.
@@ -41,7 +51,13 @@ impl CallHistory {
         {
             return Arc::clone(&view.ids);
         }
-        let ids: Arc<[u64]> = self.visible_ids(tetra_only).into();
+        // Keep the text matches across arrivals even when the order changes.
+        let mut text = std::mem::take(&mut self.text_matches);
+        if text.query != self.search {
+            text = TextMatches { query: self.search.clone(), ..Default::default() };
+        }
+        let ids: Arc<[u64]> = self.select(tetra_only, Some(&mut text)).into();
+        self.text_matches = text;
         self.view = Some(Selection {
             mode, tetra_only, active: self.only_active, kept: self.only_kept,
             sort: self.sort, search: self.search.clone(), ids: Arc::clone(&ids),
@@ -51,6 +67,10 @@ impl CallHistory {
 
     /// The ids of the calls to show, in the order of the list.
     pub fn visible_ids(&self, tetra_only: bool) -> Vec<u64> {
+        self.select(tetra_only, None)
+    }
+
+    fn select(&self, tetra_only: bool, mut cache: Option<&mut TextMatches>) -> Vec<u64> {
         let tokens: Vec<String> = self.search.split_whitespace().map(str::to_lowercase).collect();
         // A mixed receiver bank can deliver other protocols while TETRA is tuned.
         let mut v: Vec<&Call> = self
@@ -59,10 +79,22 @@ impl CallHistory {
             .filter(|c| !tetra_only || c.mode == ModeId("tetra"))
             .filter(|c| self.in_view(c) && (!self.only_active || c.active) && (!self.only_kept || c.keep))
             .filter(|c| {
-                tokens.is_empty() || {
+                if tokens.is_empty() {
+                    return true;
+                }
+                let matches = || {
                     let t = c.search_text();
                     tokens.iter().all(|k| t.contains(k))
+                };
+                let Some(text) = cache.as_deref_mut() else { return matches() };
+                if let Some(&(events, active, hit)) = text.rows.get(&c.id)
+                    && events == c.events && active == c.active
+                {
+                    return hit;
                 }
+                let hit = matches();
+                text.rows.insert(c.id, (c.events, c.active, hit));
+                hit
             })
             .collect();
         match self.sort {

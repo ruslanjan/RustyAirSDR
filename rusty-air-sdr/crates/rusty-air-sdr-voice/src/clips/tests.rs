@@ -62,6 +62,19 @@ fn policy() {
 }
 
 #[test]
+fn ring_reset_after_reading_write_position_exposes_no_old_samples() {
+    let r = ClipRing::new();
+    r.configure(1.0);
+    let inner = r.get().unwrap();
+    inner.rate.store(8000, Ordering::Release);
+    // Model the reader observing w before a producer advances the start.
+    inner.w.store(10, Ordering::Release);
+    inner.start.store(11, Ordering::Release);
+    assert_eq!(r.available_seconds(), 0.0);
+    assert!(r.snapshot(1.0, 0.0).is_none());
+}
+
+#[test]
 fn ring_snapshot_and_save() {
     let r = ClipRing::new();
     let mut tap = r.tap();
